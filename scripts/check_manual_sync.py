@@ -833,6 +833,7 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>

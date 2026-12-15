@@ -84,6 +84,8 @@
             return 'Anki is not answering on this computer. Open Anki to refresh.';
         }
         if (err && err.kind === 'action_failed') return 'Anki refused: ' + failure(err);
+        // #951: WIMI's own refusal, made before Anki was asked.
+        if (err && err.kind === 'local') return 'WIMI could not ask Anki: ' + failure(err);
         return 'Could not reach Anki: ' + failure(err);
     }
 
@@ -173,6 +175,8 @@
 
     function fieldBlock(key, field, imagesOnly) {
         const box = el('div', {className: 'anki-field'});
+        // #1203 Wave 6: a field the assistant wrote in Anki gets its bubble here.
+        box.dataset.ankiField = field.name;
         if (!imagesOnly) {
             box.appendChild(el('p', {className: 'anki-field-name'}, field.name));
             if (field.text) box.appendChild(el('p', {className: 'anki-field-text'}, field.text));
@@ -281,10 +285,48 @@
         return r.text + ' (the correct answer)';
     }
 
-    /** Owner, #815: answers only when the proposals narrow the list. */
+    /** In one-row-per-note mode a proposal is answered per note (#952). */
+    function byNoteMode(p) {
+        return p.display_mode === 'note';
+    }
+
+    /** The rows the student sees, and how many of them carry a proposal:
+     *  cards, or in note mode notes (#952, owner 2026-11-11). */
+    function proposalUnits(p) {
+        const proposed = new Set((p.proposals || []).map(function (x) { return x.card_id; }));
+        if (!byNoteMode(p)) return {proposed: proposed.size, total: p.cards.length, noun: 'card'};
+        const groups = byNote(p.cards);
+        return {
+            proposed: groups.filter(function (g) {
+                return g.some(function (c) { return proposed.has(c.card_id); }); }).length,
+            total: groups.length,
+            noun: 'note',
+        };
+    }
+
+    /** Owner, #815: answers only when the proposals narrow the list -- judged
+     *  by the rows on screen, so by notes in note mode (#952). */
     function narrows(p) {
-        const n = (p.proposals || []).length;
-        return n > 0 && n * 2 <= p.cards.length;
+        const u = proposalUnits(p);
+        return u.proposed > 0 && u.proposed * 2 <= u.total;
+    }
+
+    /** One strip for a note: every proposed card in it, and every reason
+     *  (#952). A strip that answered only the first card left the note's
+     *  other proposal live, so the strip came back after the press. */
+    function noteProposal(group, proposals) {
+        const hits = group.map(function (c) { return proposals.get(c.card_id); }).filter(Boolean);
+        if (!hits.length) return undefined;
+        const reasons = [];
+        const seen = new Set();
+        hits.forEach(function (h) {
+            h.reasons.forEach(function (r) {
+                const k = r.kind + '|' + r.text + '|' + (r.subject_name || '');
+                if (!seen.has(k)) { seen.add(k); reasons.push(r); }
+            });
+        });
+        return {card_id: hits[0].card_id, card_ids: hits.map(function (h) { return h.card_id; }),
+                reasons: reasons};
     }
 
     function matchedWords(proposals) {
@@ -297,17 +339,20 @@
     }
 
     function proposalsIntro(p) {
-        const n = p.proposals.length;
+        const u = proposalUnits(p);
+        const n = u.proposed;
+        const unit = u.noun, units = u.noun + 's';
         if (narrows(p)) {
             return el('p', {className: 'anki-proposals-note'},
-                (n === 1 ? 'One card mentions ' : n + ' cards mention ') + matchedWords(p.proposals)
+                (n === 1 ? 'One ' + unit + ' mentions ' : n + ' ' + units + ' mention ')
+                + matchedWords(p.proposals)
                 + ', so WIMI marked ' + (n === 1 ? 'it' : 'them') + ' below. Showing a card first '
                 + 'changes only this page; nothing is changed in Anki.');
         }
         return el('p', {className: 'anki-proposals-note anki-proposals-weak'},
-            (n === p.cards.length ? 'Every card' : n + ' of ' + p.cards.length + ' cards')
+            (n === u.total ? 'Every ' + unit : n + ' of ' + u.total + ' ' + units)
             + ' mention' + (n === 1 ? 's ' : ' ') + matchedWords(p.proposals)
-            + ', so WIMI can’t tell which one this mistake is about. Open a card and '
+            + ', so WIMI can’t tell which one this mistake is about. Open a ' + unit + ' and '
             + 'choose Show first to keep it at the top.');
     }
 
@@ -316,7 +361,10 @@
      *  so none can drift into looking like the expected press. */
     function proposalStrip(proposal) {
         const id = proposal.card_id;
-        const box = el('div', {className: 'anki-proposal', 'data-card-id': String(id)});
+        // A note's strip answers all its proposed cards (#952); a card's, one.
+        const ids = (proposal.card_ids || [id]).join(',');
+        const box = el('div', {className: 'anki-proposal', 'data-card-id': String(id),
+                               'data-card-ids': ids});
         box.appendChild(el('p', {className: 'anki-proposal-reason'},
             'Mentions ' + proposal.reasons.map(reasonText).join(', ') + '.'));
         const names = [];
@@ -326,14 +374,14 @@
         const actions = el('div', {className: 'anki-card-actions'});
         actions.appendChild(el('button', {type: 'button', 'data-action': 'confirm',
             className: 'btn btn-secondary btn-sm anki-proposal-action',
-            'data-card-ids': String(id), 'data-focus-key': 'proposal:' + id}, 'Show first'));
+            'data-card-ids': ids, 'data-focus-key': 'proposal:' + id}, 'Show first'));
         actions.appendChild(el('button', {type: 'button', 'data-action': 'set-aside',
             className: 'btn btn-secondary btn-sm anki-proposal-action',
-            'data-card-ids': String(id)}, 'Not for this entry'));
+            'data-card-ids': ids}, 'Not for this entry'));
         if (names.length) {
             actions.appendChild(el('button', {type: 'button', 'data-action': 'never',
                 className: 'btn btn-secondary btn-sm anki-proposal-action',
-                'data-card-ids': String(id), 'data-subjects': names.join(' or '),
+                'data-card-ids': ids, 'data-subjects': names.join(' or '),
                 'aria-label': 'Never propose this card for ' + names.join(' or ')},
                 'Never for ' + names.join(' or ')));
         }
@@ -485,11 +533,9 @@
         const proposals = new Map();
         if (narrows(p)) p.proposals.forEach(function (x) { proposals.set(x.card_id, x); });
         if ((p.proposals || []).length) list.appendChild(proposalsIntro(p));
-        if (p.display_mode === 'note') {
+        if (byNoteMode(p)) {
             byNote(p.cards).forEach(function (group) {
-                const hit = group.map(function (c) { return proposals.get(c.card_id); })
-                    .find(Boolean);
-                list.appendChild(noteRow(group, hit));
+                list.appendChild(noteRow(group, noteProposal(group, proposals)));
             });
         } else {
             p.cards.forEach(function (card) {
@@ -500,6 +546,120 @@
                 + '(FSRS-4.5); they are not Anki’s own numbers.'));
         }
         loadVisibleThumbs();
+        if (p !== marksFor) loadMarks(p);
+        else drawMarks();
+    }
+
+    // ------------------------------------------ the assistant's marks (#1203)
+    //
+    // #1203 Wave 6 (plan, Design 4.2): a card or note an assistant changed
+    // in Anki carries "Entered by the AI assistant" (assistant_mark.js) on
+    // its row, and on each field it wrote once that field is drawn. The
+    // marks are WIMI's record (`assistant_marks`, kinds `anki_card` and
+    // `anki_note`), read for the cards this entry's match found. The row's
+    // bubble offers Undo: an Anki change's `can_undo` is null, so Undo
+    // checks in Anki as it goes and says what Anki answered. A field's
+    // bubble only says who wrote it; its row's Undo is the one control, so
+    // one change never has two Undo buttons in one row.
+
+    let marksFor = null;            // the payload the cached marks were read for
+    let marksTicket = 0;
+    const marksByCard = new Map();  // card id -> [marks]
+    const marksByNote = new Map();  // note id -> [marks]
+
+    async function loadMarks(p) {
+        marksFor = p;
+        const ticket = ++marksTicket;
+        if (!window.AssistantMark || !p || !p.synced || !(p.cards || []).length) {
+            marksByCard.clear();
+            marksByNote.clear();
+            drawMarks();
+            return;
+        }
+        const cardIds = p.cards.map(function (c) { return c.card_id; });
+        const noteIds = [];
+        p.cards.forEach(function (c) { if (noteIds.indexOf(c.note_id) < 0) noteIds.push(c.note_id); });
+        const found = await Promise.all([AssistantMark.fetchMarks('anki_card', cardIds),
+                                         AssistantMark.fetchMarks('anki_note', noteIds)]);
+        if (ticket !== marksTicket) return;  // a newer payload asked since
+        marksByCard.clear();
+        marksByNote.clear();
+        AssistantMark.byTarget(found[0]).forEach(function (v, k) { marksByCard.set(k, v); });
+        AssistantMark.byTarget(found[1]).forEach(function (v, k) { marksByNote.set(k, v); });
+        drawMarks();
+    }
+
+    /** The marks on one row: its card's (or its note's cards') and its note's. */
+    function rowMarks(row) {
+        if (!payload) return [];
+        let cards;
+        if (row.dataset.cardId) {
+            const id = Number(row.dataset.cardId);
+            cards = payload.cards.filter(function (c) { return c.card_id === id; });
+        } else {
+            const id = Number(row.dataset.noteId);
+            cards = payload.cards.filter(function (c) { return c.note_id === id; });
+        }
+        const out = [];
+        const notes = [];
+        cards.forEach(function (c) {
+            (marksByCard.get(c.card_id) || []).forEach(function (m) { out.push(m); });
+            if (notes.indexOf(c.note_id) < 0) notes.push(c.note_id);
+        });
+        notes.forEach(function (n) {
+            (marksByNote.get(n) || []).forEach(function (m) { out.push(m); });
+        });
+        return out;
+    }
+
+    function drawMarks() {
+        const list = $('anki-cards');
+        if (!window.AssistantMark || !list) return;
+        AssistantMark.unmountAll(list, 'anki:');
+        list.querySelectorAll('.anki-card').forEach(function (row) {
+            const marks = rowMarks(row);
+            const newest = AssistantMark.newest(marks);
+            if (!newest) return;
+            const key = row.dataset.cardId ? 'card:' + row.dataset.cardId
+                                           : 'note:' + row.dataset.noteId;
+            AssistantMark.mount(row.querySelector('.anki-card-head'), newest, {
+                key: 'anki:' + key,
+                where: 'after',
+                fieldLabel: row.dataset.cardId ? 'this Anki card' : 'this Anki note',
+                // A note the assistant added: Undo deletes it, so it asks once.
+                confirm: AssistantMark.confirmFor(newest),
+                onUndone: function () { say('Undone in Anki.'); },
+                // The panel's status line keeps the sentence; the marks are
+                // read again, because "changed in Anki since" clears them.
+                onRefused: function (message) { say(message, true); loadMarks(payload); },
+            });
+            const byField = AssistantMark.latestByField(marks.filter(function (m) {
+                return m.target_kind === 'anki_note' && m.field && m.field !== 'tags';
+            }));
+            row.querySelectorAll('.anki-field[data-anki-field]').forEach(function (box) {
+                const mark = byField[box.dataset.ankiField];
+                if (!mark) return;
+                AssistantMark.mount(box, Object.assign({}, mark, {can_undo: false}), {
+                    key: 'anki:' + key + ':field:' + box.dataset.ankiField,
+                    where: 'append',
+                });
+            });
+        });
+    }
+
+    /** An assistant's change in Anki was made or undone: read WIMI's copy
+     *  again (its finish corrected it, #953) and redraw, marks included. */
+    async function onAssistantAnkiChange() {
+        if (entryId === null) return;
+        let fresh;
+        try {
+            fresh = await api.getAnkiEntryStats(entryId);
+        } catch (err) {
+            return;  // the panel keeps what it shows
+        }
+        if (!fresh || !fresh.enabled) return;
+        render(fresh);
+        if (fresh.matchable && fresh.has_templates && (fresh.stale || !fresh.synced)) refresh(true);
     }
 
     // ---------------------------------------------------------------- actions
@@ -678,17 +838,23 @@
                 render(fresh);
                 refocus(key);
             } else if (action === 'confirm' || action === 'set-aside') {
-                const id = Number(button.dataset.cardIds);
-                const fresh = await api.setAnkiCardVerdict(entryId, id,
-                    action === 'confirm' ? 'confirmed' : 'not_for_entry');
+                // Several ids on a note's strip (#952): answer each card.
+                const ids = button.dataset.cardIds.split(',').map(Number);
+                let fresh = payload;
+                for (const id of ids) {
+                    fresh = await api.setAnkiCardVerdict(entryId, id,
+                        action === 'confirm' ? 'confirmed' : 'not_for_entry');
+                }
                 answered(button, action === 'confirm' ? 'Shown first for this entry.'
                                                       : 'Set aside for this entry.');
                 render(fresh);
                 focusNextProposal();
             } else if (action === 'never') {
-                const id = Number(button.dataset.cardIds);
-                const fresh = await api.rejectAnkiCardForSubjects(entryId, id);
-                answered(button, 'WIMI will not propose this card for '
+                const ids = button.dataset.cardIds.split(',').map(Number);
+                let fresh = payload;
+                for (const id of ids) fresh = await api.rejectAnkiCardForSubjects(entryId, id);
+                answered(button, 'WIMI will not propose '
+                                 + (ids.length === 1 ? 'this card' : 'these cards') + ' for '
                                  + button.dataset.subjects + ' again.');
                 render(fresh);
                 focusNextProposal();
@@ -722,6 +888,10 @@
         if (!first || !first.enabled) return;
         $('anki-section').hidden = false;
         render(first);
+        if (window.AssistantMark) {
+            // #1203 Wave 6: an assistant's change to these cards, or its Undo.
+            AssistantMark.onApplied(['anki_card', 'anki_note'], onAssistantAnkiChange);
+        }
         if (first.matchable && first.has_templates && first.stale) refresh(true);
     }
 

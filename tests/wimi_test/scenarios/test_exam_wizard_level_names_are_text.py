@@ -1,13 +1,16 @@
 """Regression: the exam wizard draws an exam's hierarchy level names as text (#548).
 
-Editing an exam loads its stored ``default_hierarchy_levels`` into the
-wizard, and two places interpolated each name into ``innerHTML``: the
-Hierarchy step's level list (``renderHierarchyLevels``) and the Review
-step's chain (``updateSummary``). The wizard itself only ever offers a
-template's levels or the defaults, but the stored list is whatever the
-exam's database holds -- a profile import or another computer's folder-sync
-copy carries it as written -- so the names are the student's data, not the
-code's.
+Editing an exam loads its stored level list into the wizard, and two
+places interpolated each name into ``innerHTML``: the Hierarchy step's level
+list (``renderHierarchyLevels``) and the Review step's chain
+(``updateSummary``). The stored list is whatever the exam's database holds --
+a profile import or another computer's folder-sync copy carries it as
+written, and since #449 the student types the names -- so the names are the
+student's data, not the code's.
+
+Since #449 the Hierarchy step draws each level as an input, so the names are
+read back as the inputs' values: an input's value is never parsed as markup,
+and the step must still hold the name exactly as stored.
 """
 from __future__ import annotations
 
@@ -28,13 +31,13 @@ LEVELS = [LEVEL, 'Topic', 'Subtopic']
 # on screen is still somebody else's, and the Review chain below then captures
 # that list instead of this one (#756).
 READY = ("(() => { try { return [...document.querySelectorAll("
-         "'#hierarchy-levels .level-name')].some(e => e.textContent.includes('Organ')); }"
+         "'#hierarchy-levels .level-name-input')].some(e => e.value.includes('Organ')); }"
          " catch (e) { return false; } })()")
 
 STATE = """
 (() => {
-  const names = [...document.querySelectorAll('#hierarchy-levels .level-name')]
-    .map(e => e.textContent);
+  const names = [...document.querySelectorAll('#hierarchy-levels .level-name-input')]
+    .map(e => e.value);
   if (!names.some(n => n.includes('Organ'))) return null;
   return JSON.stringify({
     fired: window.__lvl_img === 1,

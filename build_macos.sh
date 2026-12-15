@@ -15,51 +15,36 @@ echo ""
 # Chromium remote debugger). Point WIMI_TEST_BINARY at a test build. Never
 # distribute one.
 #
-# "relations" is a SECOND, ORTHOGONAL flag (#60): it bundles the
-# relation-extraction runtime (torch / transformers / gliner2), which WIMI
-# ships as its own artifact rather than in everyone's download. The two
-# compose, in any order and in either combination:
-#
-#   ./build_macos.sh                   -> dist/WIMI
-#   ./build_macos.sh test              -> dist/WIMI-test
-#   ./build_macos.sh relations         -> dist/WIMI-relations
-#   ./build_macos.sh test relations    -> dist/WIMI-test-relations
-#
-# A loop rather than a four-way case, deliberately: the names compose because
-# the flags do, and a case over the combinations is the enum this design
-# rejected (see wimi_macos.spec's variant block).
+# "relations" used to be a second flag that bundled the local
+# relation-extraction runtime (#60). That runtime is retired (#1007 Wave 3,
+# 2026-11-15): Find related topics asks the student's assistant, and there is
+# one artifact again. The argument is refused by name rather than as an
+# unknown one, so an old command line says why it no longer works.
 VARIANT="release"
-RELATIONS="0"
 for arg in "$@"; do
     case "$arg" in
         test) VARIANT="test" ;;
-        relations) RELATIONS="1" ;;
+        relations)
+            echo "[ERROR] 'relations' is retired (#1007). There is no relations build"
+            echo "        any more: Find related topics uses the student's assistant."
+            echo "        Run with no argument for a release build, or 'test'."
+            exit 1
+            ;;
         *)
             echo "[ERROR] Unknown argument '$arg'."
-            echo "        No argument makes a release build without the"
-            echo "        relation-extraction runtime. 'test' makes a test build;"
-            echo "        'relations' bundles that runtime. Both may be given."
+            echo "        No argument makes a release build; 'test' makes a test build."
             exit 1
             ;;
     esac
 done
-# One line per flag, so the composition is diffable by eye against
-# build_windows.bat's three equivalent lines.
+# Diffable by eye against build_windows.bat's equivalent lines.
 DIST_NAME="WIMI"
 [ "$VARIANT" = "test" ] && DIST_NAME="${DIST_NAME}-test"
-[ "$RELATIONS" = "1" ] && DIST_NAME="${DIST_NAME}-relations"
 export WIMI_BUILD_VARIANT="$VARIANT"
-# Exported BEFORE check_build_env.py runs: the gate reads it to decide whether
-# to verify requirements-relations.txt and that torch is the CPU build, so the
-# call below needs no extra argument (#60).
-export WIMI_BUILD_RELATIONS="$RELATIONS"
-# PyInstaller's workpath needs the relations flag too, or a relations build
-# and a default build share build/release -- so each would wipe the other's
-# intermediate work, which is what the clean step below says it does NOT do.
-# The existing build/release and build/test paths are unchanged.
+# PyInstaller's workpath: build/release or build/test, so a test build does
+# not wipe a release build's intermediate work.
 BUILD_TAG="$VARIANT"
-[ "$RELATIONS" = "1" ] && BUILD_TAG="${BUILD_TAG}-relations"
-echo "Variant: $VARIANT  relations: $RELATIONS  (output: dist/$DIST_NAME/)"
+echo "Variant: $VARIANT  (output: dist/$DIST_NAME/)"
 echo ""
 
 # Check if virtual environment exists.
@@ -555,19 +540,7 @@ APP_VERSION="$(python scripts/stage_license_files.py --print-version)"
 # the script's own instructions shipped a broken bundle. The macOS session
 # measured it while cutting 0.2.0-beta.
 echo "To distribute:"
-if [ "$RELATIONS" = "1" ]; then
-    # Asset naming follows the existing WIMI_mac_v0.1.0-beta.zip shape (#60).
-    # Provisional but committed: the owner has approved this shape and will
-    # write the release-page copy that explains what the larger download buys.
-    echo "  cd dist && zip -ry WIMI_mac_relations_v${APP_VERSION}.zip $DIST_NAME"
-    echo ""
-    echo "This is the RELATIONS artifact: it carries the relation-extraction"
-    echo "runtime and is roughly twice the size of the default one. It is a"
-    echo "SEPARATE download, not a replacement -- publish both, and do not let"
-    echo "this one take the default artifact's name."
-else
-    echo "  cd dist && zip -ry WIMI_mac_v${APP_VERSION}.zip $DIST_NAME"
-fi
+echo "  cd dist && zip -ry WIMI_mac_v${APP_VERSION}.zip $DIST_NAME"
 echo ""
 echo "THIS BUILD NEEDS ONE TERMINAL STEP BEFORE SOMEBODY ELSE CAN OPEN IT."
 echo "It is adhoc-signed and NOT notarized, so macOS refuses a downloaded"

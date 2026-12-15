@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 28</p>
+                <p class="help-eyebrow">Chapter 29</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Where your work lives, and how to keep it</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -89,7 +90,7 @@ diagnostic logs, nothing of yours, and nothing in it needs keeping.
 - **media** — your attached images, one folder per profile, with scrambled filenames. The names are meaningless on purpose; which image belongs to which entry is recorded in the database, not in the filename.
 - **archive** — the database of any profile you have deleted but not yet lost, plus a safety copy taken before any profile-replacing import. More on both below.
 - **plugins** — one folder per installed plugin. See [Plugins](help_plugins.html).
-- **models** — present once you have fetched a speech model, or, if you are running the larger download, the relation-suggestion model. These are downloaded files rather than your work, and they are large. You never need to keep them: WIMI can fetch them again.
+- **models** — present once you have fetched a speech model. These are downloaded files rather than your work, and they are large. You never need to keep them: WIMI can fetch them again.
 - **browser_pane** — the cookies and cache of the browser pane, which is how your question-bank logins survive a restart. Nothing of yours is in it, and it is deliberately not carried anywhere.
 - **foldersync** — if you use the sync folder feature, the notes WIMI keeps about which copy this computer is working from, plus a staging area and some safety exports.
 
@@ -151,7 +152,7 @@ What makes this the right answer rather than merely the official one:
 - **It is one file.** There is no triplet to keep together and nothing to get wrong when you move it.
 - **It is an ordinary zip.** Rename it and your computer will open it. Inside are a small description of the profile, one database file, and your images if you included them. Nothing is encrypted and nothing is proprietary, which means a future you with no copy of WIMI can still get the data out.
 
-The tick box above the button, **Include media files**, is on by default and
+The checkbox above the button, **Include media files**, is on by default and
 controls whether your images travel. Turning it off makes the file dramatically
 smaller and the images will simply be missing if you ever import it. For a
 backup, leave it on.
@@ -164,7 +165,7 @@ today's, and an export you overwrote is an export you no longer have.
 
 - **Your other profiles.** An export is one profile. If you keep two, export both.
 - **Your question-bank logins.** The browser pane's cookies live outside any profile and are not in the file, so a restored profile asks you to sign in again.
-- **The speech or relation models.** Large, re-downloadable, not yours.
+- **The speech models.** Large, re-downloadable, not yours.
 - **Your plugins.** They also live outside any profile and are not carried.
 - **Your profile list and this computer's own identity.** Those are in the file beside your profiles rather than inside one, and that file is deliberately never packed.
 - **Anything that describes a machine rather than you.** Which microphone to record from, which speech model is installed here, the browser pane's zoom and where you dragged the divider. Those settings never arrive as settings on another computer: it looks up its own and finds its own defaults. The chapter on profiles and keeping two computers in step is where that distinction is explained properly.
@@ -198,7 +199,7 @@ A copy taken while WIMI is running is the case measured above. Do not take one.
 
 Settings, **Data & Backup**, has three controls that look exactly like an
 automatic backup feature: switch it on, how often, how long to keep. They are
-greyed out beneath a **Coming Soon** badge, and that badge is honest — there is
+grayed out beneath a **Coming Soon** badge, and that badge is honest — there is
 no scheduled backup in WIMI, no background job, and **no Back up now button
 anywhere in the application.**
 
@@ -220,7 +221,7 @@ and keep exports as well.
 Neither is a backup feature and neither is ever cleaned up, which cuts both ways.
 
 - **Before replacing a profile with an imported one**, WIMI copies the profile's database into the **archive** folder, named after the profile with a date and time. It uses the safe routine described above and reads the copy back to check it is complete before touching anything; if the copy came back short it refuses the whole import rather than proceeding. It is **kept** after a successful import rather than deleted, so if a replace turns out to have been a mistake, the version you had is still there.
-  Your images are a separate question on that screen. The import dialog's **Keep the images already in this profile** is ticked every time it opens, and with it ticked nothing is deleted — the archive's images are simply added to the ones you have. Untick it and the replace makes your images match the archive exactly, which on an archive exported without media means deleting all of them. Leave it ticked unless that is what you want.
+  Your images are a separate question on that screen. The import dialog's **Keep the images already in this profile** is checked every time it opens, and with it checked nothing is deleted — the archive's images are simply added to the ones you have. Uncheck it and the replace makes your images match the archive exactly, which on an archive exported without media means deleting all of them. Leave it checked unless that is what you want.
 - **Before resolving a disagreement between two synced computers**, WIMI writes a full export, images included, into a safety folder inside app_data. Same idea: it exists so a choice you regret is recoverable.
 
 Both accumulate for ever. Nothing prunes them, no setting governs them, and over

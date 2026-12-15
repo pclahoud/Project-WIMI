@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -84,7 +85,7 @@ reading the definitions once and then being boring about them.
 ## The field
 
 **Tags**, on the entry form, between the subject rows and the writing. Click into
-it and the full palette opens underneath — every group, colour-coded, with its
+it and the full palette opens underneath — every group, color-coded, with its
 types as buttons you toggle on and off. Or type two or more characters to search.
 The placeholder is *"Search why you got this wrong..."*
 
@@ -114,7 +115,7 @@ to pick* below.
 ## The sixteen WIMI ships
 
 These are the definitions as the app states them, word for word. The five groups
-exist to make the list scannable, and the group's colour is what you see on the
+exist to make the list scannable, and the group's color is what you see on the
 chip.
 
 **Knowledge Issues** (red) — *Mistakes caused by gaps or errors in what you
@@ -178,7 +179,7 @@ from the definitions above, not from somewhere else.
 "I did not know it", and the difference is what was in your head:
 
 - *Knowledge Gap* — **nothing was there.** You had never covered this. The fix is to learn it for the first time.
-- *Memory Failure* — **it was there and you could not reach it.** You recognise it the instant you read the explanation and are annoyed with yourself. The fix is review scheduling, not study.
+- *Memory Failure* — **it was there and you could not reach it.** You recognize it the instant you read the explanation and are annoyed with yourself. The fix is review scheduling, not study.
 - *Misunderstanding* — **something was there and it was wrong.** You had a confident belief and the belief was false. This is the most valuable of the three to record, because the other two are fixed by more exposure and this one is not: more exposure to a concept you have inverted just entrenches it.
 
 The test for the third one: did you feel *certain* while answering? Confident and
@@ -316,7 +317,7 @@ and saving removes the definition, and the type then has no tooltip at all rathe
 than an empty one.
 
 **The sixteen WIMI ships are ordinary types with nothing special about them.** You
-can rewrite every definition, and doing so is encouraged where WIMI's wording
+can rename any of them (see *Renaming a type or a group* below) and rewrite every definition, and doing so is encouraged where WIMI's wording
 does not match how you think. If *Wrong Guess Strategy* is going to mean
 something specific in your hands, write that down in the box; the sentence you
 write is the one you will see when hovering it at entry two hundred.
@@ -328,6 +329,28 @@ so the modal doubles as an answer to "am I actually using this one".
 rewriting *Memory Failure* while you are on your Step 1 exam rewrites it on your
 Shelf exam too. If an exam really needs a different meaning, that is a different
 type with a different name.
+
+## Renaming a type or a group
+
+Every type and every group in the modal has **Rename**. It turns the name into
+a text box where it stands; type the new name and press Enter or **Save name**,
+or press Escape or **Cancel** to leave it as it was. Under the box WIMI says
+where the new name will show, for example *"The new name shows on 2 exams and
+14 entries."*
+
+**A rename is shared, like a definition.** The type is one type everywhere, so
+the new name appears on every exam that offers it, on every entry that carries
+it, and in analytics. Nothing else changes: the entries keep the type, and the
+definition, the color and the exams that offer it stay as they were.
+
+Two names are refused, with a sentence saying why, and nothing changes:
+
+- a blank name, or one longer than 60 characters;
+- a name another type in the same group already has (for a group: a name another group already has). Two groups can each have a type of the same name.
+
+**Renaming one of the sixteen defaults is permanent.** WIMI remembers which of
+your types started as which default, so a new exam is offered your renamed one
+and the original name does not come back beside it.
 
 ## Removing one from an exam, or deleting it for good
 
@@ -381,15 +404,33 @@ doubt, use **Remove from this exam** and stop there: removing loses nothing,
 and it is only a later delete for good that untags the entries.
 
 A **group** can only be deleted for good when it holds no types at all, and its
-trash button is greyed until then.
+trash button is grayed until then.
 
-## Two things you cannot do
+## What you cannot do
 
-Worth knowing so you do not go looking for them, and worth knowing *before* you
+Worth knowing so you do not go looking for it, and worth knowing *before* you
 create a type rather than after.
 
-- **You cannot rename an error type.** There is no rename anywhere. The only route is to delete it and create a new one — which untags every entry that used the old name, and those entries do not come back tagged. So: **pick the name you can live with the first time.** Definitions can be rewritten freely; names cannot.
-- **You cannot create a new group**, and you cannot move a type from one group to another. The five groups are fixed, so a type you create lives in whichever of them you pick at creation time, permanently. If none of the five fits well, pick the least wrong one — the type's own definition is doing the real work, and the group is organisation.
+- **You cannot create a new group from WIMI's own pages**, and you cannot move a type from one group to another. A type you create lives in whichever group you pick at creation time, permanently. If none fits well, pick the least wrong one — the type's own definition is doing the real work, and the group is organization. The one way a new group appears is an assistant making one for you (see *When an assistant changes your error types* below).
+
+## When an assistant changes your error types
+
+An AI assistant connected to WIMI (Settings, then **MCP Server**, with **Let
+assistants make changes** turned on) can change your error types. A new type,
+a new group, or listing a type on another exam is made at once and marked
+*Entered by the AI assistant* in **Manage error types**, with **Undo** there and
+on the **Assistant changes** page. Removing a type from an exam asks you first,
+in a dialog with **Accept** and **Reject**. The same rules hold as when you do
+it yourself:
+
+- **A new type is offered on the exam it was made for, and only there.** Your other exams see it once you add it to them.
+- **A name the library already has is listed, never copied.** If a type of that name is already in that group because another exam has it, it is listed on this exam, and its definition is the shared one.
+- It can make a new group, list a type from your other exams on this one, and ask to **Remove from this exam**, whose card says how many of this exam's entries keep the type. They all keep it.
+- **It cannot delete a type for good**, and it never puts the sixteen defaults back on an exam that has removed them.
+
+Undoing takes back what it did: a type it listed comes off the list again, and
+a type it created is deleted only if no entry carries it and no other exam
+lists it. Otherwise the undo leaves it and says so.
 
 ## Your error types are shared across your exams
 

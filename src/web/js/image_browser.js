@@ -246,7 +246,8 @@ class ImageBrowser {
             thumb.className = 'image-browser-thumb';
             const img = document.createElement('img');
             img.src = item.thumbnail_url || '';
-            img.alt = displayName;
+            // #1031: the caption is the alt text, else the file name.
+            img.alt = WimiMediaCaption.altText(item, displayName);
             img.loading = 'lazy';
             thumb.appendChild(img);
             const name = document.createElement('div');
@@ -254,6 +255,12 @@ class ImageBrowser {
             name.title = displayName;
             name.textContent = truncatedName;
             card.append(thumb, name);
+            const captionLine = WimiMediaCaption.captionElement(item, {
+                tag: 'div',
+                className: 'image-browser-caption',
+                testid: `entry-form-image-browser-card-${item.id}-caption`,
+            });
+            if (captionLine) card.appendChild(captionLine);
             if (examLabel) {
                 const exam = document.createElement('div');
                 exam.className = 'image-browser-exam';

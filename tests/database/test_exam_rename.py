@@ -57,8 +57,6 @@ def _fill_every_keyed_table(db, exam_name: str) -> dict[str, int]:
     db.execute("INSERT INTO question_topic_assignments (question_analysis_id,"
                " subject_node_id, exam_context) VALUES (?, ?, ?)",
                (qa, node.id, exam_name))
-    db.execute("INSERT INTO question_sources (user_id, source_name, exam_context)"
-               " VALUES (?, 'bank', ?)", (db.user_id, exam_name))
     db.conn.commit()
     return _counts(db, exam_name)
 
@@ -113,7 +111,23 @@ NOT_NAME_KEYED = {
     # exam_contexts.id. Listing it would make a permanent delete take types
     # off other exams' entries again (#887).
     "tags": "tags.exam_context is always NULL since m038 (#888)",
+    # Read by nothing since m040 (#989): a bank is listed on exams through
+    # question_source_exams, keyed by exam_contexts.id. Older rows keep the
+    # name they had; new rows store none.
+    "question_sources": "question_sources.exam_context is legacy since m040 (#989)",
 }
+
+
+def test_a_rename_keeps_the_banks_listed_on_the_exam(user_db):
+    """#989: a bank's exams are ids, so a rename moves nothing and loses none."""
+    exam = user_db.create_exam_context(exam_name="Step 1")
+    bank = user_db.create_question_source("UWorld", exam_ids=[exam.id])
+    user_db.update_exam_context_settings(exam.id, exam_name="USMLE Step 1")
+    assert [s.id for s in user_db.get_question_sources(exam_context_id=exam.id)] \
+        == [bank.id]
+    assert [s.id for s in user_db.get_question_sources(
+        exam_context="USMLE Step 1")] == [bank.id]
+    assert user_db.get_question_sources(exam_context="Step 1") == []
 
 
 def test_the_name_is_stripped_and_an_unchanged_name_writes_nothing(user_db):

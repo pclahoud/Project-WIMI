@@ -33,6 +33,14 @@ passes on the unfixed tree. `applyChartSizes()` is called immediately after it
 on both paths, so a hook installed before the page's scripts counts its calls
 and the test waits for the count to move. The hook only observes; the code
 under test is the code that ships.
+
+**One dimension is not enough either (#722).** The gate used to be "the exam
+has any active dimension", so an exam with exactly one showed all three: the
+heatmap's two pickers could not hold two different axes, and Interaction
+Effects returned before drawing, leaving a heading over an empty box. The gate
+is now "two or more", and a one-dimension exam is asserted hidden on load and
+after a switch from the two-dimension fixture (which also drops that exam's
+heatmap and insights, so nothing queries the new exam with the old axes).
 """
 from __future__ import annotations
 
@@ -129,9 +137,30 @@ def exams(wimi_session: WimiTestSession) -> dict:
         review_session_id=session.id, user_answer="a", correct_answer="b",
         primary_subject_ids=[node.id],
     )
+    one = db.create_exam_context(
+        exam_name="W722 One Axis Exam", exam_description="Issue #722",
+        hierarchy_levels=["System", "Topic"],
+    )
+    axis = db.create_dimension(one.id, "System", 1)
+    one_node = db.create_subject_node(
+        exam_context=one.exam_name, name="Renal", level_type="System",
+        dimension_id=axis,
+    )
+    one_session = db.create_review_session(
+        exam_context_id=one.id, total_questions=1, total_incorrect=1,
+        session_name="W722", date_encountered=date.today(),
+    )
+    db.create_question_entry(
+        review_session_id=one_session.id, user_answer="a", correct_answer="b",
+        primary_subject_ids=[one_node.id],
+    )
     multi = seed_multi_dimensional(db)
     db.conn.commit()
-    return {"simple": simple.id, "multi": multi.exam_context_id, "db": db}
+    assert db.exam_uses_dimensions(one.id), (
+        "precondition: the one-axis exam must count as dimensioned, or the "
+        "#722 tests below measure #473's path instead")
+    return {"simple": simple.id, "one": one.id,
+            "multi": multi.exam_context_id, "db": db}
 
 
 @pytest.mark.slow
@@ -203,3 +232,41 @@ def test_the_preference_still_hides_one_on_a_multi_dimensional_exam(
     assert _shown(state, "crossDimensionSection") and _shown(
         state, "recommendationsSection"), (
         f"switching one section off hid the others too: {state}")
+
+
+@pytest.mark.slow
+@pytest.mark.regression
+def test_a_one_dimension_exam_does_not_show_them(
+    wimi_page: WimiPage, exams: dict,
+) -> None:
+    """#722: each section compares two axes, so one axis must not open them."""
+    state = _open(wimi_page, exams["one"])
+    shown = [sid for sid in SECTIONS.values() if _shown(state, sid)]
+    assert shown == [], (
+        f"on an exam with ONE dimension these sections are displayed: {shown} "
+        f"({state}). They need two axes; the gate read `length > 0` -- #722")
+
+
+@pytest.mark.slow
+@pytest.mark.regression
+def test_switching_to_a_one_dimension_exam_hides_them(
+    wimi_page: WimiPage, exams: dict,
+) -> None:
+    """The exam filter path, from an exam that legitimately shows them."""
+    state = _open(wimi_page, exams["multi"])
+    assert all(_shown(state, sid) for sid in SECTIONS.values()), (
+        f"precondition: the multi-dimensional exam should show all three "
+        f"before the switch: {state}")
+
+    before = _settled_count(wimi_page)
+    wimi_page.eval_js(
+        "(() => { const s = document.getElementById('examFilter');"
+        " s.value = %s; s.dispatchEvent(new Event('change')); })()"
+        % json.dumps(str(exams["one"])))
+    _wait_settled(wimi_page, before, "switching to the one-dimension exam")
+
+    state = json.loads(wimi_page.eval_js(READ_SECTIONS))
+    shown = [sid for sid in SECTIONS.values() if _shown(state, sid)]
+    assert shown == [], (
+        f"after switching to a one-dimension exam these are still displayed: "
+        f"{shown} ({state}) -- #722 via the exam filter")

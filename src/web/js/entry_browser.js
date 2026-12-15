@@ -6,6 +6,9 @@
  */
 
 class EntryBrowser {
+    /** Rows the session filter draws before it asks for a search (#980). */
+    static SESSION_LIST_RENDER_LIMIT = 20;
+
     /**
      * Every filter, in its "not filtering" state.
      *
@@ -45,8 +48,15 @@ class EntryBrowser {
             dateFrom: null,
             dateTo: null,
             sessionId: null,
+            // #998: 'all', 'practice', 'practice_exam' or 'unspecified'.
+            sessionKind: 'all',
+            // #831 Wave 2: 'mistakes' (the default), 'all' or 'correct'.
+            result: 'mistakes',
             sortBy: 'date_desc',
-            isDraft: null
+            isDraft: null,
+            // #1117 Wave 3: only the entries an assistant made that the
+            // student has not yet gone through, in the order it made them.
+            assistantReview: false
         };
     }
 
@@ -94,6 +104,14 @@ class EntryBrowser {
         // Selection mode state
         this.selectionMode = false;
         this.selectedEntryIds = new Set();
+
+        // #1193 Wave 11: an assistant's change redraws the grid. Every load
+        // of the student's own bumps the sequence, so a redraw that was in
+        // flight when they changed a filter draws nothing (theirs wins);
+        // a redraw waits while one of their loads is running.
+        this.entriesRequestSeq = 0;
+        this.entryLoadsInFlight = 0;
+        this.assistantRedraw = null;
 
         // "The page is still markup." Cleared by markPageReady(), which is
         // the one place that also removes `inert` from .app-container
@@ -190,6 +208,18 @@ class EntryBrowser {
                 console.warn('Could not load user preferences, using defaults:', e);
             }
 
+            // The remembered Result filter (#831 Wave 2), unless a link said.
+            if (!this.resultFromUrl) {
+                try {
+                    const remembered = await api.getEntryBrowserResult();
+                    if (remembered && ['mistakes', 'all', 'correct'].includes(remembered.result)) {
+                        this.filters.result = remembered.result;
+                    }
+                } catch (e) {
+                    console.warn('Could not read the Result filter, using Mistakes:', e);
+                }
+            }
+
             // Cache DOM elements
             this.cacheElements();
 
@@ -198,6 +228,9 @@ class EntryBrowser {
 
             // Load initial data
             await this.loadInitialData();
+
+            // #1193 Wave 11: an assistant's change redraws the grid.
+            this.listenForAssistantChanges();
 
             console.log('✅ Entry Browser ready');
         } finally {
@@ -279,6 +312,21 @@ class EntryBrowser {
             this.filters.missingAny = params.get('missing').split(',')
                 .filter(w => w === 'difficulty' || w === 'time');
         }
+        // #831 Wave 2: a link says which results it counted (a mistake
+        // view's card sends 0 with its switch off and 'all' with it on), and
+        // that wins over the remembered choice without replacing it.
+        const result = { '0': 'mistakes', '1': 'correct', 'all': 'all' }[params.get('is_correct')];
+        this.resultFromUrl = !!result;
+        if (result) this.filters.result = result;
+        // #1117 Wave 3: the dashboard's "to review" link. Every result,
+        // because an assistant's block logs right answers too.
+        if (params.get('review') === 'assistant') {
+            this.filters.assistantReview = true;
+            if (!result) {
+                this.filters.result = 'all';
+                this.resultFromUrl = true;
+            }
+        }
         const counted = parseInt(params.get('counted_subject'), 10);
         if (Number.isInteger(counted)) {
             this.filters.countedSubjectId = counted;
@@ -294,6 +342,12 @@ class EntryBrowser {
             examBadge: document.getElementById('examBadge'),
             totalEntries: document.getElementById('totalEntries'),
             draftCount: document.getElementById('draftCount'),
+            reviewStat: document.getElementById('reviewStat'),
+            reviewCount: document.getElementById('reviewCount'),
+            reviewStatBtn: document.getElementById('reviewStatBtn'),
+            assistantReviewOnly: document.getElementById('assistantReviewOnly'),
+            reviewStart: document.getElementById('reviewStart'),
+            correctCount: document.getElementById('correctCount'),
             
             // Search
             searchInput: document.getElementById('searchInput'),
@@ -432,10 +486,42 @@ class EntryBrowser {
         // its container, whose text includes every option (#682).
         this.sortSelect.trigger?.setAttribute('data-tour-anchor', 'browser-sort-trigger');
         
+        // Result (#831 Wave 2), the same shape as Kind below, remembered.
+        const resultSelect = document.getElementById('resultFilter');
+        if (resultSelect) resultSelect.value = this.filters.result;
+        resultSelect?.addEventListener('change', () => {
+            this.setResultFilter(resultSelect.value || 'mistakes');
+            this.resetAndLoad();
+        });
+
+        // Session kind (#998): a native select, so it is keyboard-operable
+        // and named by its <label> with nothing extra.
+        const kindSelect = document.getElementById('sessionKindFilter');
+        kindSelect?.addEventListener('change', () => {
+            this.filters.sessionKind = kindSelect.value || 'all';
+            this.resetAndLoad();
+        });
+
         // Draft toggle
         this.elements.showDraftsOnly.addEventListener('change', (e) => {
             this.filters.isDraft = e.target.checked ? true : null;
             this.resetAndLoad();
+        });
+
+        // From the assistant, to review (#1117 Wave 3): the toggle, the
+        // header's count, and "Go through them in the entry form".
+        // On from the dashboard's link (parseUrlParams) before any of this.
+        if (this.elements.assistantReviewOnly) {
+            this.elements.assistantReviewOnly.checked = !!this.filters.assistantReview;
+        }
+        this.elements.assistantReviewOnly?.addEventListener('change', (e) => {
+            this.setAssistantReview(e.target.checked);
+        });
+        this.elements.reviewStatBtn?.addEventListener('click', () => {
+            this.setAssistantReview(true);
+        });
+        this.elements.reviewStart?.addEventListener('click', () => {
+            this.startAssistantReview();
         });
         
         // Clear all filters
@@ -495,8 +581,8 @@ class EntryBrowser {
             this.applyTagFilter();
         });
         
-        // No error type is exclusive with the types (#898): ticking one
-        // side unticks the other, so the panel never shows a pair the
+        // No error type is exclusive with the types (#898): checking one
+        // side unchecks the other, so the panel never shows a pair the
         // request would refuse.
         this.elements.untaggedOnly?.addEventListener('change', (e) => {
             if (e.target.checked) this.clearTagSelection({ keepUntagged: true });
@@ -727,7 +813,8 @@ class EntryBrowser {
         
         try {
             this.sessions = await api.getSessionsForFilter(this.examContextId);
-            this.renderSessionList();
+            const search = this.elements.sessionSearch;
+            this.renderSessionList({ searchTerm: search ? search.value : '' });
         } catch (error) {
             console.error('Failed to load sessions:', error);
         }
@@ -742,6 +829,9 @@ class EntryBrowser {
             const stats = await api.getEntryStatistics(this.examContextId);
             this.elements.totalEntries.textContent = stats.total || 0;
             this.elements.draftCount.textContent = stats.drafts || 0;
+            this.paintAssistantReviewCount(stats.to_review || 0);
+            if (this.elements.correctCount) this.elements.correctCount.textContent = stats.correct || 0;
+            this.stats = stats;
         } catch (error) {
             console.error('Failed to load statistics:', error);
         }
@@ -815,10 +905,22 @@ class EntryBrowser {
         if (this.filters.isDraft !== null) {
             params.is_draft = this.filters.isDraft;
         }
+        if (this.filters.assistantReview) {
+            params.assistant_review = true;
+        }
+        if (this.filters.sessionKind && this.filters.sessionKind !== 'all') {
+            params.session_kind = this.filters.sessionKind;
+        }
+        // #831 Wave 2: the Result filter. Mistakes is the default and is
+        // still a filter: it is sent, and it narrows.
+        if (this.filters.result === 'mistakes') params.is_correct = false;
+        else if (this.filters.result === 'correct') params.is_correct = true;
         return params;
     }
 
     async loadEntries(append = false) {
+        this.entriesRequestSeq += 1;
+        this.entryLoadsInFlight += 1;
         try {
             if (!append) {
                 this.showLoading();
@@ -853,7 +955,101 @@ class EntryBrowser {
         } catch (error) {
             console.error('Failed to load entries:', error);
             this.showError('Failed to load entries. Please try again.');
+        } finally {
+            this.entryLoadsInFlight -= 1;
         }
+    }
+
+    /**
+     * Redraw when an assistant's change lands (#1193 Wave 11). The kinds
+     * are what a card or a filter list shows: the entry itself, the
+     * subjects and error types named on it, and the sessions listed in the
+     * Session filter. A burst is one redraw (assistant_redraw.js).
+     */
+    listenForAssistantChanges() {
+        if (typeof AssistantRedraw === 'undefined') return;
+        this.assistantRedraw = AssistantRedraw.watch({
+            name: 'entry-browser',
+            kinds: ['entry', 'subject', 'subject_edge', 'subject_alias', 'dimension',
+                'error_type', 'review_session', 'session'],
+            redraw: (marks) => this.redrawForAssistant(marks)
+        });
+    }
+
+    /** Whether the filter panel holding `element` is open. */
+    filterPanelOpen(element) {
+        const group = element && element.closest('.filter-group');
+        return !!(group && group.classList.contains('open'));
+    }
+
+    /**
+     * Read the grid again in place: the same filters, sort and number of
+     * rows the student has loaded, no loading state (so nothing jumps), the
+     * selection kept, focus kept. A filter list is read again only while its
+     * panel is closed: an open panel may hold choices not yet applied, and
+     * those are the student's. Returns false (try later) while a load of
+     * the student's own is running.
+     */
+    async redrawForAssistant(marks) {
+        if (!this.isPageReady || this.entryLoadsInFlight > 0) return false;
+        const kinds = new Set((marks || []).map(m => m.target_kind));
+        const seq = ++this.entriesRequestSeq;
+        const params = {
+            page: 1,
+            per_page: Math.max(this.perPage, this.currentPage * this.perPage),
+            sort_by: this.filters.sortBy
+        };
+        if (this.examContextId) params.exam_context_id = this.examContextId;
+        Object.assign(params, this.filterParams());
+        const before = new Map(this.entries.map(e => [e.id, JSON.stringify(e)]));
+        const result = await api.getEntriesPaginated(params);
+        if (seq !== this.entriesRequestSeq) return true;   // the student's load won
+
+        const changed = [];
+        await AssistantRedraw.keepFocus(async () => {
+            this.entries = result.entries || [];
+            this.totalEntries = result.total;
+            if (this.entries.length === 0) {
+                this.showEmpty();
+            } else {
+                this.renderEntries(false);
+            }
+            this.updatePagination();
+            this.updateActiveFilters();
+            this.updateSelectionUI();
+        });
+        const marked = new Set(AssistantRedraw.idsOf(marks, 'entry'));
+        this.entries.forEach(entry => {
+            const was = before.get(entry.id);
+            if (marked.has(entry.id) || (was !== undefined && was !== JSON.stringify(entry))
+                    || (was === undefined && marked.size)) {
+                const card = this.elements.entryGrid.querySelector(
+                    `.entry-card[data-entry-id="${Number(entry.id)}"]`);
+                if (card) changed.push(card);
+            }
+        });
+
+        const lists = [this.loadStatistics()];
+        if ((kinds.has('subject') || kinds.has('subject_edge') || kinds.has('subject_alias')
+                || kinds.has('dimension')) && !this.filterPanelOpen(this.elements.subjectDropdown)) {
+            lists.push(this.loadSubjects());
+        }
+        if (kinds.has('error_type') && !this.filterPanelOpen(this.elements.tagDropdown)) {
+            lists.push(this.loadTags());
+        }
+        if ((kinds.has('review_session') || kinds.has('session'))
+                && !this.filterPanelOpen(this.elements.sessionDropdown)) {
+            lists.push(this.loadSessions());
+        }
+        await Promise.all(lists);
+
+        if (changed.length) {
+            AssistantRedraw.highlight(changed);
+            AssistantRedraw.announce(changed.length === 1
+                ? 'The assistant changed an entry. The list shows it now.'
+                : `The assistant changed ${changed.length} entries. The list shows them now.`);
+        }
+        return true;
     }
     
     /**
@@ -958,6 +1154,17 @@ class EntryBrowser {
         // Answers
         card.querySelector('.your-answer').textContent = entry.user_answer || '—';
         card.querySelector('.correct-answer').textContent = entry.correct_answer || '—';
+        // #831 Wave 2: a question answered correctly has no wrong answer to
+        // show, and says Correct in words.
+        if (entry.is_correct) {
+            card.querySelector('.answer-row.wrong')?.setAttribute('hidden', '');
+            const badge = card.querySelector('.result-badge');
+            if (badge) {
+                badge.hidden = false;
+                badge.setAttribute('data-testid', `browser-row-${entry.id}-correct`);
+            }
+            if (!entry.correct_answer) card.querySelector('.answer-preview')?.setAttribute('hidden', '');
+        }
         
         // Reflection preview. Reflections are stored as TinyMCE HTML, so
         // reduce them to plain text for the two-line clamp (#3): assigning
@@ -968,7 +1175,9 @@ class EntryBrowser {
         const reflectionText = window.WimiTextPreview.htmlToPreviewText(entry.reflection);
         if (reflectionText) {
             reflectionPreview.textContent = reflectionText;
-        } else {
+        } else if (!entry.is_correct) {
+            // A correct answer needs no reflection, so its absence is not
+            // worth a line (#831 Wave 2).
             reflectionPreview.textContent = 'No reflection added';
             reflectionPreview.style.fontStyle = 'italic';
         }
@@ -1361,20 +1570,10 @@ class EntryBrowser {
      * Case-insensitive partial matching on session name
      */
     filterSessionList(searchTerm) {
-        const container = this.elements.sessionList;
-        const items = container.querySelectorAll('.session-item');
-        const lowerSearch = searchTerm.toLowerCase().trim();
-
-        items.forEach(item => {
-            if (!lowerSearch) {
-                item.style.display = '';
-                return;
-            }
-
-            const sessionName = item.querySelector('.session-name');
-            const name = sessionName ? sessionName.textContent.toLowerCase() : '';
-            item.style.display = name.includes(lowerSearch) ? '' : 'none';
-        });
+        // Re-render rather than hide rows: only a bounded number of sessions
+        // is drawn (#980), so a match outside that window has no row to
+        // reveal. The radio the student has checked but not applied is kept.
+        this.renderSessionList({ searchTerm, keepPending: true });
     }
 
     /**
@@ -1499,11 +1698,40 @@ class EntryBrowser {
         });
     }
     
-    renderSessionList() {
+    /**
+     * Draw the session filter's rows (#980).
+     *
+     * At most SESSION_LIST_RENDER_LIMIT rows are drawn, the most recently
+     * active first (the slot's order). The search field reaches every
+     * session, not only the drawn ones, and a line under the list says how
+     * many are not drawn, so a bound never reads as the whole list. The
+     * checked session is always drawn, even outside the window or the
+     * search, because Apply applies it and a choice nobody can see is not
+     * one the student can check.
+     */
+    renderSessionList({ searchTerm = '', keepPending = false } = {}) {
         const container = this.elements.sessionList;
+
+        let checkedId = this.filters.sessionId;
+        if (keepPending) {
+            const prior = container.querySelector('input[type="radio"]:checked');
+            checkedId = prior ? parseInt(prior.value) : null;
+        }
+
+        const label = s => s.name || `Session ${s.id}`;
+        const needle = (searchTerm || '').toLowerCase().trim();
+        const matches = needle
+            ? this.sessions.filter(s => label(s).toLowerCase().includes(needle))
+            : this.sessions;
+        const shown = matches.slice(0, EntryBrowser.SESSION_LIST_RENDER_LIMIT);
+        if (checkedId !== null && !shown.some(s => s.id === checkedId)) {
+            const checked = this.sessions.find(s => s.id === checkedId);
+            if (checked) shown.unshift(checked);
+        }
+
         container.innerHTML = '';
 
-        this.sessions.forEach(session => {
+        shown.forEach(session => {
             const item = document.createElement('label');
             item.className = 'session-item';
             item.setAttribute('data-testid', `browser-session-item-${session.id}`);
@@ -1512,7 +1740,7 @@ class EntryBrowser {
             radio.type = 'radio';
             radio.name = 'session';
             radio.value = session.id;
-            radio.checked = this.filters.sessionId === session.id;
+            radio.checked = checkedId === session.id;
             radio.setAttribute('data-testid', `browser-session-radio-${session.id}`);
             
             const info = document.createElement('div');
@@ -1524,7 +1752,11 @@ class EntryBrowser {
             
             const meta = document.createElement('div');
             meta.className = 'session-meta';
-            meta.textContent = `${this.formatDate(session.date)} • ${session.entries_completed}/${session.total_incorrect} entries`;
+            // A new session counts its questions (#831 Wave 2); an older one
+            // keeps its finished-of-typed figure.
+            meta.textContent = session.totals_source === 'logged'
+                ? `${this.formatDate(session.date)} • ${session.total_questions} question${session.total_questions === 1 ? '' : 's'}`
+                : `${this.formatDate(session.date)} • ${session.entries_completed}/${session.total_incorrect} entries`;
             
             info.appendChild(name);
             info.appendChild(meta);
@@ -1533,6 +1765,23 @@ class EntryBrowser {
             item.appendChild(info);
             container.appendChild(item);
         });
+
+        const notDrawn = matches.filter(s => !shown.includes(s)).length;
+        if (notDrawn > 0) {
+            const more = document.createElement('div');
+            more.className = 'session-list-more';
+            more.setAttribute('data-testid', 'browser-session-more');
+            more.textContent = needle
+                ? `${notDrawn} more ${notDrawn === 1 ? 'session matches' : 'sessions match'}. Type more of the name to narrow the list.`
+                : `${notDrawn} older ${notDrawn === 1 ? 'session is' : 'sessions are'} not listed. Search to find ${notDrawn === 1 ? 'it' : 'them'}.`;
+            container.appendChild(more);
+        } else if (needle && shown.length === 0) {
+            const none = document.createElement('div');
+            none.className = 'session-list-more';
+            none.setAttribute('data-testid', 'browser-session-more');
+            none.textContent = 'No session matches that name.';
+            container.appendChild(none);
+        }
     }
     
     // Filter application methods
@@ -1645,9 +1894,9 @@ class EntryBrowser {
     }
     
     /**
-     * Put the ticked types, the match mode and No error type in force.
+     * Put the checked types, the match mode and No error type in force.
      *
-     * #898: this used to rebuild tagIds from the ticked boxes alone, so a
+     * #898: this used to rebuild tagIds from the checked boxes alone, so a
      * type that arrived in the URL with no box in the list -- one no longer
      * on the exam's list, before getTagsForFilter offered those -- was
      * silently dropped by Apply, and the page went on filtering by fewer
@@ -1657,13 +1906,13 @@ class EntryBrowser {
     applyTagFilter() {
         const boxes = Array.from(this.elements.tagList.querySelectorAll('input[type="checkbox"]'));
         const drawn = new Set(boxes.map(cb => parseInt(cb.value, 10)));
-        const ticked = boxes.filter(cb => cb.checked).map(cb => parseInt(cb.value, 10));
+        const checked = boxes.filter(cb => cb.checked).map(cb => parseInt(cb.value, 10));
         const undrawn = this.filters.tagIds.filter(id => !drawn.has(id));
 
         this.filters.untagged = !!this.elements.untaggedOnly?.checked;
         this.filters.tagIds = this.filters.untagged
             ? []
-            : [...new Set([...ticked, ...undrawn])];
+            : [...new Set([...checked, ...undrawn])];
         const mode = document.querySelector('input[name="tagMatchMode"]:checked');
         this.filters.tagMode = mode && mode.value === 'all' ? 'all' : 'any';
 
@@ -1686,9 +1935,9 @@ class EntryBrowser {
     // ---------------------------------------------------------------
 
     applyDifficultyFilter() {
-        const ticked = this.elements.difficultyList
+        const checked = this.elements.difficultyList
             .querySelectorAll('input[type="checkbox"]:checked');
-        this.filters.difficultyLevels = Array.from(ticked)
+        this.filters.difficultyLevels = Array.from(checked)
             .map(cb => parseInt(cb.value, 10)).sort((a, b) => a - b);
         this.setMissing('difficulty', !!this.elements.missingDifficulty?.checked);
         this.syncFilterControls();
@@ -1904,10 +2153,16 @@ class EntryBrowser {
             this.sortSelect.setValue('date_desc');
         }
         this.elements.showDraftsOnly.checked = false;
-        
+        if (this.elements.assistantReviewOnly) this.elements.assistantReviewOnly.checked = false;
+        this.paintReviewStart();
+
         this.elements.subjectFilterValue.textContent = 'All';
         this.elements.tagFilterValue.textContent = 'All';
         this.elements.dateFilterValue.textContent = 'All Time';
+        const kindSelect = document.getElementById('sessionKindFilter');
+        if (kindSelect) kindSelect.value = 'all';
+        // Back to the default, Mistakes, and remembered as the choice.
+        this.setResultFilter('mistakes');
         this.elements.sessionFilterValue.textContent = 'All';
         
         this.clearSubjectSelection();
@@ -1970,8 +2225,23 @@ class EntryBrowser {
         if (this.filters.sessionId) {
             chips.push({ label: 'Session', type: 'session' });
         }
+        if (this.filters.sessionKind && this.filters.sessionKind !== 'all') {
+            const kindLabels = { practice: 'Practice', practice_exam: 'Practice exam',
+                                 unspecified: 'Unspecified' };
+            chips.push({ label: `Kind: ${kindLabels[this.filters.sessionKind] || this.filters.sessionKind}`,
+                         type: 'kind' });
+        }
         if (this.filters.isDraft) {
             chips.push({ label: 'Drafts only', type: 'draft' });
+        }
+        if (this.filters.assistantReview) {
+            chips.push({ label: 'From the assistant, to review, in the order it made them',
+                         type: 'review' });
+        }
+        // Only a departure from the default (Mistakes) is a chip.
+        if (this.filters.result === 'all' || this.filters.result === 'correct') {
+            chips.push({ label: this.filters.result === 'all' ? 'Result: All' : 'Result: Correct',
+                         type: 'result' });
         }
         
         this.elements.activeFilters.style.display = chips.length > 0 ? 'flex' : 'none';
@@ -2058,6 +2328,18 @@ class EntryBrowser {
                 this.filters.isDraft = null;
                 this.elements.showDraftsOnly.checked = false;
                 break;
+            case 'review':
+                this.setAssistantReview(false, { reload: false });
+                break;
+            case 'kind': {
+                this.filters.sessionKind = 'all';
+                const kindSelect = document.getElementById('sessionKindFilter');
+                if (kindSelect) kindSelect.value = 'all';
+                break;
+            }
+            case 'result':
+                this.setResultFilter('mistakes');
+                break;
         }
         this.resetAndLoad();
     }
@@ -2114,15 +2396,83 @@ class EntryBrowser {
         this.elements.loadingState.style.display = 'none';
     }
     
+    /**
+     * From the assistant, to review (#1117 Wave 3), on or off. On, it shows
+     * every result -- an assistant's block logs right answers too -- for
+     * this visit only: the remembered Result choice is not overwritten,
+     * and turning the filter off puts it back.
+     */
+    setAssistantReview(on, { reload = true } = {}) {
+        this.filters.assistantReview = !!on;
+        if (this.elements.assistantReviewOnly) this.elements.assistantReviewOnly.checked = !!on;
+        const select = document.getElementById('resultFilter');
+        if (on) {
+            if (this.filters.result !== 'all') this.resultBeforeReview = this.filters.result;
+            this.filters.result = 'all';
+            if (select) select.value = 'all';
+        } else if (this.resultBeforeReview) {
+            this.filters.result = this.resultBeforeReview;
+            if (select) select.value = this.resultBeforeReview;
+            this.resultBeforeReview = null;
+        }
+        this.paintReviewStart();
+        if (reload) this.resetAndLoad();
+    }
+
+    /** The header's count, shown only while there is something to review. */
+    paintAssistantReviewCount(count) {
+        this.assistantReviewTotal = count;
+        if (this.elements.reviewCount) this.elements.reviewCount.textContent = String(count);
+        if (this.elements.reviewStat) this.elements.reviewStat.hidden = count === 0;
+        this.paintReviewStart();
+    }
+
+    paintReviewStart() {
+        const btn = this.elements.reviewStart;
+        if (btn) btn.hidden = !(this.filters.assistantReview && this.assistantReviewTotal > 0);
+    }
+
+    /** Open the first one in the entry form; Save & Next goes on from it. */
+    async startAssistantReview() {
+        try {
+            const found = await api.getAssistantReviewCount(this.examContextId);
+            const first = found && found.first;
+            if (!first) {
+                this.paintAssistantReviewCount(0);
+                return;
+            }
+            window.location.href = `question_entry.html?session_id=${encodeURIComponent(first.review_session_id)}`
+                + `&entry=${encodeURIComponent(first.entry_id)}`;
+        } catch (e) {
+            console.error('Could not open the first entry to review:', e);
+        }
+    }
+
+    /** Set the Result filter and remember it (#831 Wave 2). A failed save
+     *  leaves the filter applied for this visit and says nothing. */
+    setResultFilter(value) {
+        this.filters.result = value;
+        const select = document.getElementById('resultFilter');
+        if (select) select.value = value;
+        api.setEntryBrowserResult(value).catch(e =>
+            console.warn('Could not remember the Result filter:', e));
+    }
+
     showEmpty() {
         this.elements.emptyState.style.display = 'flex';
         this.elements.entryGrid.style.display = 'none';
         this.elements.paginationArea.style.display = 'none';
         
         // Update empty state message based on filters
-        // #702: whatever loadEntries() sent as a filter counts here.
-        const hasFilters = Object.keys(this.filterParams()).length > 0;
-        
+        // #702: whatever loadEntries() sent as a filter counts here. The
+        // Result filter is always sent (Mistakes is the default), so it
+        // counts only when entries exist for it to have hidden (#831).
+        const params = this.filterParams();
+        const resultOnly = Object.keys(params).length === 1 && 'is_correct' in params;
+        const hasFilters = resultOnly
+            ? (this.stats ? (this.stats.total || 0) > 0 : true)
+            : Object.keys(params).length > 0;
+
         document.getElementById('emptyTitle').textContent = hasFilters 
             ? 'No entries match your filters'
             : 'No entries yet';

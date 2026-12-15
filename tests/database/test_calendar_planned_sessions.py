@@ -71,7 +71,7 @@ def test_exam_less_plans_are_allowed_and_scoped_by_user(db):
     ({"planned_start_time": "9am"}, "HH:MM"),
     ({"planned_start_time": "25:00"}, "24-hour"),
     ({"planned_duration_minutes": 0}, "between 1 and 1440"),
-    ({"planned_questions": -1}, "above zero"),
+    ({"planned_questions": -1}, "between 1 and 1000"),
     ({"exam_context_id": 777}, "not one of this profile's exams"),
     ({"goal_id": 777}, "not one of this profile's goals"),
     ({"recurrence_rule": "FREQ=DAILY"}, "FREQ=WEEKLY"),
@@ -83,14 +83,19 @@ def test_refusals_are_sentences(db, kwargs, fragment):
 
 
 @pytest.mark.database
-def test_a_bank_from_another_exam_is_refused_and_an_unbound_bank_is_not(db, exam, bank):
+def test_a_bank_must_be_listed_on_the_plans_exam(db, exam, bank):
+    """#989: a bank fits an exam it is listed on (question_source_exams). A
+    bank on no exam no longer serves every exam; listing it is one call."""
     other = db.create_exam_context(exam_name="Other")
-    with pytest.raises(PlannedSessionError, match="different exam"):
+    with pytest.raises(PlannedSessionError, match="not listed on this exam"):
         db.create_planned_session(WED, exam_context_id=other.id, question_source_id=bank.id)
     with pytest.raises(PlannedSessionError, match="choose the exam first"):
         db.create_planned_session(WED, question_source_id=bank.id)
     loose = db.create_question_source(source_name="Loose")
-    assert db.create_planned_session(WED, exam_context_id=other.id, question_source_id=loose.id)["question_source_id"] == loose.id
+    with pytest.raises(PlannedSessionError, match="not listed on this exam"):
+        db.create_planned_session(WED, exam_context_id=other.id, question_source_id=loose.id)
+    db.add_question_source_to_exam(bank.id, other.id)
+    assert db.create_planned_session(WED, exam_context_id=other.id, question_source_id=bank.id)["question_source_id"] == bank.id
 
 
 @pytest.mark.database

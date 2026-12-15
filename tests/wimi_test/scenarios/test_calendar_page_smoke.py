@@ -73,8 +73,8 @@ def test_the_page_opens_and_draws_today(calendar: WimiPage) -> None:
     # the user agent's `[hidden]` rule, both dialogs painted, and the page
     # behind them hidden from assistive tech.
     displays = calendar.eval_js(
-        "['cal-plan-modal', 'cal-remove-modal'].map(id => getComputedStyle(document.getElementById(id)).display)")
-    assert displays == ["none", "none"], displays
+        "['cal-plan-modal', 'cal-remove-modal', 'cal-series-modal'].map(id => getComputedStyle(document.getElementById(id)).display)")
+    assert displays == ["none", "none", "none"], displays
 
 
 @pytest.mark.slow
@@ -110,3 +110,40 @@ def test_the_plan_dialog_draws_an_accessibility_boundary(calendar: WimiPage) -> 
     assert held > 0, (
         "the tree shrank but modal_dialog.js holds no aria-hidden attributes, so something else "
         f"caused it (held={held}); this is not measuring the boundary (#319)")
+
+
+@pytest.mark.slow
+@pytest.mark.regression
+def test_a_pending_proposal_draws_a_ghost_first_and_the_dialogs_stay_hidden(
+        wimi_session: WimiTestSession, wimi_page: WimiPage) -> None:
+    """#984 decision 10: an assistant's pending plan is drawn in the grid as
+    a ghost chip, ahead of the day's other chips so "+N more" never hides
+    it, and adding it leaves both dialogs hidden (the .cal-modal-backdrop
+    [hidden] rule the smoke above guards)."""
+    from database import proposal_ops
+    proposal_ops.register_builtin_ops()
+    db = wimi_session.user.db
+    exam = db.create_exam_context(exam_name="Ghost Exam")
+    today = date.today()
+    for n in range(3):
+        db.create_planned_session(today, exam_context_id=exam.id, title=f"Real {n}")
+    filed = db.create_proposal("plans.create_planned_session", {
+        "planned_date": today.isoformat(), "exam_context_id": exam.id,
+        "title": "Proposed one"})
+    wimi_page.goto("calendar")
+    _wait_released(wimi_page)
+    cell = wimi_page.eval_js(
+        "(() => { const td = document.querySelector('td[data-date=\"' + LocalDate.today() + '\"]');"
+        " const chips = [...td.querySelectorAll('.cal-event')];"
+        " return { kinds: chips.map(c => c.getAttribute('data-kind')),"
+        "   ghost: (td.querySelector('.cal-ghost') || {}).textContent || null,"
+        "   pid: (td.querySelector('.cal-ghost') || {dataset: {}}).dataset.proposalId || null,"
+        "   label: td.getAttribute('aria-label') }; })()")
+    assert cell["kinds"][0] == "proposal", cell
+    assert "Proposed" in cell["ghost"] and "Proposed one" in cell["ghost"], cell
+    assert cell["pid"] == str(filed["proposal_id"]), cell
+    assert "1 proposed by an assistant" in cell["label"], cell
+    assert db.fetchone("SELECT COUNT(*) AS n FROM planned_sessions WHERE title = 'Proposed one'")["n"] == 0
+    displays = wimi_page.eval_js(
+        "['cal-plan-modal', 'cal-remove-modal', 'cal-series-modal'].map(id => getComputedStyle(document.getElementById(id)).display)")
+    assert displays == ["none", "none", "none"], displays

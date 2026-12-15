@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -117,9 +118,10 @@ The two that matter on a first pass:
   them blank. The other three fields on that step are optional; the section
   after the list says where two of them end up.
 
-The rest have working defaults, so you can leave them as they are. One thing
-they set lasts, though: the names of your tree's levels, as the next list
-explains.
+The rest have working defaults, so you can leave them as they are. Every step
+after *Choose a Template* can be changed later with the exam card's **Edit**
+button, which opens the wizard past the template step; the template itself
+cannot be picked again.
 
 - **Choose a Template** offers ten real exams, filtered by the type you picked
   on the first step; the section after the list explains what that hides.
@@ -128,15 +130,17 @@ explains.
 - **Define Dimensions**, for multi-dimensional exams only, names the axes. It
   will not let you past until every axis has a name and no two share one.
 - **Subject Hierarchy** names the *levels* of your tree, by default System,
-  Subsystem, Topic, Subtopic and Child. It does not create subjects. The list
-  is read-only: the names are the template's, or those five defaults if you
-  started from scratch, and no screen in WIMI renames a level once the exam
-  exists. So if the level names matter to you, the template is where to choose
-  them.
+  Subsystem, Topic, Subtopic and Child, or the template's own names if you
+  picked one. It does not create subjects. Type over a name to rename a level,
+  and **+ Add a deeper level** adds one at the end. You can do both later with
+  the exam's **Edit** button, where a rename also renames the level on every
+  subject already at it, and **Remove** takes out a level the exam has,
+  asking which level its subjects move to.
 - **Exam Length** is *Fixed length*, *Variable length (CAT)* or *Don't know
   yet*, and the last of those is the default. Filling it in is what turns a
   percentage into "25 of 280 questions" later; leaving it is fine for now.
-- **Weight Calculation Settings** can be left alone.
+- **Weight Calculation Settings** sets only how many decimal places a weight
+  carries, and can be left alone.
 
 The last step is **Review & Create** and the button is **Create Exam**. A
 confirmation appears with a single button, **Continue to Dashboard**.
@@ -175,6 +179,20 @@ repeats it. **Additional Notes** is kept with the exam and shown nowhere else:
 the only place you will read it again is this wizard, when you reopen the exam
 with the card's **Edit** button.
 
+### Question banks
+
+The same step lists the question banks you practice this exam with. Add one
+from your library, or a new one by name and, if you like, its web address.
+The first in the list is the bank the browser pane opens while you log a
+session. It is optional: skip it and add banks later, here with the card's
+**Edit** button or in Settings, Question Banks. **Remove** takes a bank off
+this exam only; the bank and its other exams stay.
+
+If a bank you add already has a confirmed results format on another exam
+(how its results table reads, from a block of results the assistant logged),
+WIMI offers to copy it. *Don't copy* is chosen until you choose an exam.
+Only the format is copied, never which subjects the bank's categories go to.
+
 ## Step 3. Put at least one subject in it
 
 <!-- tour
@@ -182,8 +200,9 @@ page: exam-wizard
 anchor: template-card
 text: A template brings the exam's axes and the names of its tree levels, and
   no subjects at all. Whichever you pick, your new exam starts with an empty
-  subject tree that you fill yourself, and keeps the template's level names:
-  nothing in WIMI renames a level afterwards.
+  subject tree that you fill yourself. The level names are a starting point:
+  the Subject Hierarchy step, now or later from the exam's Edit button, renames
+  them.
 -->
 
 <!-- tour
@@ -244,18 +263,29 @@ text: This is when you sat the questions, not when you are typing them up,
 Entries belong to a session, and a session is one sitting of practice
 questions. Start one from the exam card's **New Review Session** button.
 
-Four fields are required:
+Three fields are required:
 
 - **Question Source** is where the questions came from. The first time, there is
   nothing in the list, so use **+ Add New** beside it and name your question
-  bank.
+  bank. The list shows the banks listed on this exam; a bank you already use
+  for another exam is added with **Add from your other exams**, below the field,
+  rather than made again. If that bank already has a confirmed results format
+  on another exam, WIMI offers to copy it here, as the exam wizard does.
+  **Manage Sources** can take a bank off this exam (**Remove from this exam**);
+  it stays on your other exams.
+- **Kind of session** is **Practice** or **Practice exam**. It starts on
+  Practice; choose Practice exam for a full sitting you take as if it were the
+  real exam. Nothing is counted differently because of it, but the session list,
+  the entry browser and the analytics dashboard can each be filtered by it, so
+  you can look at the mistakes from your practice exams on their own.
 - **Date Encountered** is when you *took* the practice set. It defaults to
   today. This is the date the analytics use, so if you are catching up on a
   block you did last week, change it.
-- **Total Questions** is how many were in the set.
-- **Questions Incorrect** is how many you got wrong, and it decides how many
-  entries the next screen gives you. The entry form counts "Entry 1 of 12"
-  against this number.
+
+There is no count of questions to type. A session logs every question you
+answered, right or wrong, and counts them from what you log, so the entry form
+always has an empty slot for the next one and you finish the session when you
+are done.
 
 **Session Duration** and **Session Name** are optional. The duration does not
 start at *No Limit*: it starts at the default from Settings, 60 minutes unless
@@ -266,12 +296,14 @@ Press **Start Session** and WIMI takes you straight to the entry form.
 
 ## Step 5. Log one mistake
 
-The entry form opens on the first slot. Five things are required to save an
-entry: your answer, the correct answer, at least one primary subject, and the
-two written fields — **Why did you get this wrong?** and **Why is the correct
-answer correct?**. Everything else on the page is optional.
+The entry form opens on the first slot. Five things are required to save a
+question you got wrong: your answer, the correct answer, at least one primary
+subject, and the two written fields — **Why did you get this wrong?** and **Why
+is the correct answer correct?**. Everything else on the page is optional. A
+question you got right needs only its subject: pick it and press **Got it
+right**, or **Ctrl+Shift+G**.
 
-Two buttons at the bottom:
+The buttons at the bottom:
 
 - **Save as Draft** saves whatever is on the page with no checks at all. Use it
   when you want to come back to an entry. A draft still counts everywhere in the
@@ -279,8 +311,9 @@ Two buttons at the bottom:
 - **Save & Next** is the one that moves you on, and it is disabled until the
   entry is complete. Its label tells you why it is disabled: *Complete required
   fields* while something is missing, or *Assign subjects to images* when the
-  only thing outstanding is an attached image with no subject. On the last slot
-  it reads **Complete Review**.
+  only thing outstanding is an attached image with no subject. It always moves
+  on to the next slot; **Finish session** in the header is what ends the
+  session.
 
 While you type, WIMI saves in the background every thirty seconds whenever there
 is something unsaved, and the indicator at the top of the page tells you when it
@@ -300,10 +333,12 @@ text: Top mistake stays empty until you tag an entry with an error type, and
 -->
 
 Back on the dashboard, the **Quick Analytics** panel now has something in it.
-Four cards:
+Five cards:
 
 - **This week**, how many entries, with the change against the week before.
-- **Top subject**, the subject carrying the most entries.
+- **Top system**, the subject at the top of your tree whose branch holds the
+  most entries.
+- **Top topic**, the subject you tagged on the most entries.
 - **Top mistake**, the error type you tagged most. It stays empty if you have
   not tagged anything, because tags are optional.
 - **Streak**, consecutive days with an entry.

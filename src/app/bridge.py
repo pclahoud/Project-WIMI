@@ -20,6 +20,10 @@ from app.bridge_helpers import DateTimeEncoder, serialize_response  # noqa: F401
 
 from app.bridge_domains import (
     AnkiBridgeMixin,
+    AssistantProposalsBridgeMixin,
+    AssistantSettingsBridgeMixin,
+    AssistantEnginesBridgeMixin,
+    ScreenBridgeMixin,
     SerializerMixin,
     PreferencesBridgeMixin,
     ProfileBridgeMixin,
@@ -40,6 +44,7 @@ from app.bridge_domains import (
     HierarchyBridgeMixin,
     EdgesBridgeMixin,
     RelationsBridgeMixin,
+    SubjectNeighbourhoodBridgeMixin,
     RelationExtractionBridgeMixin,
     SubjectRestoreBridgeMixin,
     ExamContextBridgeMixin,
@@ -64,9 +69,14 @@ class DatabaseBridge(
     AssessmentBridgeMixin,
     CalendarBridgeMixin,
     AnkiBridgeMixin,
+    AssistantProposalsBridgeMixin,
+    AssistantSettingsBridgeMixin,
+    AssistantEnginesBridgeMixin,
+    ScreenBridgeMixin,
     HierarchyBridgeMixin,
     EdgesBridgeMixin,
     RelationsBridgeMixin,
+    SubjectNeighbourhoodBridgeMixin,
     RelationExtractionBridgeMixin,
     SubjectRestoreBridgeMixin,
     WeightBridgeMixin,
@@ -110,6 +120,17 @@ class DatabaseBridge(
     examContextUpdated = pyqtSignal(str)  # Emits exam_context_id
     weightUpdated = pyqtSignal(str)       # Emits node_id
     userDatabaseLoaded = pyqtSignal(int)  # Emits user_id when a profile's DB is attached (selectProfile + test-mode loadTestUserDatabase)
+    # #984 Wave 1: something changed in the assistant's proposal store from
+    # OUTSIDE this connection (an MCP client filed a proposal). JSON:
+    # {"kind": "proposals_changed", "pending": N}. Emitted by
+    # app.assistant_notifier.AssistantNotifier; pages connect to it in their
+    # own JS world through the channel (Wave 5 reuses it).
+    assistantEvent = pyqtSignal(str)
+    # #1092: who has the microphone, as JSON ({holder, label, view, phase})
+    # or "null" when it is free. Emitted by SttBridgeMixin whenever the
+    # lock changes; the entry form listens here and the WIMI panel through
+    # the panel's own channel object, which relays it.
+    microphoneChanged = pyqtSignal(str)
 
     def __init__(
         self,

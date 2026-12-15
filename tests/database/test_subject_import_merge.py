@@ -16,6 +16,7 @@ computations.
 """
 from __future__ import annotations
 
+import json
 import tempfile
 from datetime import date
 from pathlib import Path
@@ -276,12 +277,16 @@ def test_a_moved_subject_keeps_its_row_and_changes_parent(user_db, exam):
     )
     leaf_id = _active(user_db, exam.exam_name)["Leaf"]
 
+    # The file gives no level_type, so moving Leaf up a level implies a
+    # different level by position: a conflict since #1159 Wave 2 (decision
+    # 3), answered here so the test stays about the move.
     result = user_db.apply_subject_import(
         exam.id,
         _file(_node("Root", id="root", children=[
             _node("Branch", id="b"),
             _node("Leaf", id="leaf"),
         ])),
+        level_resolutions={leaf_id: "keep"},
     )
 
     assert _active(user_db, exam.exam_name)["Leaf"] == leaf_id
@@ -333,11 +338,14 @@ def test_a_subject_can_move_under_a_parent_the_same_import_creates(user_db, exam
     )
     leaf_id = _active(user_db, exam.exam_name)["Leaf"]
 
+    # Leaf moves a level deeper in a file with no level_type: a level
+    # conflict since #1159 Wave 2, answered so the test stays about the move.
     result = user_db.apply_subject_import(
         exam.id,
         _file(_node("Root", id="r", children=[
             _node("New Chapter", id="ch", children=[_node("Leaf", id="leaf")]),
         ])),
+        level_resolutions={leaf_id: "keep"},
     )
 
     after = _active(user_db, exam.exam_name)
@@ -560,7 +568,7 @@ def test_a_second_import_after_a_merge_is_still_a_no_op(user_db, exam):
     assert third['counts'] == {
         'added': 0, 'updated': 0, 'unchanged': 3, 'renamed': 0, 'moved': 0,
         'removed': 0, 'kept_in_use': 0, 'kept_as_ancestor': 0,
-        'entries_affected': 0,
+        'entries_affected': 0, 'level_conflicts': 0,
     }
 
 
@@ -613,3 +621,244 @@ def test_a_hand_added_second_parent_survives_a_re_import(user_db, exam):
         )
     }
     assert parents == {ids["Cardio"], ids["Pulm"]}
+
+
+# ==================== #1042: an alias may be a plain string ====================
+
+def _alias_rows(user_db, subject_id):
+    return sorted(
+        (a.alias_name, a.alias_type)
+        for a in user_db.get_aliases_for_subject(subject_id)
+    )
+
+
+def test_a_string_alias_imports_as_an_alternate_name(user_db, exam):
+    """#1042 (owner 2026-11-17, option a): ``"aliases": ["HTN"]`` used to
+    import nothing, with no warning on the plan or the apply."""
+    tree = _file(_node("Hypertension",
+                       aliases=["HTN", "  High blood pressure  "]))
+
+    plan = user_db.plan_subject_import(exam.id, tree)
+    assert plan['counts']['added'] == 1
+
+    user_db.apply_subject_import(exam.id, tree)
+    subject_id = _active(user_db, exam.exam_name)["Hypertension"]
+
+    assert _alias_rows(user_db, subject_id) == [
+        ("HTN", "alternate_name"),
+        ("High blood pressure", "alternate_name"),
+    ]
+
+
+def test_string_and_object_aliases_mix_and_dedupe(user_db, exam):
+    """The object form keeps its type; a string spelling the same name in
+    another case is the duplicate and is skipped. A blank string is
+    skipped the way a blank ``name`` is."""
+    tree = _file(_node("Hypertension", aliases=[
+        {"name": "HTN", "type": "acronym"},
+        "htn",
+        "   ",
+        "Essential hypertension",
+    ]))
+
+    user_db.apply_subject_import(exam.id, tree)
+    subject_id = _active(user_db, exam.exam_name)["Hypertension"]
+
+    assert _alias_rows(user_db, subject_id) == [
+        ("Essential hypertension", "alternate_name"),
+        ("HTN", "acronym"),
+    ]
+
+    # Re-importing the same file adds nothing.
+    result = user_db.apply_subject_import(exam.id, tree)
+    assert result['counts']['unchanged'] == 1
+    assert len(_alias_rows(user_db, subject_id)) == 2
+
+
+def test_the_published_schema_accepts_a_string_alias():
+    """The guide's JSON Schema is what the assistant and hand-writers read,
+    so it must say what the importer accepts."""
+    import json
+    import jsonschema
+
+    schema_path = (Path(__file__).resolve().parents[2]
+                   / "docs" / "examples" / "subject_tree_import.schema.json")
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    validator = jsonschema.Draft202012Validator(schema)
+
+    ok = {"root_nodes": [{"name": "Hypertension", "aliases": ["HTN"]}]}
+    blank = {"root_nodes": [{"name": "Hypertension", "aliases": ["  "]}]}
+    assert not list(validator.iter_errors(ok))
+    assert list(validator.iter_errors(blank))
+
+
+# ==================== #1159 Wave 1: the outline's levels join the list ====================
+#
+# Owner, #1159 decision 1: level names an outline uses that the exam's list
+# does not have are ADDED to it, "in the order they appear, so 'one level
+# deeper' always exists". A new exam's list here is
+# System, Subsystem, Topic, Subtopic, Child.
+
+def _level_rows(user_db, exam):
+    """Every column of every row of the exam's list, plus its JSON mirror."""
+    rows = [tuple(row) for row in user_db.fetchall(
+        "SELECT * FROM hierarchy_level_definitions WHERE exam_context_id = ?"
+        " ORDER BY id", (exam.id,))]
+    mirror = user_db.fetchone(
+        "SELECT default_hierarchy_levels FROM exam_contexts WHERE id = ?",
+        (exam.id,))['default_hierarchy_levels']
+    return rows, mirror
+
+
+def _level_names(user_db, exam):
+    return [lvl.level_name for lvl in user_db.get_hierarchy_levels(exam.id)]
+
+
+def _level_of(user_db, exam, name):
+    return user_db.fetchone(
+        "SELECT level_type FROM subject_nodes WHERE exam_context = ? AND name = ?",
+        (exam.exam_name, name))['level_type']
+
+
+def test_1159_a_new_level_under_a_listed_one_is_added_right_after_it(user_db, exam):
+    """`Subcategory` used under `Subsystem` goes after `Subsystem`, not at the end.
+
+    Kills "always append": the plan's whole point is that "one level deeper"
+    below Subsystem becomes Subcategory.
+    """
+    before_ids = [lvl.id for lvl in user_db.get_hierarchy_levels(exam.id)]
+    tree = _file(_node('Cardio', level_type='System', children=[
+        _node('Heart', level_type='Subsystem', children=[
+            _node('Valves', level_type='Subcategory')])]))
+
+    plan = user_db.plan_subject_import(exam.id, tree)
+    assert plan['levels']['added'] == [
+        {'name': 'Subcategory', 'after': 'Subsystem', 'before': 'Topic'}]
+
+    result = user_db.apply_subject_import(exam.id, tree)
+
+    assert _level_names(user_db, exam) == [
+        'System', 'Subsystem', 'Subcategory', 'Topic', 'Subtopic', 'Child']
+    # The existing levels keep their rows (decision 4: nothing is reordered).
+    after = [lvl.id for lvl in user_db.get_hierarchy_levels(exam.id)]
+    assert [i for i in after if i in before_ids] == before_ids
+    assert [a['name'] for a in result['levels_added']] == ['Subcategory']
+    assert result['levels_added'][0]['position'] == 3
+    # The JSON mirror moved with it.
+    assert json.loads(_level_rows(user_db, exam)[1]) == _level_names(user_db, exam)
+
+
+def test_1159_a_file_using_only_listed_names_leaves_the_list_rows_identical(user_db, exam):
+    """Nothing to add, nothing written: every column of every row unchanged.
+
+    The file spells one level `topic `; it is the listed `Topic`, so it adds
+    no level, and the subject takes the list's spelling. Kills dropping the
+    spelling step, which would store `topic` beside `Topic`.
+    """
+    before = _level_rows(user_db, exam)
+    tree = _file(_node('Cardio', children=[
+        _node('Heart', children=[_node('Valves', level_type='topic ')])]))
+
+    plan = user_db.plan_subject_import(exam.id, tree)
+    assert plan['levels']['added'] == []
+    result = user_db.apply_subject_import(exam.id, tree)
+
+    assert result['levels_added'] == []
+    assert _level_rows(user_db, exam) == before
+    assert _level_of(user_db, exam, 'Valves') == 'Topic'
+
+
+def test_1159_levels_past_the_end_of_the_list_are_added_in_order(user_db, exam):
+    """A file deeper than the list: its `Level 6`, `Level 7` join the list.
+
+    Before #1159 they were stored on the subjects and never listed, so
+    "one level deeper" below `Child` repeated `Child`.
+    """
+    node = _node('N7')
+    for d in range(6, 0, -1):
+        node = _node(f'N{d}', children=[node])
+
+    user_db.apply_subject_import(exam.id, _file(node))
+
+    assert _level_names(user_db, exam) == [
+        'System', 'Subsystem', 'Topic', 'Subtopic', 'Child', 'Level 6', 'Level 7']
+    assert _level_of(user_db, exam, 'N7') == 'Level 7'
+
+
+def test_1159_the_exams_own_edges_are_evidence_too(user_db, exam):
+    """A file naming a level only on a root still lands where the exam uses it.
+
+    The exam already has `Heart` (Subsystem) -> `Valves` (Cusp), `Cusp`
+    being unlisted. A file whose only use of `Cusp` is a root gives no pair
+    of its own; the exam's edge places it after Subsystem. Kills reading
+    only the file's pairs, which would put `Cusp` at the end.
+    """
+    heart = user_db.create_subject_node(
+        exam_context=exam.exam_name, name='Heart', level_type='Subsystem')
+    user_db.create_subject_node(
+        exam_context=exam.exam_name, name='Valves', level_type='Cusp',
+        parent_id=heart.id)
+
+    plan = user_db.plan_subject_import(exam.id, _file(
+        _node('Heart', level_type='Subsystem'), _node('Other', level_type='Cusp')))
+
+    assert plan['levels']['added'] == [
+        {'name': 'Cusp', 'after': 'Subsystem', 'before': 'Topic'}]
+
+
+def test_1159_a_nesting_against_the_list_is_reported_and_the_order_kept(user_db, exam):
+    """`Subsystem` under `Topic` contradicts the list; the list wins, and says so."""
+    tree = _file(_node('T', level_type='Topic', children=[
+        _node('S', level_type='Subsystem')]))
+
+    plan = user_db.plan_subject_import(exam.id, tree)
+    assert plan['levels']['ignored_pairs'] == [
+        {'parent': 'Topic', 'child': 'Subsystem', 'count': 1}]
+    user_db.apply_subject_import(exam.id, tree)
+    assert _level_names(user_db, exam) == [
+        'System', 'Subsystem', 'Topic', 'Subtopic', 'Child']
+
+
+def test_1159_a_level_name_over_50_characters_is_reported_and_the_import_succeeds(user_db, exam):
+    """`subject_nodes.level_type` is VARCHAR(50) and the list refuses longer.
+
+    The subject still imports with its name; the list is untouched and the
+    plan says why.
+    """
+    long_name = 'L' * 51
+    before = _level_rows(user_db, exam)
+    tree = _file(_node('Root', children=[_node('Deep', level_type=long_name)]))
+
+    plan = user_db.plan_subject_import(exam.id, tree)
+    assert [r['name'] for r in plan['levels']['refused']] == [long_name]
+    assert plan['levels']['added'] == []
+
+    result = user_db.apply_subject_import(exam.id, tree)
+    assert result['created_ids']
+    assert _level_rows(user_db, exam) == before
+    assert _level_of(user_db, exam, 'Deep') == long_name
+
+
+def test_1159_the_preview_and_the_apply_agree_on_the_levels(user_db, exam):
+    """One planner (#67): the levels the preview shows are the ones applied."""
+    tree = _file(_node('Sec', level_type='Section', children=[
+        _node('Dom', level_type='Domain', children=[
+            _node('Sk', level_type='Skill')])]))
+
+    preview = user_db.plan_subject_import(exam.id, tree)
+    result = user_db.apply_subject_import(exam.id, tree)
+
+    assert result['levels'] == preview['levels']
+    assert [a['name'] for a in result['levels_added']] == [
+        a['name'] for a in preview['levels']['added']]
+    assert _level_names(user_db, exam) == preview['levels']['order']
+
+
+def test_1159_a_blank_level_type_takes_the_level_for_its_position(user_db, exam):
+    """A blank `level_type` is read as absent, never stored as an empty level."""
+    user_db.apply_subject_import(exam.id, _file(
+        _node('Root', children=[_node('Kid', level_type='   ')])))
+
+    assert _level_of(user_db, exam, 'Kid') == 'Subsystem'
+    assert _level_names(user_db, exam) == [
+        'System', 'Subsystem', 'Topic', 'Subtopic', 'Child']

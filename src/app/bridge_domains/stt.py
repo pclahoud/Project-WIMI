@@ -59,6 +59,28 @@ D1 both dictation targets are *required* fields, so a stale transcript can
 corrupt a required field on a different entry -- carrying the context
 faithfully is the only thing standing in the way.
 
+One microphone across two views (#1092)
+--------------------------------------
+
+The entry form and the WIMI panel are separate views with separate
+JavaScript worlds, so ``dictation.js``'s own lock covers only the page it is
+on. The lock both see is HERE: :meth:`_stt_holder` names who has the
+microphone (an id, the label the other button shows, the view it lives in,
+and whether it is still recording or waiting for its transcript). It is
+taken when a recording starts and released when that recording's transcript
+is polled to an end, when it is cancelled or fails, when the worker has
+finished it, or when the view that holds it navigates away
+(:meth:`release_microphone_for_view`). Every change is emitted as
+``microphoneChanged`` (JSON, or ``null`` when free); the panel's own object
+relays it to its page. The panel reaches all of this only through
+``AssistantPanelBridge``'s delegating slots, so there is one recorder, one
+job queue and one lock.
+
+Jobs are forgotten from a list rather than from one remembered id. A stop
+used to forget only the job before it, so when the two views overlapped the
+earlier job was never forgotten at all (``TranscriptionJobs.forget`` leaves
+unread work alone, so nothing was lost, but nothing was cleaned up either).
+
 Plan: ``docs/planning/FEYNMAN_CAPTURE_IMPLEMENTATION_PLAN.md`` §3.4, §3.5,
 §3.6, §3.8, §7 and task T11.
 """
@@ -229,9 +251,11 @@ class SttBridgeMixin:
     def _stt_microphone_state(self) -> Dict[str, Any]:
         """What the microphone can do right now, in the order §7 requires.
 
-        Never raises. Qt's multimedia stack warns and returns an empty list
-        when there is no ``QCoreApplication`` (a bridge unit test), and an
-        empty list is the honest answer there -- it is also exactly what a
+        Never raises. With no ``QCoreApplication`` (a bridge unit test) the
+        recorder's ``_QtMediaDevices`` seam answers with no devices without
+        asking Qt (#993: Qt 6.9 / Linux warned and still listed one device;
+        Qt 6.11 / Linux listed none and segfaulted at exit), and an empty
+        list is the honest answer there -- it is also exactly what a
         machine with no microphone reports, which T2 measured and §0.1
         records as indistinguishable at runtime.
         """
@@ -364,9 +388,16 @@ class SttBridgeMixin:
             # still deserves a prompt, so use the exam's most-mistaken
             # subjects. Only when nothing is tagged -- when something is,
             # the tiers above already describe what is about to be said.
+            #
+            # include_children=False: this tier wants the names the student
+            # actually tags, ranked by how often. Since #973 the default ranks
+            # each subject's whole branch, so an untagged system would take a
+            # slot here -- a broad heading the student never tagged, displacing
+            # a specific term they did, which is the vocabulary priming is for.
             try:
                 rows = db.get_subject_analytics(
-                    exam_context_id=int(exam_context_id), limit=_MAX_FREQUENT
+                    exam_context_id=int(exam_context_id), limit=_MAX_FREQUENT,
+                    include_children=False,
                 )
             except Exception:  # noqa: BLE001 - the fallback tier is a bonus
                 rows = []
@@ -414,6 +445,113 @@ class SttBridgeMixin:
         payload = {'error': error.to_dict()}
         payload.update(extra)
         return serialize_response(True, data=payload)
+
+    # -- the microphone lock (#1092) -----------------------------------
+
+    @staticmethod
+    def _stt_parse_holder(raw, *, view: str) -> Optional[Dict[str, Any]]:
+        """``{holder, label, view}`` from a page's JSON or dict, or ``None``.
+
+        The view is the caller's, never the page's: a slot on the main
+        bridge is the main view, and the panel's object passes ``'panel'``.
+        """
+        if isinstance(raw, str):
+            if not raw.strip():
+                return None
+            try:
+                raw = json.loads(raw)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                return None
+        if not isinstance(raw, dict) or not raw.get('holder'):
+            return None
+        return {
+            'holder': str(raw.get('holder')),
+            'label': str(raw.get('label') or raw.get('holder')),
+            'view': view,
+        }
+
+    def _stt_holder(self) -> Optional[Dict[str, Any]]:
+        """Who has the microphone, or ``None``.
+
+        A lock waiting on a transcript the worker has already finished is
+        released here: the page that held it may be gone (a closed panel, a
+        reload) and nobody else should wait on a poll that will not come.
+        The job itself is not forgotten, so a page that is still there gets
+        its transcript on its next poll.
+        """
+        holder = getattr(self, '_stt_mic_holder', None)
+        if holder is None:
+            return None
+        if holder.get('phase') == 'transcribing' and holder.get('job_id'):
+            jobs = getattr(self, '_stt_jobs_obj', None)
+            running = getattr(jobs, 'is_running', None)
+            if running is not None and not running(holder['job_id']):
+                self._stt_set_holder(None)
+                return None
+        return holder
+
+    @staticmethod
+    def _stt_public_holder(holder: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if holder is None:
+            return None
+        return {key: holder.get(key) for key in ('holder', 'label', 'view', 'phase')}
+
+    def _stt_set_holder(self, holder: Optional[Dict[str, Any]]) -> None:
+        self._stt_mic_holder = holder
+        signal = getattr(self, 'microphoneChanged', None)
+        if signal is None:
+            return
+        try:
+            signal.emit(json.dumps(self._stt_public_holder(holder)))
+        except Exception as e:  # noqa: BLE001 - a notice must not break a recording
+            logger.warning('stt: could not announce the microphone: %s', e)
+
+    def _stt_is_holder(self, holder: Optional[Dict[str, Any]]) -> bool:
+        """Whether ``holder`` may stop or cancel what is running.
+
+        ``None`` is a caller that names nobody (a test, an older page), and
+        it may act on anything, as before #1092.
+        """
+        if holder is None:
+            return True
+        current = self._stt_holder()
+        return current is None or current.get('holder') == holder.get('holder')
+
+    def release_microphone_for_view(self, view: str) -> bool:
+        """The view ``view`` is navigating away: free the microphone it holds.
+
+        A recording still running is discarded, because the page that would
+        have stopped it is gone. A transcription still running carries on
+        and is forgotten later. Called from each view's ``loadStarted``.
+        """
+        holder = getattr(self, '_stt_mic_holder', None)
+        if holder is None or holder.get('view') != view:
+            return False
+        if holder.get('phase') == 'recording':
+            recorder = self._stt_recorder_obj()
+            if recorder is not None:
+                try:
+                    recorder.abort()
+                except Exception as e:  # noqa: BLE001
+                    logger.warning('stt: recorder abort failed: %s', e)
+            self._stt_recorder = None
+            self._stt_recording_path = None
+            self._stt_level = {'rms': 0.0, 'peak': 0.0}
+        self._stt_set_holder(None)
+        return True
+
+    def _stt_busy(self) -> Optional[str]:
+        """A refusal for a start while somebody holds the microphone."""
+        current = self._stt_holder()
+        if current is None:
+            return None
+        label = current.get('label') or 'another field'
+        return self._stt_failure(
+            SttError(SttErrorKind.CAPTURE_FAILED,
+                     f'the microphone is in use for "{label}"'),
+            recording=False, busy=True,
+            microphone=self._stt_public_holder(current),
+        )
 
     # -- downloads -----------------------------------------------------
 
@@ -551,6 +689,7 @@ class SttBridgeMixin:
             data['show_first_use_notice'] = settings['stt_show_first_use_notice']
             recorder = self._stt_recorder_obj()
             data['recording'] = bool(recorder is not None and recorder.is_recording)
+            data['microphone'] = self._stt_public_holder(self._stt_holder())
             return serialize_response(True, data=data)
         except Exception as e:
             self._log_error(f'getSttStatus failed: {e}')
@@ -597,9 +736,16 @@ class SttBridgeMixin:
     # ==================================================================
 
     @pyqtSlot(str, result=str)
+    @pyqtSlot(str, str, result=str)
     @instrumented_slot
-    def startRecording(self, device_id: str) -> str:
+    def startRecording(self, device_id: str, holder_json: str = '') -> str:
         """Open the microphone and begin writing a WAV.
+
+        ``holder_json`` (#1092) is ``{holder, label}``: who is asking, and
+        what the other microphone calls them while they have it. A start
+        while anybody holds the microphone is refused as data, with
+        ``busy: true`` and ``microphone: {holder, label, view, phase}``.
+        Omitted, the caller holds it under no name.
 
         Runs on the Qt main thread and stays there: ``AudioRecorder`` is Qt
         object lifecycle, and only the transcription that follows it goes to
@@ -617,6 +763,12 @@ class SttBridgeMixin:
             ``success=true``. See the module docstring for why the second
             one is not a failed response.
         """
+        return self._stt_start_recording(
+            device_id, self._stt_parse_holder(holder_json, view='main'))
+
+    def _stt_start_recording(self, device_id: str,
+                             holder: Optional[Dict[str, Any]]) -> str:
+        """``startRecording``'s body, for the main view and the panel."""
         try:
             from app.stt.recorder import AudioRecorder
         except Exception as e:
@@ -627,8 +779,12 @@ class SttBridgeMixin:
         if existing is not None and existing.is_recording:
             return self._stt_failure(
                 SttError(SttErrorKind.CAPTURE_FAILED, 'a recording is already running'),
-                recording=True,
+                recording=True, busy=True,
+                microphone=self._stt_public_holder(self._stt_holder()),
             )
+        busy = self._stt_busy()
+        if busy is not None:
+            return busy
 
         preferred = str(device_id or '') or self._stt_settings().get(
             'stt_input_device_id'
@@ -669,6 +825,9 @@ class SttBridgeMixin:
 
         self._stt_recorder = recorder
         self._stt_recording_path = path
+        claimed = dict(holder or {'holder': '', 'label': '', 'view': None})
+        claimed.update(phase='recording', job_id=None)
+        self._stt_set_holder(claimed)
         device = recorder.device
         return serialize_response(True, data={
             'recording': True,
@@ -728,8 +887,9 @@ class SttBridgeMixin:
             return serialize_response(False, error=f'Failed to read level: {e}')
 
     @pyqtSlot(result=str)
+    @pyqtSlot(str, result=str)
     @instrumented_slot
-    def cancelRecording(self) -> str:
+    def cancelRecording(self, holder_json: str = '') -> str:
         """Discard the recording in progress.
 
         Nothing was transcribed, so nothing is queued; the WAV is deleted by
@@ -739,7 +899,18 @@ class SttBridgeMixin:
 
         Returns:
             JSON response with ``{recording: false, cancelled}``.
+
+        With ``holder_json`` (#1092) it cancels only that caller's own
+        recording, so a page cancelling on its way out cannot discard the
+        recording the other view is making.
         """
+        return self._stt_cancel_recording(
+            self._stt_parse_holder(holder_json, view='main'))
+
+    def _stt_cancel_recording(self, holder: Optional[Dict[str, Any]]) -> str:
+        if not self._stt_is_holder(holder):
+            return serialize_response(
+                True, data={'recording': False, 'cancelled': False})
         recorder = self._stt_recorder_obj()
         if recorder is None:
             return serialize_response(
@@ -750,6 +921,9 @@ class SttBridgeMixin:
             self._stt_recorder = None
             self._stt_recording_path = None
             self._stt_level = {'rms': 0.0, 'peak': 0.0}
+            current = getattr(self, '_stt_mic_holder', None)
+            if current is not None and current.get('phase') == 'recording':
+                self._stt_set_holder(None)
             return serialize_response(
                 True, data={'recording': False, 'cancelled': was_recording})
         except Exception as e:
@@ -788,7 +962,19 @@ class SttBridgeMixin:
         except (json.JSONDecodeError, TypeError, ValueError) as e:
             return serialize_response(False, error=f'Invalid recording context: {e}')
 
+        return self._stt_stop_recording(
+            raw, self._stt_parse_holder(raw.get('holder'), view='main'))
+
+    def _stt_stop_recording(self, raw: Dict[str, Any],
+                            holder: Optional[Dict[str, Any]]) -> str:
+        """``stopRecording``'s body. A ``holder`` that is not the one
+        recording is told there is no recording in progress (#1092)."""
         context = self._stt_context(raw)
+        if not self._stt_is_holder(holder):
+            return self._stt_failure(
+                SttError(SttErrorKind.CAPTURE_FAILED, 'no recording in progress'),
+                job_id=None, context=context,
+            )
 
         recorder = self._stt_recorder_obj()
         if recorder is None or not recorder.is_recording:
@@ -798,6 +984,13 @@ class SttBridgeMixin:
             )
 
         path = getattr(self, '_stt_recording_path', None)
+        # Released now and taken again once a job exists, so every failure
+        # on the way leaves the microphone free.
+        recording_holder = getattr(self, '_stt_mic_holder', None)
+        if recording_holder is not None and recording_holder.get('phase') == 'recording':
+            self._stt_set_holder(None)
+        else:
+            recording_holder = None
         try:
             recording = recorder.stop()
         except SttError as e:
@@ -821,12 +1014,15 @@ class SttBridgeMixin:
             return serialize_response(
                 False, error='Speech to text is not available: no app data directory')
 
-        # Drop the job before this one, now that nothing can still be
-        # polling it. Doing it here rather than in ``pollTranscription``
-        # keeps a repeat poll of a finished job answerable.
-        previous = getattr(self, '_stt_last_job_id', None)
-        if previous:
-            jobs.forget(previous)
+        # Drop the jobs before this one that have been read, now that
+        # nothing can still be waiting on them. Doing it here rather than in
+        # ``pollTranscription`` keeps a repeat poll of a finished job
+        # answerable. A job nobody has read yet stays on the list (#1092).
+        kept = []
+        for previous in getattr(self, '_stt_job_ids', []):
+            if jobs.forget(previous) is False:
+                kept.append(previous)
+        self._stt_job_ids = kept
 
         prompt = self._stt_priming_prompt(context)
         try:
@@ -838,7 +1034,10 @@ class SttBridgeMixin:
             self._log_error(f'stopRecording could not queue a transcription: {e}')
             return serialize_response(False, error=f'Failed to queue transcription: {e}')
 
-        self._stt_last_job_id = job_id
+        self._stt_job_ids.append(job_id)
+        claimed = dict(recording_holder or {'holder': '', 'label': '', 'view': None})
+        claimed.update(phase='transcribing', job_id=job_id)
+        self._stt_set_holder(claimed)
         return serialize_response(True, data={
             'job_id': job_id,
             'error': None,
@@ -920,6 +1119,12 @@ class SttBridgeMixin:
             data['code'] = error.get('kind')
             data['message'] = error.get('detail')
 
+        holder = getattr(self, '_stt_mic_holder', None)
+        if (state in ('done', 'failed') and holder is not None
+                and holder.get('job_id') == str(job_id)):
+            # This recording's transcript has reached its page (#1092).
+            self._stt_set_holder(None)
+
         # **Not forgotten here.** ``jobs.poll`` is deliberately repeatable --
         # its docstring says the page may well poll once more before it
         # notices the first result -- and forgetting on the first terminal
@@ -960,6 +1165,19 @@ class SttBridgeMixin:
         except Exception as e:
             self._log_error(f'startModelDownload failed to resolve {size!r}: {e}')
             return serialize_response(False, error=f'Unknown speech model: {e}')
+
+        # The entry form and the panel can both offer the download (#1092);
+        # a second press joins the one already running rather than fetching
+        # the same 190 MB file again behind it.
+        for running_id, running in self._stt_downloads().items():
+            if running['state'] == 'running' and running['size'] == spec.size:
+                return serialize_response(True, data={
+                    'job_id': running_id,
+                    'size': spec.size,
+                    'filename': spec.filename,
+                    'total_bytes': spec.size_bytes,
+                    'joined': True,
+                })
 
         job_id = uuid.uuid4().hex
         cancel = threading.Event()

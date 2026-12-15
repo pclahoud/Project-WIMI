@@ -84,7 +84,8 @@ def _zone_where_the_two_days_differ() -> str:
 def _open_session_setup(session: WimiTestSession, page: WimiPage) -> tuple[int, str]:
     db = session.user.db
     exam = db.create_exam_context(exam_name="W286 Exam", exam_description="")
-    db.create_question_source(source_name="W286 Bank")
+    # #989: a bank with no exam is listed on none, so it is listed here.
+    db.create_question_source(source_name="W286 Bank", exam_ids=[exam.id])
     db.conn.commit()
 
     zone = _zone_where_the_two_days_differ()
@@ -152,10 +153,6 @@ def test_the_day_the_page_offered_is_the_day_that_is_stored(
 
     filled = wimi_page.eval_js("""
     (() => {
-      const q = document.getElementById('session-total-questions');
-      const i = document.getElementById('session-total-incorrect');
-      q.value = '10';
-      i.value = '3';
       SessionState.sourceSelect.setValue(String(SessionState.sources[0].id), true);
       validateForm();
       return !document.getElementById('btn-start-session').disabled;

@@ -57,14 +57,11 @@ _TRANSACTION_MACHINERY = {
 #: pruning rather than skipping is deliberate: if a node is unreachable then so
 #: is everything it calls, and continuing would report its callees as separate
 #: violations of a path that does not execute.
-_PRUNED = {
-    # `_dual_write_graph` returns early unless `self._graph_available`, which
-    # is False in every environment since `real_ladybug` was removed and is
-    # never coming back (it is not in requirements and must not be added).
-    # Pruned rather than deleted because the guard is a runtime flag, not a
-    # deletion -- if the graph layer ever returns, remove this and fix what
-    # the test then reports.
-    '_mark_graph_stale',
+_PRUNED: set[str] = {
+    # Empty since #1007 Wave 0 (2026-11-15). It held `_mark_graph_stale`,
+    # reachable only behind the graph layer's runtime availability flag; the
+    # graph layer is deleted, so there is nothing left to prune. Add an entry
+    # only with the same kind of argument: the path provably cannot fire.
 }
 
 
@@ -145,6 +142,12 @@ def test_no_transaction_reaches_a_bare_commit():
 
     violations = []
     for file, line, called in in_txn:
+        if called == 'commit':
+            # A bare commit written straight into the with-body: no callee
+            # to follow, so the graph walk alone never saw it (#984 review
+            # of PR #1002).
+            violations.append(f'{file}:{line}  commit() inside the block itself')
+            continue
         trail = _path_to_committer(called, calls_of, committers)
         if trail:
             where = ', '.join(sorted(committers[trail[-1]]))
@@ -168,12 +171,70 @@ def test_the_scan_can_actually_find_something():
     """
     committers, calls_of, in_txn = _analyse()
 
-    assert len(committers) > 10, f'only found {len(committers)} bare-commit methods'
+    # >= 5: #984 T3.1 removed set_weekly_goal's bare commit (11 -> 10), and
+    # #1007 Wave 0 deleted graph.py, whose five preference and staleness
+    # writers committed bare (10 -> 5). The control still fails on a scan
+    # that sees nothing; five known committers is what it sees today.
+    assert len(committers) >= 5, f'only found {len(committers)} bare-commit methods'
     assert len(in_txn) > 50, f'only found {len(in_txn)} calls inside transactions'
     assert 'transaction' not in committers, (
         'transaction() is being counted as a bare committer again; that is the '
         'false start recorded in this module docstring'
     )
+
+
+def _plain_calls_of():
+    """``name -> names called`` for plain function calls (``f(...)``), which
+    ``_analyse`` leaves out: an operation's ``apply`` reaches its mixin method
+    through module-level helpers (``_new_type_apply``) that only a plain call
+    names."""
+    out: dict[str, set[str]] = defaultdict(set)
+    for path in (SRC / 'database').glob('proposal_ops*.py'):
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        for fn in [n for n in ast.walk(tree)
+                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+            for sub in ast.walk(fn):
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+                    out[fn.name].add(sub.func.id)
+    return out
+
+
+@pytest.mark.database
+def test_no_proposal_operation_reaches_a_bare_commit():
+    """Every registered operation's ``apply`` and ``inverse`` runs inside the
+    store's transaction (``ProposalsMixin``), but they are dispatched through
+    the ``Op`` registry by function reference, which the walk above cannot
+    follow. So start from each registered function instead (#984 review of
+    PR #1002: restoring set_weekly_goal's bare commit left the walk green)."""
+    from database import proposal_ops
+    proposal_ops.register_builtin_ops()
+    committers, calls_of, _ = _analyse()
+    plain = _plain_calls_of()
+    graph = defaultdict(set)
+    for name in set(calls_of) | set(plain):
+        graph[name] = set(calls_of.get(name, ())) | set(plain.get(name, ()))
+
+    starts = 0
+    violations = []
+    for op_name in proposal_ops.names():
+        op = proposal_ops.get(op_name)
+        if op.remote is not None:
+            # #1203: a change in Anki has no database apply or inverse; its
+            # writes are AnkiConnect calls on the worker, never in a
+            # transaction (apply_proposals refuses it).
+            continue
+        for fn in (op.apply, op.inverse):
+            names = (list(fn.__code__.co_names) if fn.__name__ == '<lambda>'
+                     else [fn.__name__])
+            for name in names:
+                starts += 1
+                trail = _path_to_committer(name, graph, committers, max_depth=8)
+                if trail:
+                    violations.append(f'{op_name}: {" -> ".join(trail)}')
+    assert starts > 20, f'only {starts} operation functions were followed'
+    assert not violations, (
+        'these proposal operations can reach a bare conn.commit(), so the '
+        "store's rollback would not undo them:\n  " + '\n  '.join(violations))
 
 
 @pytest.fixture

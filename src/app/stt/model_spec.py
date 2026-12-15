@@ -365,7 +365,7 @@ def sha256_file(
     with open(path, 'rb') as handle:
         while True:
             if cancel is not None and cancel.is_set():
-                raise SttError(SttErrorKind.DOWNLOAD_CANCELLED, 'cancelled while verifying')
+                raise SttError(SttErrorKind.DOWNLOAD_CANCELLED, 'canceled while verifying')
             block = handle.read(chunk_bytes)
             if not block:
                 break

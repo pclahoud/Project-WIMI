@@ -6,13 +6,16 @@
     <title>Review Session - WIMI</title>
     <link rel="stylesheet" href="../css/styles.css">
     <link rel="stylesheet" href="../css/session.css">
+    <link rel="stylesheet" href="../css/bank_format_offer.css">
     <link rel="stylesheet" href="../css/export_dialog.css">
     <link rel="stylesheet" href="../css/session_import.css">
     <link rel="stylesheet" href="../css/tour.css">
+    <link rel="stylesheet" href="../css/assistant_mark.css">
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/escape.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <!-- #286. Both session_setup.js (the #session-date default) and
          session_import.js (#import-session-date) call LocalDate.today(). -->
@@ -113,9 +116,12 @@
               a fix.
 
               Nothing here depends on the old order: both sections are
-              siblings under `.session-content` whose only layout rule is
-              `margin-bottom`, and `session.css` has no sibling or
-              `nth-child` selector between them. Checked rather than assumed.
+              siblings under `.session-content`, and `session.css` has no
+              sibling or `nth-child` selector between them. Since #202 that
+              container is a two-column grid whose auto-placement puts the
+              form left and the sessions right in source order (no `order`,
+              no `grid-column`), and stacks them in that same order on a
+              narrow window.
 
               Not in scope: the four equal-weight buttons on each session card
               (Review / Edit / Export IDs / Delete). Giving Delete the same
@@ -124,7 +130,7 @@
             -->
 
             <!-- New Session Section -->
-            <section class="new-session-section">
+            <section class="new-session-section" data-tour-column>
                 <div class="section-title-row">
                     <h2 class="section-title">
                         <span class="section-icon">➕</span>
@@ -135,13 +141,15 @@
                     </button>
                 </div>
                 
-                <div class="new-session-form card">
+                <div class="new-session-form card" data-ai-screen-work>
                     <div class="card-body">
                         <!-- Exam Context (read-only) -->
                         <div class="form-group">
                             <label for="session-exam">Exam Context</label>
                             <input type="text" id="session-exam" readonly disabled>
-                            <p class="form-help">This session will be linked to the selected exam.</p>
+                            <!-- #1046: shown instead of the field above when a plan with no exam is started. -->
+                            <select id="session-exam-choice" data-testid="session-exam-choice" aria-label="Exam for this planned session" hidden></select>
+                            <p class="form-help" id="session-exam-help">This session will be linked to the selected exam.</p>
                         </div>
 
                         <!-- Question Source -->
@@ -155,8 +163,31 @@
                                     + Add New
                                 </button>
                             </div>
+                            <!-- #989: a bank already listed on another exam is
+                                 added to this one, never copied. Hidden while
+                                 there is no such bank. -->
+                            <button type="button" class="btn btn-secondary btn-sm source-other-exams" id="btn-source-other-exams"
+                                    data-testid="session-source-other-exams" hidden>
+                                Add from your other exams
+                            </button>
                             <p class="form-help">Where did these practice questions come from?</p>
                         </div>
+
+                        <!-- Session kind (#998): required, Practice by default -->
+                        <fieldset class="form-group session-kind-choice" data-testid="session-kind-choice">
+                            <legend>Kind of session <span class="required">*</span></legend>
+                            <div class="session-kind-options">
+                                <label class="session-kind-option">
+                                    <input type="radio" name="session-kind" value="practice" id="session-kind-practice" data-testid="session-kind-practice" checked>
+                                    <span>Practice</span>
+                                </label>
+                                <label class="session-kind-option">
+                                    <input type="radio" name="session-kind" value="practice_exam" id="session-kind-practice-exam" data-testid="session-kind-practice-exam">
+                                    <span>Practice exam</span>
+                                </label>
+                            </div>
+                            <p class="form-help">A practice exam is a full sitting you take as if it were the real exam. Analytics can be filtered by kind.</p>
+                        </fieldset>
 
                         <!-- Date Encountered -->
                         <div class="form-group">
@@ -165,19 +196,16 @@
                             <p class="form-help">When did you take this practice test?</p>
                         </div>
 
-                        <!-- Question Counts -->
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label for="session-total-questions">Total Questions <span class="required">*</span></label>
-                                <input type="number" id="session-total-questions" min="1" max="1000" placeholder="e.g., 40">
-                                <p class="form-help">How many questions in the practice set?</p>
-                            </div>
-                            <div class="form-group">
-                                <label for="session-total-incorrect">Questions Incorrect <span class="required">*</span></label>
-                                <input type="number" id="session-total-incorrect" min="0" max="1000" placeholder="e.g., 12" data-testid="session-questions-incorrect">
-                                <p class="form-help">How many did you get wrong?</p>
-                            </div>
-                        </div>
+                        <!-- No question counts (#831 Wave 2, owner 2026-11-17): a new
+                             session counts its questions from the entries logged in
+                             it, right and wrong, so nothing is typed here. A plan's
+                             question count is shown as a reminder only. -->
+                        <p class="form-help session-counts-note" data-testid="session-counts-note">
+                            You do not type how many questions there were: the entry form
+                            counts every question you log, right or wrong.
+                        </p>
+                        <p class="form-help" id="session-planned-questions" hidden
+                           data-testid="session-planned-questions"></p>
 
                         <!-- Session Duration (optional) -->
                         <div class="form-group">
@@ -224,14 +252,113 @@
                 </div>
             </section>
 
-            <!-- Previous Sessions Section. Below the main action since #313. -->
-            <section class="previous-sessions-section" id="previous-sessions-section">
-                <h2 class="section-title">
-                    <span class="section-icon">📋</span>
-                    Previous Sessions
-                </h2>
+            <!--
+              Previous Sessions. Below the main action in SOURCE order since
+              #313, and the right-hand column of `.session-content` since #202
+              (owner 2026-11-11). The grid places it; the DOM order is what a
+              keyboard user and a narrow window both follow, so it stays
+              second.
 
-                <div class="sessions-scroll-container" id="previous-sessions-container">
+              #202: the column does NOT scroll on its own -- the page scrolls
+              at the window edge -- and it renders one page of ten cards. The
+              whole list stays in SessionState.previousSessions, because
+              continueSession / viewSession / editSession look a session up
+              there by id; paging is a render concern only.
+
+              `data-tour-column` on both sections makes the first-run tour
+              read the form, then this column (tour.js inScreenOrder). Without
+              it the tour's row bands hop between the two columns.
+              test_tour_session_setup.py fails if either attribute goes.
+            -->
+            <section class="previous-sessions-section" id="previous-sessions-section"
+                     aria-labelledby="previous-sessions-title" data-tour-column>
+                <div class="section-title-row previous-sessions-title-row">
+                    <h2 class="section-title" id="previous-sessions-title">
+                        <span class="section-icon">📋</span>
+                        Previous Sessions
+                        <!-- Empty and hidden until the list has loaded: a
+                             shipped "0" would be a false count (#289). -->
+                        <span class="sessions-count" id="previous-sessions-count"
+                              data-testid="previous-sessions-count" hidden></span>
+                    </h2>
+                </div>
+
+                <!--
+                  Sort and filter (#978, owner 2026-11-11). Real labelled form
+                  controls: native <select>s and an <input type="search">, so
+                  each keeps its own arrow keys (the pager's are bound on its
+                  dots group only). They work in the page over the whole of
+                  SessionState.previousSessions, which stays the full list,
+                  and live for this visit only. Hidden until the list has
+                  loaded and while the exam has no sessions at all, because
+                  there is nothing to sort. The source options are built by
+                  renderSessionsSourceFilter() from the sources the exam's
+                  sessions actually use.
+                -->
+                <div class="sessions-filters" id="sessions-filters" data-testid="sessions-filters" hidden>
+                    <div class="sessions-filter-field">
+                        <label for="sessions-search">Search by name</label>
+                        <input type="search" id="sessions-search" class="sessions-filter-control"
+                               data-testid="sessions-search" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="sessions-filter-field">
+                        <label for="sessions-sort">Sort</label>
+                        <select id="sessions-sort" class="sessions-filter-control" data-testid="sessions-sort">
+                            <option value="recent" selected>Recent activity</option>
+                            <option value="date-desc">Date, newest first</option>
+                            <option value="date-asc">Date, oldest first</option>
+                            <option value="name-asc">Name, A to Z</option>
+                            <option value="mistakes-desc">Most mistakes</option>
+                        </select>
+                    </div>
+                    <div class="sessions-filter-field">
+                        <label for="sessions-status-filter">Status</label>
+                        <select id="sessions-status-filter" class="sessions-filter-control"
+                                data-testid="sessions-status-filter">
+                            <option value="all" selected>All</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="completed">Complete</option>
+                        </select>
+                    </div>
+                    <div class="sessions-filter-field">
+                        <label for="sessions-kind-filter">Kind</label>
+                        <select id="sessions-kind-filter" class="sessions-filter-control"
+                                data-testid="sessions-kind-filter">
+                            <option value="all" selected>All</option>
+                            <option value="practice">Practice</option>
+                            <option value="practice_exam">Practice exam</option>
+                            <option value="unspecified">Unspecified</option>
+                        </select>
+                    </div>
+                    <div class="sessions-filter-field">
+                        <label for="sessions-source-filter">Source</label>
+                        <select id="sessions-source-filter" class="sessions-filter-control"
+                                data-testid="sessions-source-filter">
+                            <option value="all" selected>All</option>
+                        </select>
+                    </div>
+                    <!-- Read out when a filter changes how many sessions
+                         match. Visually hidden: the header count shows the
+                         same figure as "N of M". -->
+                    <p class="sessions-filter-status" id="sessions-filter-status"
+                       data-testid="sessions-filter-status" role="status" aria-live="polite"></p>
+                </div>
+
+                <!--
+                  The pager (#202). Arrow keys are bound on THIS group only,
+                  never on the document, so they cannot take ArrowLeft/Right
+                  away from a text field elsewhere on the page. One button is
+                  in the tab order at a time (roving tabindex); arrows move
+                  between pages from there. Built by renderSessionsPager().
+                -->
+                <div class="sessions-pager" id="sessions-pager" data-testid="sessions-pager" hidden>
+                    <div class="sessions-pager-dots" id="sessions-pager-dots" role="group"
+                         aria-label="Pages of previous sessions" data-testid="sessions-pager-dots"></div>
+                    <span class="sessions-pager-label" id="sessions-pager-label"
+                          data-testid="sessions-pager-label" aria-live="polite"></span>
+                </div>
+
+                <div class="sessions-list" id="previous-sessions-container">
                     <!-- Session cards will be rendered here -->
                     <div class="session-loading" id="sessions-loading">
                         <div class="spinner"></div>
@@ -241,6 +368,15 @@
 
                 <div class="sessions-empty hidden" id="sessions-empty">
                     <p>No previous review sessions for this exam.</p>
+                </div>
+
+                <!-- A filter that matches nothing (#978). Never the "no
+                     sessions yet" message above: the exam has sessions, the
+                     filters hide them. -->
+                <div class="sessions-no-match" id="sessions-no-match" data-testid="sessions-no-match" hidden>
+                    <p>No sessions match these filters.</p>
+                    <button type="button" class="btn btn-secondary btn-sm" id="sessions-clear-filters"
+                            data-testid="sessions-clear-filters">Clear filters</button>
                 </div>
             </section>
             <div data-plugin-slot="session-after-cards"></div>
@@ -274,12 +410,37 @@
                 </select>
             </div>
             <div class="form-group">
+                <label for="new-source-url">Web address <span class="optional">(optional)</span></label>
+                <input type="url" id="new-source-url" data-testid="session-new-source-url"
+                       placeholder="e.g., uworld.com" spellcheck="false" autocomplete="off">
+                <p class="form-help">Gives the bank a shortcut in the browser pane.</p>
+            </div>
+            <fieldset class="form-group source-exam-choices" id="new-source-exams" data-testid="session-new-source-exams">
+                <legend>Exams</legend>
+                <p class="form-help">The exams this bank is listed on. This exam is checked.</p>
+                <div class="source-exam-list" id="new-source-exam-list"></div>
+            </fieldset>
+            <div class="form-group">
                 <label for="new-source-description">Description <span class="optional">(optional)</span></label>
                 <textarea id="new-source-description" rows="2" placeholder="Any notes about this source..."></textarea>
             </div>
             <div class="modal-actions">
                 <button class="btn btn-secondary" id="add-source-cancel">Cancel</button>
                 <button class="btn btn-primary" id="add-source-save">Add Source</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add a bank from another exam (#989) -->
+    <div class="modal-backdrop" id="other-exam-sources-modal" data-testid="session-source-other-exams-modal">
+        <div class="modal"
+             data-modal-surface role="dialog" aria-modal="true"
+             aria-labelledby="other-exam-sources-title">
+            <h2 class="modal-title" id="other-exam-sources-title">Add from your other exams</h2>
+            <p class="form-help">These banks are listed on your other exams. Choosing one lists it on this exam too; it is still one bank.</p>
+            <div class="sources-list" id="other-exam-sources-list"></div>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" id="other-exam-sources-close">Close</button>
             </div>
         </div>
     </div>
@@ -338,7 +499,9 @@
                 <textarea id="edit-source-description" rows="2"></textarea>
             </div>
             <div class="modal-actions">
-                <button class="btn btn-danger" id="edit-source-delete">Delete</button>
+                <!-- #989 (owner 2026-11-12): this only takes the bank off this
+                     exam. Deleting a bank everywhere is Settings -> Question Banks. -->
+                <button class="btn btn-secondary" id="edit-source-delete" data-testid="session-source-remove">Remove from this exam</button>
                 <div class="modal-actions-right">
                     <button class="btn btn-secondary" id="edit-source-cancel">Cancel</button>
                     <button class="btn btn-primary" id="edit-source-save">Save Changes</button>
@@ -347,22 +510,24 @@
         </div>
     </div>
 
-    <!-- Delete Source Confirmation Modal -->
+    <!-- Remove Source From This Exam Confirmation Modal (#989) -->
     <div class="modal-backdrop" id="delete-source-modal" data-testid="session-source-delete-confirm">
         <div class="modal"
              data-modal-surface role="dialog" aria-modal="true"
              aria-labelledby="delete-source-modal-title">
-            <div class="modal-icon">⚠️</div>
-            <h2 class="modal-title" id="delete-source-modal-title">Delete Source?</h2>
+            <h2 class="modal-title" id="delete-source-modal-title">Remove from this exam?</h2>
             <p class="modal-message">
-                Are you sure you want to delete 
-                <strong id="delete-source-name">this source</strong>?
-                <br><br>
-                This will not affect existing review sessions.
+                <strong id="delete-source-name">This bank</strong> will no longer be
+                offered for <span id="delete-source-exam">this exam</span>.
+            </p>
+            <p class="modal-message" id="delete-source-elsewhere" data-testid="session-source-remove-elsewhere"></p>
+            <p class="modal-message">
+                Sessions you already logged with it keep it. To delete the bank
+                everywhere, use Settings, Question Banks.
             </p>
             <div class="modal-actions">
                 <button class="btn btn-secondary" id="delete-source-cancel">Cancel</button>
-                <button class="btn btn-danger" id="delete-source-confirm">Delete</button>
+                <button class="btn btn-primary" id="delete-source-confirm" data-testid="session-source-remove-confirm">Remove from this exam</button>
             </div>
         </div>
     </div>
@@ -383,19 +548,31 @@
                 <div id="edit-source-select-container" data-testid="session-edit-source-select"></div>
             </div>
             <div class="form-group">
+                <label for="edit-session-kind">Kind of session</label>
+                <select id="edit-session-kind" class="form-input" data-testid="session-edit-kind"></select>
+            </div>
+            <div class="form-group">
                 <label for="edit-session-date">Date Encountered</label>
                 <input type="date" id="edit-session-date" class="form-input">
             </div>
-            <div class="form-row">
+            <!-- An older (typed) session's totals stay editable (#831
+                 Wave 2): they record a sitting no entries cover. Lowering
+                 Incorrect below the entries logged is refused, never done
+                 by deleting; the list below is where entries are deleted. -->
+            <div class="form-row" id="edit-session-typed-totals">
                 <div class="form-group">
                     <label for="edit-session-total-questions">Total Questions</label>
                     <input type="number" id="edit-session-total-questions" class="form-input" min="1">
                 </div>
                 <div class="form-group">
                     <label for="edit-session-total-incorrect">Questions Incorrect</label>
-                    <input type="number" id="edit-session-total-incorrect" class="form-input" min="1">
+                    <input type="number" id="edit-session-total-incorrect" class="form-input" min="0"
+                           data-testid="session-edit-total-incorrect">
                 </div>
             </div>
+            <!-- A new (logged) session's counts are read, not typed. -->
+            <p class="edit-session-counts" id="edit-session-logged-counts" hidden
+               data-testid="session-edit-logged-counts"></p>
             <p class="form-help" id="edit-session-min-hint"></p>
             <div class="form-error-container" id="edit-session-error" style="display: none;">
                 <span class="form-error-icon">!</span>
@@ -406,32 +583,19 @@
                 <label style="font-weight: 600; margin-bottom: 8px; display: block;">Timer Round History</label>
                 <div class="round-history-list" id="round-history-list"></div>
             </div>
-            <!-- Inline Entry Picker (shown when reducing counts below entries_completed) -->
-            <div id="inline-entry-picker" data-testid="session-entry-picker-inline" style="display: none;">
-                <p class="entry-picker-message" id="inline-picker-message"></p>
-                <div class="entry-picker-list" id="inline-picker-list" data-testid="session-entry-picker-list"></div>
-                <div class="entry-picker-counter" id="inline-picker-counter"></div>
-                <button class="btn btn-danger btn-sm" id="inline-picker-confirm" disabled style="width: 100%; margin-bottom: var(--space-sm);">Confirm Removal</button>
+            <!-- The session's entries (#831 Wave 2). Both kinds of session
+                 delete an entry here, one at a time, after a confirm in the
+                 row. Nothing deletes an entry by changing a number. -->
+            <div class="edit-session-entries" id="edit-session-entries" hidden
+                 data-testid="session-edit-entries">
+                <h3 class="edit-session-entries-title" id="edit-session-entries-title">Entries</h3>
+                <ul class="entry-picker-list" id="edit-session-entry-list"
+                    aria-labelledby="edit-session-entries-title"
+                    data-testid="session-edit-entry-list"></ul>
             </div>
             <div class="modal-actions">
                 <button class="btn btn-secondary" id="edit-session-cancel">Cancel</button>
                 <button class="btn btn-primary" id="edit-session-save">Save Changes</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Entry Picker Modal (for reducing incorrect count) -->
-    <div class="modal-backdrop" id="entry-picker-modal" data-testid="session-entry-picker">
-        <div class="modal"
-             data-modal-surface role="dialog" aria-modal="true"
-             aria-labelledby="entry-picker-modal-title">
-            <h2 class="modal-title" id="entry-picker-modal-title">Select Entries to Remove</h2>
-            <p class="entry-picker-message" id="entry-picker-message"></p>
-            <div class="entry-picker-list" id="entry-picker-list"></div>
-            <div class="entry-picker-counter" id="entry-picker-counter"></div>
-            <div class="modal-actions">
-                <button class="btn btn-secondary" id="entry-picker-cancel">Cancel</button>
-                <button class="btn btn-danger" id="entry-picker-confirm" disabled>Confirm Removal</button>
             </div>
         </div>
     </div>
@@ -504,6 +668,9 @@
                             <div class="import-file-dropzone-text">Click to select a JSON file</div>
                             <div class="import-file-dropzone-hint">Supports AMBOSS, UWorld, and other JSON formats</div>
                         </div>
+                        <p class="import-step-description">
+                            <a href="help_importing_a_session.html" data-testid="session-import-format-link">What file the import takes</a>
+                        </p>
                         <div class="import-file-info hidden" id="import-file-info" data-testid="session-import-file-info">
                             <!-- Populated by JS after file selection -->
                         </div>
@@ -549,6 +716,13 @@
                                 <div class="source-select-container" id="import-source-select-container" data-testid="session-import-source-select">
                                     <!-- Custom select rendered by JS -->
                                 </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="import-session-kind">Kind of session</label>
+                                <select id="import-session-kind" data-testid="session-import-kind">
+                                    <option value="practice" selected>Practice</option>
+                                    <option value="practice_exam">Practice exam</option>
+                                </select>
                             </div>
                             <div class="form-group">
                                 <label for="import-session-date">Date Encountered</label>
@@ -659,11 +833,243 @@
     </div>
 
     <script src="../js/modal_dialog.js"></script>
+
+    <script src="../js/toast.js"></script>
+    <!-- #831 Wave 4: offer a bank's format from another exam. -->
+    <script src="../js/bank_format_offer.js"></script>
     <!-- The first-run tour (#430): its generated steps, then the runner.
          session_setup.js starts it once the page gate has released. -->
     <script src="../js/tour_steps.js"></script>
     <script src="../js/tour.js"></script>
+    <script src="../js/assistant_mark.js"></script>
+    <script src="../js/draft_reason.js"></script>
     <script src="../js/session_setup.js"></script>
     <script src="../js/session_import.js"></script>
+    <!-- The Session Import Format Guide (#1107), GENERATED from
+         docs/examples/session_import_format.md by
+         `python scripts/check_import_guide_sync.py --write`. Never edit it here.
+         The assistant's get_session_import_format tool reads it, because a
+         frozen build ships no docs/. -->
+    <script type="text/markdown" id="session-import-help-source">
+# Session Import Format Guide
+
+This guide describes the JSON file WIMI's **session import** reads: Session
+Setup's *Import Session* wizard, and an assistant's `propose_session_import`.
+It is read off the importer (`database/session_import.py` and
+`ImportExportMixin.import_session_questions`), so it says what the importer
+does today, not what it might do.
+
+This file is the single source. A generated copy is embedded in
+`src/web/html/session_setup.html`, which is what the assistant's
+`get_session_import_format` tool reads in every build;
+`python scripts/check_import_guide_sync.py --write` regenerates it.
+
+## What an import makes
+
+One import makes **one new review session** holding **one entry per
+question** in the file.
+
+- The session is always new. Nothing in the file is matched against a
+  session you already have, so importing the same file twice makes two
+  sessions with the same entries.
+- The session belongs to the exam you are on in Session Setup (an
+  assistant names it with `exam_context_id`). The file cannot choose the
+  exam: nothing in it is matched against an exam.
+- The session is a **new-style session**, counted from its entries (WIMI
+  calls this `logged`). It has no typed "questions" and "missed" numbers.
+- Every entry is a **question you got wrong**. The importer never records a
+  question as answered correctly, whatever the file says.
+- No entry gets a **subject** or an **error type**: nothing in the file is
+  matched against your subject tree or your error types. So every entry is
+  saved as a **draft** until you open it in the entry form and finish it.
+
+## File structure
+
+The file is one JSON object.
+
+| Key | Required | What WIMI does with it |
+| --- | --- | --- |
+| `questions` | yes | A list of question objects, one entry each. A file with no questions, or an empty list, is refused. |
+| `session_name` | no | The wizard fills the session's name with it; you can change it. |
+| `date_scraped` | no | The wizard fills the session's day with the date part of it (the text before a `T`); you can change it. |
+| `session_id` | no | Read, and not used. |
+
+Any other top-level key is ignored.
+
+## Question fields
+
+A question is an object with **any field names you like**. WIMI does not
+require any particular name: you say which question field becomes which
+entry field in the wizard's *Map Fields* step (an assistant passes the
+same thing as `field_mappings`).
+
+Two nested lists are turned into text the mapping can use:
+
+- `answer_choices`, a list of `{"letter", "text", "is_correct"}`, becomes
+  `answer_choices_text`: one line per choice, written `B. text`, with
+  ` [CORRECT]` after a choice whose `is_correct` is true. This marker is
+  text only; it never makes the entry a correct answer.
+- `anki_cards`, a list of `{"card_id", "card_name", "deck"}`, becomes
+  `anki_card_ids`: each card's parts joined with ` | ` (the deck written
+  `deck: name`), cards joined with `; `.
+
+`images` is a list of `{"filename"}` and is not mapped; see **Images**.
+
+Give each field's value as text, or as a number for the two number fields.
+A value is turned into text as written, so a list or an object nested
+inside a mapped field arrives as its raw text, not as anything WIMI reads.
+A field whose value is `null`, or that a question does not have, adds
+nothing to that entry.
+
+## Entry fields
+
+These are the only entry fields a mapping can fill:
+
+| Entry field | What it is |
+| --- | --- |
+| `question_id` | The question bank's own number or id for the question. |
+| `user_answer` | The answer you gave. |
+| `correct_answer` | The right answer. |
+| `explanation` | Why the right answer is right. May contain HTML. |
+| `reflection` | Why you got it wrong. May contain HTML. |
+| `notes` | Anything else. May contain HTML. |
+| `perceived_difficulty` | A whole number from 1 to 5. |
+| `time_spent_seconds` | A whole number of seconds. |
+
+A mapping to `(skip)` is ignored.
+
+## Field mapping
+
+A mapping is `{"source": "<question field>", "target": "<entry field>",
+"merge_order": 0}`.
+
+- **Several sources on one text field are joined.** They are written in
+  `merge_order`, lowest first, with `<hr>` between them.
+- **A number field takes one value.** Of several sources, the first in
+  `merge_order` with a value is used. A value that is not a whole number
+  (`3.5`, `"three"`) leaves the field empty.
+- **A difficulty outside 1 to 5 fails that question.** The wizard reports
+  it as an error and imports the other questions.
+
+The wizard suggests a mapping from the field names it recognizes:
+
+| Question field | Suggested entry field |
+| --- | --- |
+| `question_number`, `question_id` | `question_id` |
+| `incorrect_answer`, `user_answer` | `user_answer` |
+| `correct_answer` | `correct_answer` |
+| `correct_answer_explanation`, `explanation` | `explanation` |
+| `incorrect_answer_explanation`, `reflection` | `reflection` |
+| `notes` | `notes` |
+| `perceived_difficulty`, `difficulty` | `perceived_difficulty` |
+| `time_spent_seconds`, `time_spent` | `time_spent_seconds` |
+
+Every other field, `question_text`, `answer_choices_text` and
+`anki_card_ids` included, is suggested as `(skip)`. You can change any of
+them, and save a mapping as a profile to use again. The *AMBOSS (Default)*
+and *UWorld (Default)* profiles map `question_number`, `incorrect_answer`,
+`correct_answer`, `correct_answer_explanation` and
+`incorrect_answer_explanation` as the table above does.
+
+## Session settings
+
+The wizard's *Session Configuration* step sets what the file does not:
+
+- **Question bank**: one of the banks listed on the exam, or none.
+- **Day**: the session's date, `YYYY-MM-DD`. With none in the file, today.
+- **Name**: optional.
+- **Length**: minutes, or no limit. Zero means no limit.
+- **Kind**: *Practice* or *Practice exam*.
+
+## Images
+
+The wizard reads images from a folder called `images` **beside the JSON
+file**. A question's `images` list names files in that folder by
+`filename`; each one found is attached to that question's entry. A file
+named but not found is reported as a warning and the import goes on.
+
+## What is refused
+
+- A file that is not JSON, or has no questions: nothing is imported.
+- A day that is not `YYYY-MM-DD`: nothing is imported.
+- A question that cannot be saved (a difficulty outside 1 to 5, or a
+  question that is not an object): the wizard reports that question and
+  imports the rest.
+
+## A session import by an assistant
+
+`propose_session_import` imports the whole file as **one change**, through
+the same importer the wizard runs. With WIMI open it is made at once: the
+new session and its entries are marked *Entered by the AI assistant*, every
+entry is a draft until you go through it and press Save yourself, and the
+change is listed on WIMI's *Assistant changes* page. Filed from the
+command-line server while WIMI is closed, it waits on that page for you to
+accept or reject it. The differences from the wizard:
+
+- **The assistant names the exam** (`exam_context_id`) and may name a
+  question bank listed on it (`question_source_id`), a day, a name, a kind
+  and a length.
+- **`field_mappings` is optional.** With none, each entry field is filled
+  from the question field of the same name (`user_answer` from
+  `user_answer`, and so on), so an assistant can write questions with entry
+  field names and no mapping at all.
+- **It is all or nothing.** A question that cannot be saved refuses the
+  whole import rather than being skipped, and every question must give at
+  least one mapped field.
+- **At most 200 questions** per import.
+- **No images.** An assistant's import has no folder beside it, so `images`
+  is ignored, and WIMI says how many questions named one.
+- **Your own words.** A question's `explanation` and `reflection` must be
+  what you wrote to the assistant, copied exactly; in WIMI's assistant panel
+  an import whose words are not in your messages is refused. From an
+  outside app WIMI cannot see the conversation, so it says the words are
+  unchecked.
+- **Undo** deletes the imported session and its entries, unless you have
+  changed anything in it since.
+
+## Examples
+
+A scraper's file, read through the *AMBOSS (Default)* profile:
+
+```json
+{
+  "session_name": "AMBOSS Block 12",
+  "date_scraped": "2026-11-20T18:04:00Z",
+  "questions": [
+    {
+      "question_number": "4821",
+      "question_text": "A 58-year-old man presents with...",
+      "incorrect_answer": "B. Losartan",
+      "correct_answer": "D. Hydrochlorothiazide",
+      "correct_answer_explanation": "<p>Thiazides are first line for...</p>",
+      "incorrect_answer_explanation": "<p>I mixed up the first-line agents.</p>",
+      "answer_choices": [
+        {"letter": "B", "text": "Losartan"},
+        {"letter": "D", "text": "Hydrochlorothiazide", "is_correct": true}
+      ],
+      "images": [{"filename": "q4821_ecg.png"}]
+    }
+  ]
+}
+```
+
+A file written with entry field names, which needs no mapping when an
+assistant imports it:
+
+```json
+{
+  "questions": [
+    {
+      "question_id": "17",
+      "user_answer": "Afterload",
+      "correct_answer": "Preload",
+      "reflection": "I confused preload with afterload.",
+      "perceived_difficulty": 3,
+      "time_spent_seconds": 95
+    }
+  ]
+}
+```
+    </script>
 </body>
 </html>

@@ -11,7 +11,8 @@ the same shape in five places stage 2 had not reached:
 * the weight chip's ``title`` printed ``getWeightTooltip``, which carries
   ``exam_source`` (the source a file names), into a double-quoted attribute;
 * the weight editor printed ``source_name`` (an official subject's
-  ``exam_source``) and ``balancing_algorithm`` raw;
+  ``exam_source``) and ``balancing_algorithm`` raw. The algorithm row is gone
+  since #740, so the check now is that a stored value reaches no row at all;
 * ``Toast.show`` wrote its title and message as HTML, and the messages carry
   subject names -- "Renamed to ...", and the importer's own warnings, which
   quote the file's subject names back.
@@ -131,9 +132,10 @@ def test_tree_rows_overview_and_weight_editor_show_text(
                  f"📋 {PAYLOAD}", "weight editor source name")
     src = _probe(wimi_page, "#weight-editor-container .weight-mode-source")
     assert src["titles"] == [PAYLOAD], src
-    _assert_text(_probe(wimi_page, "#weight-editor-container"
-                                   " .weight-algorithm-name"),
-                 PAYLOAD, "weight editor balancing algorithm")
+    # #740 removed the "Balancing:" row; a stored algorithm (here hostile)
+    # must not be printed anywhere in the editor.
+    algo = _probe(wimi_page, "#weight-editor-container .weight-algorithm-name")
+    assert algo["found"] == 0, f"#740: the algorithm row is back: {algo!r}"
     _assert_never_fired(wimi_page)
 
 
@@ -155,7 +157,7 @@ def _toast(page: WimiPage, title: str) -> dict:
             const t = Array.from(document.querySelectorAll(
                 '.toast-container > div')).find(
                 el => el.textContent.includes({json.dumps(title)}));
-            const lines = Array.from(t.querySelectorAll(':scope > div > div'))
+            const lines = Array.from(t.querySelectorAll('.toast-title, .toast-message'))
                 .map(el => el.textContent);
             return {{found: 1, imgs: t.querySelectorAll('img').length,
                      texts: lines}};

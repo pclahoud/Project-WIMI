@@ -12,6 +12,7 @@ from .exam_contexts import ExamContextMixin
 from .hierarchy import HierarchyMixin
 from .edges import EdgesMixin
 from .relations import RelationsMixin
+from .subject_neighbourhood import SubjectNeighbourhoodMixin
 from .tags import TagsMixin
 from .sessions import SessionsMixin
 from .timer import TimerMixin
@@ -28,10 +29,13 @@ from .import_export import ImportExportMixin
 from .subject_import import SubjectImportMixin
 from .subject_restore import SubjectRestoreMixin
 from .plugin_data import PluginDataMixin
-from .graph import GraphMixin
 from .assessments import AssessmentsMixin
 from .calendar import CalendarMixin
 from .anki import AnkiMixin
+from .proposals import ProposalsMixin
+from .assistant_conversations import AssistantConversationsMixin
+from .assistant_memories import AssistantMemoriesMixin
+from .assistant_loops import AssistantLoopsMixin
 
 __all__ = [
     'SharedHelpersMixin',
@@ -42,6 +46,7 @@ __all__ = [
     'HierarchyMixin',
     'EdgesMixin',
     'RelationsMixin',
+    'SubjectNeighbourhoodMixin',
     'TagsMixin',
     'SessionsMixin',
     'TimerMixin',
@@ -58,8 +63,11 @@ __all__ = [
     'SubjectImportMixin',
     'SubjectRestoreMixin',
     'PluginDataMixin',
-    'GraphMixin',
     'AssessmentsMixin',
     'CalendarMixin',
     'AnkiMixin',
+    'ProposalsMixin',
+    'AssistantConversationsMixin',
+    'AssistantMemoriesMixin',
+    'AssistantLoopsMixin',
 ]

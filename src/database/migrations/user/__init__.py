@@ -60,6 +60,30 @@ from . import m035_anki_relevance
 from . import m036_nullable_note_origin
 from . import m037_exam_name_debris
 from . import m038_universal_error_types
+from . import m039_clear_official_locks
+from . import m040_shared_question_banks
+from . import m041_bank_link_order
+from . import m042_assistant_proposals
+from . import m043_assistant_device_settings
+from . import m044_relations_disclosure
+from . import m045_assistant_reasoning
+from . import m046_image_captions
+from . import m047_session_kind
+from . import m048_correct_entries
+from . import m049_weight_card_view
+from . import m050_bank_result_formats
+from . import m051_assistant_conversations
+from . import m052_bank_page_read
+from . import m053_browser_control
+from . import m054_assistant_memories
+from . import m055_assistant_step_limit
+from . import m056_assistant_memory_status
+from . import m057_assistant_direct_changes
+from . import m058_error_type_default_keys
+from . import m059_assistant_loop_runs
+from . import m060_assistant_memory_queued_forget
+from . import m061_assistant_image_folders
+from . import m062_assistant_anki_switches
 
 MIGRATIONS: list[Migration] = [
     build_migration(m001_baseline),
@@ -94,4 +118,28 @@ MIGRATIONS: list[Migration] = [
     build_migration(m036_nullable_note_origin),
     build_migration(m037_exam_name_debris),
     build_migration(m038_universal_error_types),
+    build_migration(m039_clear_official_locks),
+    build_migration(m040_shared_question_banks),
+    build_migration(m041_bank_link_order),
+    build_migration(m042_assistant_proposals),
+    build_migration(m043_assistant_device_settings),
+    build_migration(m044_relations_disclosure),
+    build_migration(m045_assistant_reasoning),
+    build_migration(m046_image_captions),
+    build_migration(m047_session_kind),
+    build_migration(m048_correct_entries),
+    build_migration(m049_weight_card_view),
+    build_migration(m050_bank_result_formats),
+    build_migration(m051_assistant_conversations),
+    build_migration(m052_bank_page_read),
+    build_migration(m053_browser_control),
+    build_migration(m054_assistant_memories),
+    build_migration(m055_assistant_step_limit),
+    build_migration(m056_assistant_memory_status),
+    build_migration(m057_assistant_direct_changes),
+    build_migration(m058_error_type_default_keys),
+    build_migration(m059_assistant_loop_runs),
+    build_migration(m060_assistant_memory_queued_forget),
+    build_migration(m061_assistant_image_folders),
+    build_migration(m062_assistant_anki_switches),
 ]

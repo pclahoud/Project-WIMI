@@ -115,9 +115,17 @@ def test_identifier_fields_are_never_drawn_and_real_fields_are():
 
 
 def test_answers_are_drawn_only_when_the_proposals_narrow_the_list():
-    """Owner, #815: at most half the cards proposed, or no answers."""
+    """Owner, #815: at most half the rows proposed, or no answers.
+
+    The rows are cards, or notes in one-row-per-note mode (#952, owner
+    2026-11-11). This read ``n * 2 <= p.cards.length`` until then; the
+    note-mode half is measured in test_entry_detail_anki_note_proposals.py.
+    """
     narrows = JS[JS.index("function narrows(p)"):]
     narrows = narrows[:narrows.index("}") + 1]
-    assert "n * 2 <= p.cards.length" in narrows, narrows
+    assert "u.proposed * 2 <= u.total" in narrows, narrows
+    units = JS[JS.index("function proposalUnits(p)"):JS.index("function narrows(p)")]
+    assert "total: p.cards.length, noun: 'card'" in units, units
+    assert "total: groups.length" in units and "noun: 'note'" in units, units
     render = JS[JS.index("function render(p)"):]
     assert "if (narrows(p))" in render

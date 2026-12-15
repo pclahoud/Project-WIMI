@@ -1,0 +1,281 @@
+/* WIMI — the subject deep dive's graph view (#1007 Wave 4).
+ *
+ * Theme tokens only. Two contrast decisions worth not undoing:
+ *
+ * - **"Faded" never means opacity.** A second-hop node drawn at reduced
+ *   opacity takes its TEXT below 4.5:1 on the light themes. It is faded by
+ *   a dashed border and the secondary surface instead, and its text keeps
+ *   full contrast; the scenario measures both, rendered, in all six themes.
+ * - **Lines are --text-muted, not a border token.** A relation line is a
+ *   graphical object the student needs to read the picture (WCAG 1.4.11,
+ *   3:1), and the border tokens fall under that on the light themes.
+ */
+
+.subject-map {
+    margin-bottom: var(--space-md);
+}
+
+.subject-map-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs) var(--space-md);
+    border: none;
+    margin: 0 0 var(--space-sm) 0;
+    padding: 0;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.subject-map-filters legend {
+    float: left;
+    margin-right: var(--space-sm);
+    padding: 0;
+    color: var(--text-secondary);
+}
+
+.subject-map-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: pointer;
+    min-height: 24px;
+}
+
+.subject-map-canvas {
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+}
+
+.subject-map-lines {
+    position: absolute;
+    left: 0;
+    top: 0;
+}
+
+.subject-map-line {
+    stroke: var(--text-muted);
+    stroke-width: 1.5;
+    fill: none;
+}
+
+.subject-map-line--relation {
+    stroke-dasharray: 6 4;
+}
+
+.subject-map-line--hop {
+    stroke-dasharray: 2 4;
+}
+
+/* #1007 point 3: the parent chosen in "Show as part of". */
+.subject-map-line--active {
+    stroke: var(--color-primary-text);
+    stroke-width: 3;
+}
+
+.subject-map-arrow {
+    fill: var(--text-muted);
+}
+
+/* A pointer target along a relation line, wider than the line itself. */
+.subject-map-hit {
+    stroke: transparent;
+    stroke-width: 14;
+    fill: none;
+    pointer-events: stroke;
+    cursor: pointer;
+}
+
+.subject-map-node {
+    position: absolute;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: stretch;
+    gap: 2px;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--border-dark);
+    border-radius: var(--radius-md);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: inherit;
+    text-align: center;
+    cursor: pointer;
+}
+
+.subject-map-node:hover {
+    background: var(--bg-secondary);
+}
+
+.subject-map-node--centre {
+    border: 2px solid var(--color-primary-text);
+    background: var(--color-primary-bg);
+    cursor: default;
+}
+
+.subject-map-node--centre:hover {
+    background: var(--color-primary-bg);
+}
+
+.subject-map-node--faded {
+    border-style: dashed;
+    background: var(--bg-secondary);
+    animation: subject-map-fade-in 180ms ease-out;
+}
+
+.subject-map-node--more {
+    border-style: dashed;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    align-items: center;
+}
+
+.subject-map-name {
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.subject-map-meta {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The small controls a node carries: "+" (link), expand, and a parent's
+   "Show as part of". Each is at least 22px, inside WCAG 2.2's 24px spacing
+   rule because nothing else sits within 24px of its centre. */
+.subject-map-link {
+    position: absolute;
+    box-sizing: border-box;
+    padding: 0 0.4rem;
+    border: 1px solid var(--color-primary-text);
+    border-radius: var(--radius-full);
+    background: var(--bg-primary);
+    color: var(--color-primary-text);
+    font-family: inherit;
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.subject-map-expand {
+    position: absolute;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid var(--text-muted);
+    border-radius: 50%;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--font-size-sm);
+    line-height: 1;
+    cursor: pointer;
+}
+
+.subject-map-context {
+    position: absolute;
+    box-sizing: border-box;
+    padding: 0 0.4rem;
+    border: 1px solid var(--text-muted);
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.subject-map-context[aria-pressed="true"] {
+    border-color: var(--color-primary-text);
+    color: var(--color-primary-text);
+    font-weight: 600;
+}
+
+/* A relation line's handle: its keyboard equivalent, and a target. */
+.subject-map-handle {
+    position: absolute;
+    box-sizing: border-box;
+    padding: 0;
+    border: 2px solid var(--text-muted);
+    border-radius: 50%;
+    background: var(--bg-primary);
+    cursor: pointer;
+}
+
+.subject-map-handle:hover,
+.subject-map-handle:focus-visible {
+    border-color: var(--color-primary-text);
+}
+
+.subject-map-tip {
+    position: absolute;
+    z-index: 2;
+    box-sizing: border-box;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--border-dark);
+    border-radius: var(--radius-md);
+    background: var(--bg-primary);
+    box-shadow: var(--shadow-md);
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+}
+
+.subject-map-tip[hidden] {
+    display: none;
+}
+
+.subject-map-tip-type {
+    display: block;
+    margin-bottom: 0.2rem;
+}
+
+.subject-map-tip-reason {
+    display: block;
+    color: var(--text-secondary);
+}
+
+/* Visually quiet, still announced: never `display: none` (#127). */
+.subject-map-status {
+    margin: 0;
+    min-height: 1px;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+@keyframes subject-map-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .subject-map-node--faded {
+        animation: none;
+    }
+}
+
+/* #1117 Wave 4: a relation an assistant made. Its handle is filled with the
+   bubble's colours, so the mark is not colour alone: the handle's name and
+   its tip also say "Entered by the AI assistant". */
+.subject-map-handle--assistant {
+    border-color: var(--color-info);
+    background: var(--color-info-bg);
+}
+
+.subject-map-tip-assistant {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--color-info-text);
+    font-weight: 500;
+}

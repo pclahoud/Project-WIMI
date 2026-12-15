@@ -24,6 +24,8 @@ class MediaUpload {
         this.onDelete = options.onDelete || (() => {});
         this.onError = options.onError || ((err) => console.error(err));
         this.onSubjectAssigned = options.onSubjectAssigned || null;
+        // #1153 Wave 2: an image bubble's Undo took an image off the entry.
+        this.onAssistantUndo = options.onAssistantUndo || null;
 
         this.mediaItems = [];
         this.isUploading = false;
@@ -114,7 +116,28 @@ class MediaUpload {
                      aria-modal="true" aria-label="Image viewer">
                     <button type="button" class="media-modal-close" id="media-modal-close" data-testid="entry-form-media-modal-close-button" aria-label="Close image viewer">×</button>
                     <img id="media-modal-image" src="" alt="Full size image">
-                    <div class="media-modal-caption" id="media-modal-caption"></div>
+                    <div class="media-modal-caption" id="media-modal-caption" data-testid="entry-form-media-modal-caption"></div>
+                    <button type="button" class="btn btn-secondary btn-sm media-modal-caption-btn" id="media-modal-caption-btn"
+                            data-testid="entry-form-media-modal-caption-button">Edit caption</button>
+                </div>
+            </div>
+
+            <!-- Caption modal (#1031). One caption per image, shared by every
+                 entry the image is on; the shared line says how many. -->
+            <div class="media-rename-modal media-caption-modal" id="media-caption-modal" style="display: none;" data-testid="entry-form-media-caption-modal">
+                <div class="media-modal-backdrop"></div>
+                <div class="media-rename-content" data-modal-surface role="dialog"
+                     aria-modal="true" aria-labelledby="media-caption-title">
+                    <h2 id="media-caption-title">Edit caption</h2>
+                    <label class="media-caption-label" for="media-caption-input">Caption, shown under the image and read out as its description</label>
+                    <textarea id="media-caption-input" class="form-input media-caption-input" rows="3" maxlength="1000"
+                              data-testid="entry-form-media-caption-input"></textarea>
+                    <p class="media-caption-shared" id="media-caption-shared" data-testid="entry-form-media-caption-shared" hidden></p>
+                    <p class="media-caption-error" id="media-caption-error" role="alert" data-testid="entry-form-media-caption-error" hidden></p>
+                    <div class="media-rename-actions">
+                        <button type="button" class="btn btn-secondary btn-sm" id="media-caption-cancel" data-testid="entry-form-media-caption-cancel-button">Cancel</button>
+                        <button type="button" class="btn btn-primary btn-sm" id="media-caption-save" data-testid="entry-form-media-caption-save-button">Save</button>
+                    </div>
                 </div>
             </div>
 
@@ -199,6 +222,11 @@ class MediaUpload {
         this.fullModalCaption = this.container.querySelector('#media-modal-caption');
         this.renameModal = this.container.querySelector('#media-rename-modal');
         this.renameInput = this.container.querySelector('#media-rename-input');
+        this.captionModal = this.container.querySelector('#media-caption-modal');
+        this.captionInput = this.container.querySelector('#media-caption-input');
+        this.captionShared = this.container.querySelector('#media-caption-shared');
+        this.captionError = this.container.querySelector('#media-caption-error');
+        this.fullModalCaptionBtn = this.container.querySelector('#media-modal-caption-btn');
         this.deleteModal = this.container.querySelector('#media-delete-modal');
         this.subjectModal = this.container.querySelector('#media-subject-modal');
         this.subjectPreview = this.container.querySelector('#media-subject-preview');
@@ -269,6 +297,21 @@ class MediaUpload {
             if (e.key === 'Escape') this.closeRenameModal();
         });
         
+        // Caption modal handlers (#1031)
+        this.container.querySelector('#media-caption-cancel').addEventListener('click', () => this.closeCaptionModal());
+        this.container.querySelector('#media-caption-save').addEventListener('click', () => this.saveCaption());
+        this.captionModal.querySelector('.media-modal-backdrop').addEventListener('click', () => this.closeCaptionModal());
+        this.captionInput.addEventListener('keydown', (e) => {
+            // Enter saves; Shift+Enter is a new line, as in a chat box.
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                this.saveCaption();
+            }
+        });
+        this.fullModalCaptionBtn.addEventListener('click', () => {
+            if (this.fullModalItem) this.showCaptionModal(this.fullModalItem, this.fullModalCaptionBtn);
+        });
+
         // Delete modal handlers
         this.container.querySelector('#media-delete-cancel').addEventListener('click', () => this.closeDeleteModal());
         this.container.querySelector('#media-delete-unassign').addEventListener('click', () => this.confirmRemoveFromEntry());
@@ -281,6 +324,12 @@ class MediaUpload {
         // Escape key to close modals
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
+                // The caption dialog opens over the viewer: Escape closes
+                // only the caption dialog, and the viewer stays.
+                if (this.captionModal && this.captionModal.style.display !== 'none') {
+                    this.closeCaptionModal();
+                    return;
+                }
                 this.closeFullModal();
                 this.closeRenameModal();
                 this.closeDeleteModal();
@@ -494,21 +543,58 @@ class MediaUpload {
     async loadMedia(entryId) {
         this.entryId = entryId;
         this.mediaItems = [];
+        this.loadedIds = new Set();
         
         if (!entryId) {
             this.renderThumbnails();
-            return;
+            return true;
         }
         
         try {
             const result = await this.callApi('getQuestionMedia', entryId);
             if (result.success) {
                 this.mediaItems = result.data || [];
+                // What the database said this entry carries, so a redraw
+                // can tell an image that has left the entry from one the
+                // page holds that was never saved (#1153 Wave 2).
+                this.loadedIds = new Set(this.mediaItems.map(m => m.id));
                 this.renderThumbnails();
+                return true;
             }
         } catch (error) {
             console.error('Failed to load media:', error);
         }
+        return false;
+    }
+
+    /**
+     * Read this entry's images again and redraw the grid, keeping any image
+     * the page holds that was never saved to the entry (#1153 Wave 2). An
+     * assistant's image is saved the moment it is added, so it is not part
+     * of the form's unsaved state, and this redraw discards nothing the
+     * student did: an image they uploaded or attached is in the database
+     * and comes back from it, and one the page offered but never saved
+     * (the subject's related images, `applyImageAutoPopulation`) is kept.
+     * On a failed read the grid is left as it was.
+     */
+    async reloadKeepingUnsaved() {
+        const before = this.mediaItems.slice();
+        const loaded = this.loadedIds || new Set();
+        const held = before.filter(m => !loaded.has(m.id));
+        const loadedBefore = new Set(loaded);
+        if (!(await this.loadMedia(this.entryId))) {
+            this.mediaItems = before;
+            this.loadedIds = loadedBefore;
+            this.renderThumbnails();
+            return false;
+        }
+        const have = new Set(this.mediaItems.map(m => m.id));
+        const unsaved = held.filter(m => !have.has(m.id));
+        if (unsaved.length) {
+            this.mediaItems = this.mediaItems.concat(unsaved);
+            this.renderThumbnails();
+        }
+        return true;
     }
     
     /**
@@ -530,6 +616,9 @@ class MediaUpload {
             thumb.className = 'media-thumbnail' + (isUnassigned ? ' unassigned' : '');
             thumb.style.cssText = 'position: relative;';
             thumb.dataset.mediaId = item.id;
+            // #1153 Wave 2: the image's place on THIS entry, which an
+            // assistant's add or attach marks.
+            if (item.mapping_id != null) thumb.dataset.mappingId = item.mapping_id;
             thumb.dataset.index = index;
             thumb.dataset.testid = `entry-form-media-thumbnail-${item.id}`;
 
@@ -550,9 +639,10 @@ class MediaUpload {
             const subjectChipsHtml = this.buildSubjectChipsHtml(item);
 
             const fileName = item.user_filename || item.original_filename;
+            // #1031: the caption is the alt text; set as a property below.
             const thumbnailHtml = `
                 <div class="thumbnail-image-container">
-                    <img src="${WimiEscape.attr(item.thumbnail_url)}" alt="${WimiEscape.attr(fileName)}"
+                    <img src="${WimiEscape.attr(item.thumbnail_url)}" alt=""
                          style="max-width: 100%; max-height: 100%; object-fit: contain;"
                          loading="lazy" draggable="false">
                 </div>
@@ -579,6 +669,14 @@ class MediaUpload {
                             <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/>
                         </svg>
                     </button>
+                    <button type="button" class="thumb-action-btn thumb-caption" title="Edit caption"
+                            aria-label="Edit caption"
+                            data-testid="entry-form-media-thumbnail-${item.id}-caption-button">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <path d="M4 6h16M4 11h16M4 16h9"/>
+                            <path d="M17 15l3 3-3 3"/>
+                        </svg>
+                    </button>
                     <button type="button" class="thumb-action-btn thumb-rename" title="Rename"
                             aria-label="Rename"
                             data-testid="entry-form-media-thumbnail-${item.id}-rename-button">
@@ -599,6 +697,16 @@ class MediaUpload {
             `;
             thumb.innerHTML = thumbnailHtml;
 
+            // #1031: the caption is the image's alt text and a line under
+            // its name, both as text (never markup).
+            thumb.querySelector('.thumbnail-image-container img').alt =
+                WimiMediaCaption.altText(item);
+            const captionLine = WimiMediaCaption.captionElement(item, {
+                className: 'thumbnail-caption',
+                testid: `entry-form-media-thumbnail-${item.id}-caption`,
+            });
+            if (captionLine) thumb.querySelector('.thumbnail-name').after(captionLine);
+
             // Click on image to view full size
             thumb.querySelector('.thumbnail-image-container').addEventListener('click', () => {
                 this.showFullModal(item);
@@ -608,6 +716,11 @@ class MediaUpload {
             thumb.querySelector('.thumb-view').addEventListener('click', (e) => {
                 e.stopPropagation();
                 this.showFullModal(item);
+            });
+
+            thumb.querySelector('.thumb-caption').addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.showCaptionModal(item, e.currentTarget);
             });
 
             thumb.querySelector('.thumb-rename').addEventListener('click', (e) => {
@@ -639,6 +752,89 @@ class MediaUpload {
 
             this.grid.appendChild(thumb);
         });
+        this.drawImageMarks();
+    }
+
+    /**
+     * The assistant's bubbles on this entry's images (#1117 Wave 4, #1153
+     * Wave 2). Two kinds, each with its own key prefix so neither redraw
+     * removes the other's:
+     *
+     * - `media-image-mark-<mapping>`: an image the assistant added to or put
+     *   on THIS entry (media.add, media.attach), marked on the image's place
+     *   on the entry (`entry_media`, the mapping row), never on the image
+     *   itself, which other entries share. Drawn on the thumbnail, under
+     *   its name, until the student edits that image here.
+     * - `media-caption-mark-<media>`: a caption the assistant wrote
+     *   (media.set_caption), under the caption line. The caption is the
+     *   image's, shared by every entry it is on, so this mark is too.
+     */
+    async drawImageMarks() {
+        if (typeof AssistantMark === 'undefined' || !this.grid) return;
+        const token = (this._imageMarksToken = (this._imageMarksToken || 0) + 1);
+        const mappingIds = this.mediaItems.map(m => m.mapping_id).filter(id => id != null);
+        const [captionMarks, placeMarks] = await Promise.all([
+            AssistantMark.fetchMarks('media', this.mediaItems.map(m => m.id)),
+            AssistantMark.fetchMarks('entry_media', mappingIds)
+        ]);
+        if (token !== this._imageMarksToken) return;
+        AssistantMark.unmountAll(this.grid, 'media-image-mark-');
+        AssistantMark.byTarget(placeMarks).forEach((list, mappingId) => {
+            const mark = AssistantMark.newest(list);
+            const thumb = this.grid.querySelector(`.media-thumbnail[data-mapping-id="${mappingId}"]`);
+            const anchor = thumb && thumb.querySelector('.thumbnail-info');
+            if (!mark || !anchor) return;
+            AssistantMark.mount(anchor, mark, {
+                key: `media-image-mark-${mappingId}`,
+                where: 'append',
+                fieldLabel: 'this image',
+                confirm: AssistantMark.confirmFor(mark),
+                onUndone: (result) => { this.afterImageUndo(result); },
+                onRefused: () => {}
+            });
+        });
+        this.drawCaptionMarks(captionMarks);
+    }
+
+    /** The caption bubbles, from marks `drawImageMarks` already read. */
+    drawCaptionMarks(marks) {
+        AssistantMark.unmountAll(this.grid, 'media-caption-mark-');
+        AssistantMark.byTarget(marks).forEach((list, mediaId) => {
+            const mark = AssistantMark.newest(list);
+            const thumb = this.grid.querySelector(`.media-thumbnail[data-media-id="${mediaId}"]`);
+            if (!mark || !thumb) return;
+            const anchor = thumb.querySelector('.thumbnail-caption') || thumb.querySelector('.thumbnail-name');
+            if (!anchor) return;
+            AssistantMark.mount(anchor, mark, {
+                key: `media-caption-mark-${mediaId}`,
+                where: 'after',
+                fieldLabel: 'the caption',
+                onUndone: () => { this.loadMedia(this.entryId); },
+                onRefused: () => {}
+            });
+        });
+    }
+
+    /**
+     * After an image bubble's Undo worked: show the grid as it is now and
+     * tell the page, whose own copy of the images (the entry form's
+     * `formData.media`) follows the grid.
+     */
+    async afterImageUndo(result) {
+        await this.reloadKeepingUnsaved();
+        if (typeof this.onAssistantUndo === 'function') this.onAssistantUndo(result);
+    }
+
+    /**
+     * The student edited one of this entry's images (renamed it, wrote its
+     * caption, chose its subjects or dimension, or took it off): the
+     * assistant's bubble on it goes, and its mark is cleared in the store
+     * (#1117 decision 3). An image with no such mark costs one write.
+     */
+    async imageEdited(item) {
+        if (!item || item.mapping_id == null || typeof AssistantMark === 'undefined') return;
+        AssistantMark.unmount(`media-image-mark-${item.mapping_id}`, this.grid);
+        await AssistantMark.edited('entry_media', item.mapping_id);
     }
 
     /**
@@ -671,6 +867,7 @@ class MediaUpload {
                 const item = this.mediaItems.find(m => m.id === mediaId);
                 if (item) {
                     item.dimension_id = dimensionId || null;
+                    await this.imageEdited(item);
                 }
             } else {
                 this.onError(result.error || 'Failed to update dimension');
@@ -698,16 +895,31 @@ class MediaUpload {
      * Show full-size image modal
      */
     showFullModal(item) {
+        this.fullModalItem = item;
         this.fullModalImage.src = item.full_url;
-        this.fullModalCaption.textContent = item.user_filename || item.original_filename;
+        this.renderFullModalCaption();
         this.fullModal.style.display = 'flex';
         document.body.style.overflow = 'hidden';
+    }
+
+    /**
+     * The viewer's line under the image (#1031): the caption when there is
+     * one, else the file name as before. The image's alt is the same rule.
+     */
+    renderFullModalCaption() {
+        const item = this.fullModalItem;
+        if (!item) return;
+        this.fullModalImage.alt = WimiMediaCaption.altText(item);
+        this.fullModalCaption.textContent =
+            WimiMediaCaption.caption(item) || item.user_filename || item.original_filename || '';
+        this.fullModalCaption.classList.toggle('has-caption', !!WimiMediaCaption.caption(item));
     }
     
     /**
      * Close full-size modal
      */
     closeFullModal() {
+        this.fullModalItem = null;
         this.fullModal.style.display = 'none';
         this.fullModalImage.src = '';
         document.body.style.overflow = '';
@@ -767,6 +979,7 @@ class MediaUpload {
                 const item = this.mediaItems.find(m => m.id === this.currentRenameItem.id);
                 if (item) {
                     item.user_filename = result.data.user_filename;
+                    await this.imageEdited(item);
                 }
                 this.renderThumbnails();
                 this.closeRenameModal();
@@ -778,6 +991,77 @@ class MediaUpload {
         }
     }
     
+    /**
+     * The caption dialog (#1031). One caption per image: it shows on every
+     * entry the image is on, so when that is more than one the dialog says
+     * how many before the student saves. A blank caption clears it.
+     *
+     * @param {object} item - the image
+     * @param {HTMLElement} [opener] - where focus goes back to on close
+     */
+    showCaptionModal(item, opener) {
+        this.currentCaptionItem = item;
+        this.captionOpener = opener || document.activeElement;
+        this.captionOpenerTestid = this.captionOpener && this.captionOpener.dataset
+            ? (this.captionOpener.dataset.testid || this.captionOpener.getAttribute('data-testid'))
+            : null;
+        this.captionInput.value = item.caption || '';
+        const shared = WimiMediaCaption.sharedLine(item.entry_count);
+        this.captionShared.textContent = shared;
+        this.captionShared.hidden = !shared;
+        this.captionError.textContent = '';
+        this.captionError.hidden = true;
+        this.captionModal.style.display = 'flex';
+        setTimeout(() => this.captionInput.focus(), 50);
+    }
+
+    closeCaptionModal() {
+        if (!this.captionModal || this.captionModal.style.display === 'none') return;
+        this.captionModal.style.display = 'none';
+        this.currentCaptionItem = null;
+        this.captionInput.value = '';
+        // Focus goes back to what opened the dialog -- or, when a save
+        // redrew the thumbnails, to that button's replacement.
+        let target = this.captionOpener;
+        if ((!target || !target.isConnected) && this.captionOpenerTestid) {
+            target = this.container.querySelector(`[data-testid="${this.captionOpenerTestid}"]`);
+        }
+        this.captionOpener = null;
+        this.captionOpenerTestid = null;
+        if (target && target.isConnected && typeof target.focus === 'function') target.focus();
+    }
+
+    async saveCaption() {
+        const item = this.currentCaptionItem;
+        if (!item) return;
+        const result = await this.callApi('updateMediaCaption', item.id, this.captionInput.value);
+        if (!result.success) {
+            this.captionError.textContent = result.error || 'The caption was not saved.';
+            this.captionError.hidden = false;
+            return;
+        }
+        const data = result.data || {};
+        const caption = data.caption == null ? null : data.caption;
+        // The student wrote this caption (#1117 decision 3).
+        if (typeof AssistantMark !== 'undefined') {
+            await AssistantMark.edited('media', item.id, 'caption');
+        }
+        await this.imageEdited(this.mediaItems.find(m => m.id === item.id) || item);
+        // The same image may be listed more than once in this component's
+        // state; every copy takes the new caption.
+        this.mediaItems.filter(m => m.id === item.id).forEach(m => {
+            m.caption = caption;
+            if (data.entry_count != null) m.entry_count = data.entry_count;
+        });
+        item.caption = caption;
+        if (this.fullModalItem && this.fullModalItem.id === item.id) {
+            this.fullModalItem.caption = caption;
+            this.renderFullModalCaption();
+        }
+        this.renderThumbnails();
+        this.closeCaptionModal();
+    }
+
     /**
      * Show delete confirmation modal
      */
@@ -832,6 +1116,7 @@ class MediaUpload {
             if (result.success) {
                 // Remove from local array
                 const removedItem = this.currentDeleteItem;
+                await this.imageEdited(removedItem);
                 this.mediaItems = this.mediaItems.filter(m => m.id !== this.currentDeleteItem.id);
                 this.renderThumbnails();
                 this.onDelete(removedItem);
@@ -856,6 +1141,7 @@ class MediaUpload {
             if (result.success) {
                 // Remove from local array
                 const deletedItem = this.currentDeleteItem;
+                await this.imageEdited(deletedItem);
                 this.mediaItems = this.mediaItems.filter(m => m.id !== this.currentDeleteItem.id);
                 this.renderThumbnails();
                 this.onDelete(deletedItem);
@@ -1073,6 +1359,7 @@ class MediaUpload {
                 const item = this.mediaItems.find(m => m.id === this.currentSubjectAssignmentMedia.id);
                 if (item) {
                     item.linked_subject_ids = selectedIds;
+                    await this.imageEdited(item);
                 }
 
                 // Re-render thumbnails

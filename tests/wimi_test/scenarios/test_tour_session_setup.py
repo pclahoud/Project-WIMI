@@ -11,9 +11,9 @@ the page actually starts its tour, and what the resolve guard cannot:
   at Review on a finished one. Their texts differ (first unfinished entry
   against entry 1), and the anchor sat on the wrong button until #644, which a
   guard that only checks "does it resolve" passed (#430, comment #9236);
-- the Edit modal's step (lowering Questions Incorrect deletes entries) exists
-  only once the session has a logged entry, and the tour reaches it when Edit
-  opens (#682).
+- the Edit modal's step (an entry is deleted from its list, #831 Wave 2)
+  exists only once the session has an entry, and the tour reaches it when
+  Edit opens (#682).
 """
 from __future__ import annotations
 
@@ -57,7 +57,8 @@ GATE_AT_START = """
 """
 EDIT = "document.querySelector('.prev-session-actions [onclick^=\"editSession\"]').click()"
 EDIT_OPEN = "document.getElementById('edit-session-modal').classList.contains('active')"
-FORM = ["About: + Add New", "About: Date Encountered", "About: Questions Incorrect",
+# #831 Wave 2: no Questions Incorrect field, so no step on it.
+FORM = ["About: + Add New", "About: Date Encountered",
         "About: Session Duration (optional)"]
 
 
@@ -117,7 +118,7 @@ def test_a_first_visit_starts_after_the_gate_with_the_four_form_steps(
     assert panels[0]["text"] == _text("session-add-source"), panels[0]
     # The inputs have no text of their own: their name is their <label>.
     assert [p["title"] for p in panels] == FORM, panels
-    assert panels[3]["text"] == _text("session-duration"), panels[3]
+    assert panels[2]["text"] == _text("session-duration"), panels[2]
 
 
 @pytest.mark.slow
@@ -138,14 +139,15 @@ def test_an_unfinished_session_points_at_continue_and_has_no_edit_step(
     # this reads which button the ring is on, not which anchor was asked for.
     assert [p["title"] for p in panels] == FORM + [
         "About: Logged 0/3", "About: Continue", "About: Export IDs", "About: Delete"], panels
-    assert panels[5]["count"] == "Tip 6", panels[5]
-    assert panels[5]["text"] == _text("session-card-continue"), panels[5]
+    assert panels[4]["count"] == "Tip 5", panels[4]
+    assert panels[4]["text"] == _text("session-card-continue"), panels[4]
 
-    # Nothing is logged, so lowering the count can delete nothing and the
-    # field carries no step. The finished session below is the other half.
+    # Nothing is logged, so the entries list has no rows to delete and
+    # carries no step. The finished session below is the other half.
     wimi_page.eval_js(EDIT)
     assert poll(wimi_page, EDIT_OPEN, timeout_ms=5000)
-    assert wimi_page.eval_js("WimiTour.resolveAnchor('session-edit-incorrect')") is None
+    wimi_page.wait_for_timeout(500)
+    assert wimi_page.eval_js("WimiTour.resolveAnchor('session-edit-entries')") is None
 
 
 @pytest.mark.slow
@@ -170,15 +172,15 @@ def test_a_finished_session_points_at_review_and_edit_reaches_its_step(
     panels = _walk(wimi_page)
     assert [p["title"] for p in panels] == FORM + [
         "About: Logged 1/1", "About: Review", "About: Export IDs", "About: Delete"], panels
-    assert panels[5]["text"] == _text("session-card-review"), panels[5]
+    assert panels[4]["text"] == _text("session-card-review"), panels[4]
 
     # Edit is the student's click that shows the field; the tour re-starts.
     wimi_page.eval_js(EDIT)
     assert poll(wimi_page, PANEL_OPEN, timeout_ms=10000), "opening Edit did not re-start the tour"
     panel = wimi_page.eval_js(PANEL)
-    assert panel["title"] == "About: Questions Incorrect", panel
-    assert panel["text"] == _text("session-edit-incorrect"), panel
-    assert panel["count"] == "Tip 9", panel
+    assert panel["title"] == "About: Entries", panel
+    assert panel["text"] == _text("session-edit-entries"), panel
+    assert panel["count"] == "Tip 8", panel
     # Closed with the tip still open, the tip goes rather than ring a hidden field.
     wimi_page.eval_js("document.getElementById('edit-session-cancel').click()")
     assert poll(wimi_page, "!document.querySelector('[data-testid=\"tour-panel\"]')",

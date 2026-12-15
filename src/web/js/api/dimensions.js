@@ -9,6 +9,17 @@
         return api._callBridge('examUsesDimensions', examContextId);
     };
 
+    /**
+     * Required dimensions the chosen primary subjects leave empty, and
+     * single-choice dimensions they over-tag (#442). Reports only; it never
+     * gates a save.
+     */
+    api.getEntryDimensionCoverage = async function(examContextId, primarySubjectIds) {
+        if (!examContextId) throw new Error('examContextId is required');
+        return api._callBridge('getEntryDimensionCoverage', examContextId,
+            JSON.stringify((primarySubjectIds || []).map(Number)));
+    };
+
     api.createDimension = async function(params) {
         params = params || {};
         if (!params.examContextId) throw new Error('examContextId is required');

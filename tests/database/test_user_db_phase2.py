@@ -442,125 +442,101 @@ class TestWeightValidation:
         assert result.updated_node.exam_weight_low == 50.5
 
 
-class TestProportionalWeightBalancing:
-    """Tests for proportional weight distribution algorithm"""
-    
-    def test_proportional_balancing_basic(self, user_db_with_hierarchy: UserDatabase):
-        """Test basic proportional weight balancing"""
+def _sibling_weights(db: UserDatabase, exam: str = "USMLE Step 1") -> dict:
+    """``{name: (exam_weight_low, exam_weight_high)}`` for the first root's children."""
+    root = db.get_subject_hierarchy(exam)[0]
+    return {c.name: (c.exam_weight_low, c.exam_weight_high) for c in root.children}
+
+
+class TestUpdateWritesOneSubjectOnly:
+    """#961, owner 2026-11-11: *write one subject only*.
+
+    ``update_subject_node_weight`` used to share the delta across siblings
+    (proportionally or evenly). These replace the tests that pinned that
+    sharing: each asserts the siblings are byte-for-byte unchanged, under
+    every value of the exam's old balancing rules, including the key being
+    absent (an exam the wizard created after #687).
+    """
+
+    def test_siblings_are_unchanged(self, user_db_with_hierarchy: UserDatabase):
         db = user_db_with_hierarchy
-        nodes = db.get_subject_hierarchy("USMLE Step 1")
-        root = nodes[0]
-        
-        # Get children IDs
-        cardio = root.children[0]
-        resp = root.children[1]
-        neuro = root.children[2]
-        
-        # Update Cardiovascular from 33.3% to 50%
-        result = db.update_subject_node_weight(
-            cardio.id,
-            50.0,
-            reason="Test proportional balancing"
-        )
-        
-        # Check main node was updated
+        cardio = db.get_subject_hierarchy("USMLE Step 1")[0].children[0]
+        before = _sibling_weights(db)
+
+        result = db.update_subject_node_weight(cardio.id, 50.0, reason="Test")
+
+        after = _sibling_weights(db)
         assert result.updated_node.exam_weight_low == 50.0
-        
-        # Check siblings were adjusted
-        assert len(result.affected_siblings) == 2
-        assert result.total_updates == 3
-        
-        # Verify total still equals 100%
-        updated_children = db.get_subject_hierarchy("USMLE Step 1")[0].children
-        total = sum(c.exam_weight_low for c in updated_children)
-        assert abs(total - 100.0) < 0.1
-    
-    def test_proportional_balancing_preserves_ratios(self, user_db_with_hierarchy: UserDatabase):
-        """Test that proportional balancing preserves sibling ratios"""
+        assert after["Cardiovascular"] == (50.0, 50.0)
+        assert after["Respiratory"] == before["Respiratory"] == (33.3, 33.3)
+        assert after["Neurology"] == before["Neurology"] == (33.4, 33.4)
+        assert result.affected_siblings == []
+        assert result.total_updates == 1
+
+    def test_repeated_updates_leave_siblings_alone(self, user_db_with_hierarchy: UserDatabase):
         db = user_db_with_hierarchy
-        nodes = db.get_subject_hierarchy("USMLE Step 1")
-        root = nodes[0]
-        
-        # First, set unequal weights: Resp=40%, Neuro=20% (Cardio remains at 33.3 + diff)
-        db.update_subject_node_weight(root.children[1].id, 40.0)
-        
-        # Now get fresh state
-        nodes = db.get_subject_hierarchy("USMLE Step 1")
-        root = nodes[0]
-        
-        resp_before = root.children[1].exam_weight_low
-        neuro_before = root.children[2].exam_weight_low
-        
-        # Skip if weights are too close to zero
-        if neuro_before > 1.0:
-            ratio_before = resp_before / neuro_before
-            
-            # Update Cardio to trigger rebalancing
-            db.update_subject_node_weight(root.children[0].id, 60.0)
-            
-            # Check that ratio is approximately preserved
-            nodes = db.get_subject_hierarchy("USMLE Step 1")
-            root = nodes[0]
-            resp_after = root.children[1].exam_weight_low
-            neuro_after = root.children[2].exam_weight_low
-            
-            if neuro_after > 0.1:  # Avoid division by near-zero
-                ratio_after = resp_after / neuro_after
-                # Allow some tolerance due to rounding
-                assert abs(ratio_before - ratio_after) < 0.5
+        by_name = {c.name: c.id for c in db.get_subject_hierarchy("USMLE Step 1")[0].children}
+        db.update_subject_node_weight(by_name["Respiratory"], 40.0)
+        db.update_subject_node_weight(by_name["Cardiovascular"], 60.0)
 
+        after = _sibling_weights(db)
+        assert after == {
+            "Cardiovascular": (60.0, 60.0),
+            "Respiratory": (40.0, 40.0),
+            "Neurology": (33.4, 33.4),
+        }
 
-class TestEvenWeightBalancing:
-    """Tests for even weight distribution algorithm"""
-    
-    def test_even_balancing(self, user_db: UserDatabase):
-        """Test even weight distribution"""
-        # Create exam with even balancing algorithm
-        exam = user_db.create_exam_context(
-            exam_name="Test Exam",
-            weight_validation_rules={
-                "autonomous_weight_balancing": True,
-                "allow_absolute_weight_editing": False,
-                "precision_decimal_places": 1,
-                "require_exact_100": True,
-                "balancing_algorithm": "even"
-            }
-        )
-        
-        # Create hierarchy
+    @pytest.mark.parametrize("rules", [
+        {"autonomous_weight_balancing": True, "balancing_algorithm": "proportional",
+         "precision_decimal_places": 1, "require_exact_100": True},
+        {"autonomous_weight_balancing": True, "balancing_algorithm": "even",
+         "precision_decimal_places": 1, "require_exact_100": True},
+        # The wizard after #687 stores no balancing key; the old method's
+        # default of True applied to exactly this exam.
+        {"precision_decimal_places": 1, "require_exact_100": True},
+    ], ids=["proportional", "even", "key-absent"])
+    def test_no_balancing_rule_moves_a_sibling(self, user_db: UserDatabase, rules):
+        user_db.create_exam_context(exam_name="Test Exam", weight_validation_rules=rules)
         root = user_db.create_subject_node(
-            exam_context="Test Exam",
-            name="Root",
-            level_type="Root",
-            exam_weight_low=100.0,
-            exam_weight_high=100.0
-        )
-        
-        # Create 2 children with equal weights
+            exam_context="Test Exam", name="Root", level_type="Root",
+            exam_weight_low=100.0, exam_weight_high=100.0)
         child1 = user_db.create_subject_node(
-            exam_context="Test Exam",
-            name="Child 1",
-            parent_id=root.id,
-            level_type="System",
-            exam_weight_low=50.0,
-            exam_weight_high=50.0
-        )
-        
-        child2 = user_db.create_subject_node(
-            exam_context="Test Exam",
-            name="Child 2",
-            parent_id=root.id,
-            level_type="System",
-            exam_weight_low=50.0,
-            exam_weight_high=50.0
-        )
-        
-        # Update child1 to 70% - child2 should get 30%
+            exam_context="Test Exam", name="Child 1", parent_id=root.id,
+            level_type="System", exam_weight_low=50.0, exam_weight_high=50.0)
+        user_db.create_subject_node(
+            exam_context="Test Exam", name="Child 2", parent_id=root.id,
+            level_type="System", exam_weight_low=50.0, exam_weight_high=50.0)
+
         result = user_db.update_subject_node_weight(child1.id, 70.0)
-        
+
         assert result.updated_node.exam_weight_low == 70.0
-        assert len(result.affected_siblings) == 1
-        assert result.affected_siblings[0].exam_weight_low == 30.0
+        assert result.affected_siblings == []
+        assert _sibling_weights(user_db, "Test Exam")["Child 2"] == (50.0, 50.0)
+
+    def test_a_total_off_100_is_not_refused(self, user_db_with_hierarchy: UserDatabase):
+        """``require_exact_100`` checked the redistributed total; with nothing
+        redistributed a single write may leave siblings summing off 100%,
+        exactly as ``setExplicitWeight`` may (#64: surface, never correct).
+
+        The 0% sibling is what made the old method refuse: it could not
+        shrink below 0, so the shared total came to 80% and it raised
+        ``WeightBalancingError``."""
+        db = user_db_with_hierarchy
+        root = db.get_subject_hierarchy("USMLE Step 1")[0]
+        a = db.create_subject_node(
+            exam_context="USMLE Step 1", name="A", parent_id=root.id,
+            level_type="System", exam_weight_low=50.0, exam_weight_high=50.0)
+        b = db.create_subject_node(
+            exam_context="USMLE Step 1", name="B", parent_id=a.id,
+            level_type="Topic", exam_weight_low=50.0, exam_weight_high=50.0)
+        zero = db.create_subject_node(
+            exam_context="USMLE Step 1", name="Z", parent_id=a.id,
+            level_type="Topic", exam_weight_low=0.0, exam_weight_high=0.0)
+
+        result = db.update_subject_node_weight(b.id, 80.0)
+
+        assert result.updated_node.exam_weight_low == 80.0
+        assert db.get_subject_node(zero.id).exam_weight_low == 0.0
 
 
 class TestWeightHistory:
@@ -597,33 +573,30 @@ class TestWeightHistory:
         history = db.get_weight_history(cardio.id)
         assert history[0].previous_weight == original_weight
     
-    def test_weight_history_tracks_affected_siblings(self, user_db_with_hierarchy: UserDatabase):
-        """Test that affected siblings are tracked"""
+    def test_weight_history_records_no_affected_siblings(self, user_db_with_hierarchy: UserDatabase):
+        """#961: the history row names no affected sibling, because none is."""
         db = user_db_with_hierarchy
         nodes = db.get_subject_hierarchy("USMLE Step 1")
         cardio = nodes[0].children[0]
-        
+
         db.update_subject_node_weight(cardio.id, 50.0)
-        
+
         history = db.get_weight_history(cardio.id)
-        assert len(history[0].affected_siblings) == 2  # Two other siblings
-    
-    def test_sibling_weight_history_auto_recalculate(self, user_db_with_hierarchy: UserDatabase):
-        """Test that siblings have auto_recalculate history entries"""
+        assert history[0].affected_siblings == []
+
+    def test_siblings_get_no_auto_recalculate_history(self, user_db_with_hierarchy: UserDatabase):
+        """#961: a sibling's weight history is untouched by another's update."""
         db = user_db_with_hierarchy
         nodes = db.get_subject_hierarchy("USMLE Step 1")
         cardio = nodes[0].children[0]
         resp = nodes[0].children[1]
-        
+        resp_before = db.get_weight_history(resp.id)
+
         db.update_subject_node_weight(cardio.id, 50.0)
-        
-        # Check respiratory's history
+
         history = db.get_weight_history(resp.id)
-        
-        # Should have an auto_recalculate entry
-        auto_entries = [h for h in history if h.change_type == 'auto_recalculate']
-        assert len(auto_entries) >= 1
-        assert auto_entries[0].edited_by == 'system'
+        assert [h.id for h in history] == [h.id for h in resp_before]
+        assert not [h for h in history if h.change_type == 'auto_recalculate']
     
     def test_get_recent_weight_changes(self, user_db_with_hierarchy: UserDatabase):
         """Test getting recent weight changes across all nodes"""
@@ -665,10 +638,12 @@ class TestWeightUpdateResult:
         cardio = nodes[0].children[0]
         
         result = db.update_subject_node_weight(cardio.id, 50.0)
-        
-        assert result.had_side_effects is True
-        assert result.total_updates == 3
-        assert len(result.weight_history_ids) == 3
+
+        # #961: one subject written, one history row, no side effects,
+        # even with two siblings beside it.
+        assert result.had_side_effects is False
+        assert result.total_updates == 1
+        assert len(result.weight_history_ids) == 1
     
     def test_weight_update_no_side_effects_for_single_child(self, user_db: UserDatabase):
         """Test that single child update has no side effects"""
@@ -804,20 +779,25 @@ class TestSubjectNodeWeightModel:
         assert history[0].is_auto_adjustment is False
     
     def test_is_auto_adjustment_property(self, user_db_with_hierarchy: UserDatabase):
-        """Test is_auto_adjustment property for sibling updates"""
+        """The model property still reads an ``auto_recalculate`` row (older
+        databases hold them), but an update no longer writes one (#961)."""
         db = user_db_with_hierarchy
         nodes = db.get_subject_hierarchy("USMLE Step 1")
         cardio = nodes[0].children[0]
         resp = nodes[0].children[1]
-        
+
         db.update_subject_node_weight(cardio.id, 50.0)
-        
-        # Check respiratory's history
-        history = db.get_weight_history(resp.id)
-        auto_entry = [h for h in history if h.change_type == 'auto_recalculate'][0]
-        
-        assert auto_entry.is_auto_adjustment is True
-        assert auto_entry.is_user_edit is False
+
+        assert not [h for h in db.get_weight_history(resp.id)
+                    if h.change_type == 'auto_recalculate']
+        own = db.get_weight_history(cardio.id)[0]
+        assert own.is_auto_adjustment is False
+        assert SubjectNodeWeight(
+            id=1, subject_node_id=resp.id, weight_value=1.0,
+            edited_date=date.today(), edited_by='system', edited_reason=None,
+            previous_weight=2.0, change_type='auto_recalculate',
+            affected_siblings=[], user_notes=None, created_at=datetime.now(),
+        ).is_auto_adjustment is True
 
 
 # ==================== Integration Tests ====================
@@ -876,15 +856,16 @@ class TestPhase2Integration:
             exam_weight_high=50.0
         )
         
-        # Step 5: Update weights with balancing
+        # Step 5: Update one weight; the sibling is not rebalanced (#961)
         result = user_db.update_subject_node_weight(
             cardio.id,
             60.0,
             reason="Cardio more heavily weighted on this exam"
         )
-        
+
         assert result.updated_node.exam_weight_low == 60.0
-        assert result.affected_siblings[0].exam_weight_low == 40.0
+        assert result.affected_siblings == []
+        assert user_db.get_subject_node(resp.id).exam_weight_low == 50.0
         
         # Step 6: Verify history
         history = user_db.get_weight_history(cardio.id)

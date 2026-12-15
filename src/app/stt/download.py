@@ -217,7 +217,7 @@ def download_spec(
                         _unlink(part)
                         raise SttError(
                             SttErrorKind.DOWNLOAD_CANCELLED,
-                            f'cancelled after {downloaded} bytes',
+                            f'canceled after {downloaded} bytes',
                         )
                     block = response.read(chunk_bytes)
                     if not block:
@@ -383,7 +383,7 @@ def _verify_part_or_discard(
 def _raise_if_cancelled(cancel: Optional[threading.Event], part: Path) -> None:
     if cancel is not None and cancel.is_set():
         _unlink(part)
-        raise SttError(SttErrorKind.DOWNLOAD_CANCELLED, 'cancelled before starting')
+        raise SttError(SttErrorKind.DOWNLOAD_CANCELLED, 'canceled before starting')
 
 
 def _emit(progress: Optional[ProgressCallback], done: int, total: Optional[int]) -> None:

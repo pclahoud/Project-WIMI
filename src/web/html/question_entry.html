@@ -7,7 +7,9 @@
     <link rel="stylesheet" href="../css/styles.css">
     <link rel="stylesheet" href="../css/session.css">
     <link rel="stylesheet" href="../css/entry.css">
+    <link rel="stylesheet" href="../css/dictation.css">
     <link rel="stylesheet" href="../css/media.css">
+    <link rel="stylesheet" href="../css/media_caption.css">
     <link rel="stylesheet" href="../css/subject_search_widget.css">
     <!-- KaTeX for math rendering -->
     <link rel="stylesheet" href="../lib/katex/katex.min.css">
@@ -16,6 +18,7 @@
     <!-- #60. Per-page: the proposal classes exist nowhere else. -->
     <link rel="stylesheet" href="../css/relation_proposals.css">
     <link rel="stylesheet" href="../css/quick_note.css">
+    <link rel="stylesheet" href="../css/assistant_mark.css">
     <link rel="stylesheet" href="../css/tour.css">
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/escape.js"></script>
@@ -24,6 +27,7 @@
     <script src="../js/text_preview.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <!-- The page gate's voice (#127). Before question_entry.js, which calls
          PageGate.release() from markEntryFormReady(). -->
@@ -35,6 +39,8 @@
     <script src="../js/fuzzy_search.js"></script>
     <script src="../js/subject_search_widget.js"></script>
     <script src="../js/dropdown_keyboard.js"></script>
+    <!-- #1031: the caption and alt text of every image, one rule. -->
+    <script src="../js/media_caption.js"></script>
     <script src="../js/media_upload.js"></script>
     <script src="../js/image_browser.js"></script>
     <!-- KaTeX for math rendering -->
@@ -71,6 +77,21 @@
     -->
     <div class="page-gate" data-page-gate role="status" aria-live="polite"
         >Preparing the entry form&hellip;</div>
+
+    <!--
+      The voice of the missing-dimension notice (#442). The notice itself is
+      drawn beside the primary subjects, inside .entry-page; this region is
+      what announces a change to it. It lives here, outside the gated
+      container, for the reason the page gate's voice does: `inert` takes a
+      whole subtree out of the accessibility tree, so a region in there is
+      not a live region while the form is gated. Present and empty from the
+      start, so the first change is spoken; clipped by .dimension-notice-announcer (entry.css),
+      never display:none. The visible notice carries no role, so nothing is
+      said twice, and the notice is never toasted.
+    -->
+    <div class="dimension-notice-announcer" id="dimension-notice-announcer"
+         role="status" aria-live="polite" aria-atomic="true"
+         data-testid="entry-form-dimension-notice-announcer"></div>
 
     <!--
       Ships `inert`. Until initializeEntryPage() has wired it, this page is
@@ -132,26 +153,72 @@
                         &#x21BB;
                     </button>
                 </div>
-                <button type="button" class="btn btn-sm btn-outline add-entries-btn" id="btn-add-entries" title="Add more entry slots" data-testid="entry-form-add-entries-button">
-                    + Add Entries
-                </button>
-                <!-- #848 Wave 2a: a note on no entry. Opens the Quick note
-                     dialog (quick_note.js); Ctrl+Shift+N does the same from
-                     anywhere on the page, the rich text editors included. -->
-                <button type="button" class="btn btn-sm btn-outline quick-note-btn" id="btn-quick-note"
-                        title="A note on its own, not part of this entry (Ctrl+Shift+N)"
-                        data-testid="entry-form-quick-note-button">
-                    Quick note
-                </button>
-                <button type="button" class="btn btn-sm btn-outline" id="btn-question-bank"
-                        title="Show your question bank beside this form"
-                        data-testid="entry-form-question-bank-button" hidden>
-                    Open question bank
-                </button>
-                <div class="auto-save-indicator" id="auto-save-indicator" aria-label="Save status" data-testid="entry-form-auto-save-indicator">
-                    <span class="auto-save-icon">💾</span>
+                <!--
+                  #1029: the header's less-used actions. On a wide window
+                  they sit in this row as they always have; when the form is
+                  narrow (the question bank pane open) or the window short,
+                  entry.css collapses them behind the More button and
+                  entry_more_menu.js turns this container into a menu
+                  (role="menu", items role="menuitem") while it is one.
+                  The breakpoint lives in entry.css only: the script asks
+                  whether More is displayed, so the two cannot disagree.
+
+                  data-tour-collapsed-into names the button a tour step
+                  points at while one of these is collapsed (tour.js).
+                -->
+                <div class="entry-header-actions" id="entry-header-actions"
+                     data-tour-collapsed-into="btn-entry-more"
+                     data-testid="entry-form-more-menu">
+                    <button type="button" class="btn btn-sm btn-outline add-entries-btn" id="btn-add-entries" title="Add more entry slots" data-testid="entry-form-add-entries-button">
+                        + Add Entries
+                    </button>
+                    <!-- #831 Wave 2: a new session has no number of slots to
+                         reach, so it completes only here. Hidden in an older
+                         (typed) session, where + Add Entries is shown instead;
+                         question_entry.js swaps the two. -->
+                    <button type="button" class="btn btn-sm btn-outline" id="btn-finish-session"
+                            title="Finish this session" hidden
+                            data-tour-anchor="entry-form-finish-session-button"
+                            data-testid="entry-form-finish-session-button">
+                        Finish session
+                    </button>
+                    <!-- #848 Wave 2a: a note on no entry. Opens the Quick note
+                         dialog (quick_note.js); Ctrl+Shift+N does the same from
+                         anywhere on the page, the rich text editors included. -->
+                    <button type="button" class="btn btn-sm btn-outline quick-note-btn" id="btn-quick-note"
+                            title="A note on its own, not part of this entry (Ctrl+Shift+N)"
+                            data-testid="entry-form-quick-note-button">
+                        Quick note
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline" id="btn-question-bank"
+                            title="Show your question bank beside this form"
+                            data-testid="entry-form-question-bank-button" hidden>
+                        Open question bank
+                    </button>
+                    <!-- The save status in words, inside the open menu only.
+                         aria-hidden because the indicator below already is
+                         the status a reader hears; this is its visible copy. -->
+                    <p class="entry-more-status" id="entry-more-status" aria-hidden="true"
+                       data-testid="entry-form-more-save-status">Auto-save enabled</p>
+                </div>
+                <!-- role="status" (#1029): in the compact header only the icon
+                     is painted, so the words have to reach a reader some other
+                     way than being looked at. The text stays in the tree
+                     (clipped, never display:none, #127) and changes to it are
+                     spoken. updateAutoSaveIndicator() writes it only when it
+                     differs, so a keystroke does not re-announce it. -->
+                <div class="auto-save-indicator" id="auto-save-indicator" role="status"
+                     aria-live="polite" aria-atomic="true" aria-label="Save status"
+                     title="Auto-save enabled" data-testid="entry-form-auto-save-indicator">
+                    <span class="auto-save-icon" aria-hidden="true">💾</span>
                     <span class="auto-save-text">Auto-save enabled</span>
                 </div>
+                <button type="button" class="btn btn-sm btn-outline entry-more-btn" id="btn-entry-more"
+                        aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="entry-header-actions"
+                        title="More: add entries, quick note, question bank, save status"
+                        data-testid="entry-form-more-button">
+                    More <span class="entry-more-caret" aria-hidden="true">&#x25BE;</span>
+                </button>
             </div>
         </header>
 
@@ -160,7 +227,11 @@
             <button class="entry-nav-btn" id="btn-prev-entry" disabled title="Previous Entry" tabindex="-1" data-testid="entry-form-nav-previous-button">
                 ← Previous
             </button>
-            <div class="entry-nav-dots" id="entry-dots">
+            <!-- #1030: one Tab stop. renderEntryNavigation() gives the
+                 current dot tabindex 0 and the rest -1; Left/Right/Home/End
+                 move between them (entry_dots_keys in question_entry.js). -->
+            <div class="entry-nav-dots" id="entry-dots" role="toolbar"
+                 aria-label="Entries in this session" data-testid="entry-form-nav-dots">
                 <!-- Entry dots will be rendered here -->
             </div>
             <button class="entry-nav-btn" id="btn-next-entry" disabled title="Next Entry" tabindex="-1" data-testid="entry-form-nav-next-button">
@@ -183,9 +254,36 @@
                     <div class="fact-row">
                         <div class="fact-line">
                             <label class="fact-label" for="question-id">Question ID / Reference</label>
-                            <div class="fact-value">
+                            <div class="fact-value fact-value--with-result">
                                 <input type="text" id="question-id" placeholder="e.g., Q15, Page 42, etc."
                                        data-testid="entry-form-question-id-input">
+                                <!-- Result (#831 Wave 2): right or wrong. A new
+                                     session only; an older one records only
+                                     mistakes and ships this hidden. In the
+                                     Question ID row rather than a row of its
+                                     own, so the form is no taller and the
+                                     tour's viewport-sorted order (#752) does
+                                     not move. Native radios: one Tab stop,
+                                     arrow keys, and a radiogroup named
+                                     "Result" with no script. -->
+                                <div class="result-choice" id="entry-result" role="radiogroup"
+                                     aria-labelledby="entry-result-label" hidden
+                                     data-tour-anchor="entry-form-result"
+                                     data-testid="entry-form-result">
+                                    <span class="result-choice-label" id="entry-result-label">Result</span>
+                                    <label class="result-choice-option">
+                                        <input type="radio" name="entry-result" value="incorrect"
+                                               id="entry-result-incorrect" checked
+                                               data-testid="entry-form-result-incorrect">
+                                        <span>Incorrect</span>
+                                    </label>
+                                    <label class="result-choice-option">
+                                        <input type="radio" name="entry-result" value="correct"
+                                               id="entry-result-correct"
+                                               data-testid="entry-form-result-correct">
+                                        <span>Correct</span>
+                                    </label>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -212,14 +310,14 @@
                          still empty. -->
                     <div class="fact-row fact-row--answers">
                         <div class="fact-line">
-                            <label class="fact-label" for="user-answer">Your Answer <span class="required">*</span></label>
+                            <label class="fact-label" for="user-answer">Your Answer <span class="required" data-mistake-only>*</span></label>
                             <div class="fact-value">
                                 <textarea id="user-answer" rows="1" placeholder="What answer did you select?"
                                           data-testid="entry-form-user-answer-textarea"></textarea>
                             </div>
                         </div>
                         <div class="fact-line">
-                            <label class="fact-label" for="correct-answer">Correct Answer <span class="required">*</span></label>
+                            <label class="fact-label" for="correct-answer">Correct Answer <span class="required" data-mistake-only>*</span></label>
                             <div class="fact-value">
                                 <textarea id="correct-answer" rows="1" placeholder="What was the correct answer?"
                                           data-testid="entry-form-correct-answer-textarea"></textarea>
@@ -275,6 +373,13 @@
                             <div class="fact-dropdown-anchor">
                                 <div class="subject-dropdown" id="primary-subject-dropdown"></div>
                             </div>
+                            <!-- Missing / over-tagged dimension notice (#442). Reports and
+                                 never blocks a save (#209). Ships hidden; question_entry.js
+                                 reveals it only with something to say, so an empty notice
+                                 leaves no box. Announced through
+                                 #dimension-notice-announcer, not from here. -->
+                            <div class="dimension-notice" id="dimension-notice" hidden
+                                 data-testid="entry-form-dimension-notice"></div>
                         </div>
 
                         <div class="fact-row">
@@ -346,7 +451,7 @@
                      reflection is the largest thing on the page. -->
                 <div class="entry-writing">
                     <div class="write-block">
-                        <label for="reflection-editor"><span id="reflection-editor-label">Why did you get this wrong?</span> <span class="required">*</span></label>
+                        <label for="reflection-editor"><span id="reflection-editor-label">Why did you get this wrong?</span> <span class="required" data-mistake-only>*</span></label>
                         <p class="form-help">Say it out loud, as if you were teaching it. Where the
                             spoken explanation runs out is the thing you actually missed.</p>
                         <!-- A <label for> cannot name a div, so the editor region is a
@@ -361,7 +466,7 @@
                     </div>
 
                     <div class="write-block">
-                        <label for="explanation-editor"><span id="explanation-editor-label">Why is the correct answer correct?</span> <span class="required">*</span></label>
+                        <label for="explanation-editor"><span id="explanation-editor-label">Why is the correct answer correct?</span> <span class="required" data-mistake-only>*</span></label>
                         <p class="form-help">Explain it the way you would to a classmate who asked.
                             If you cannot say it plainly, you have found the gap.</p>
                         <div id="explanation-editor" class="rich-editor-container"
@@ -445,12 +550,28 @@
         <!-- Footer Actions -->
         <footer class="entry-footer">
             <div class="entry-footer-left">
-                <span class="draft-indicator hidden" id="draft-indicator">
-                    <span class="draft-icon">📝</span>
-                    Draft - missing required fields
+                <!-- #1029: the compact footer paints the short form only; the
+                     long form stays in the tree (clipped), so a reader hears
+                     what is missing and the short one is aria-hidden. -->
+                <span class="draft-indicator hidden" id="draft-indicator" data-testid="entry-form-draft-indicator">
+                    <span class="draft-icon" aria-hidden="true">📝</span>
+                    <span class="draft-text-full">Draft - missing required fields</span>
+                    <span class="draft-text-short" aria-hidden="true">Draft</span>
                 </span>
             </div>
             <div class="entry-footer-right">
+                <!-- #831 Wave 2: log a question answered correctly with what
+                     the form already holds (the primary subject, and the
+                     Question ID, difficulty and time if given), then move to
+                     the next open slot. A new session only. aria-disabled,
+                     never disabled, so it keeps its Tab stop and its reason. -->
+                <button type="button" class="btn btn-secondary btn-lg got-it-right-btn" id="btn-got-it-right" hidden
+                        title="Save this question as one you got right (Ctrl+Shift+G)"
+                        aria-keyshortcuts="Control+Shift+G"
+                        data-tour-anchor="entry-form-got-it-right-button"
+                        data-testid="entry-form-got-it-right-button">
+                    <span class="got-it-right-full">Got it right &#x2713;</span><span class="got-it-right-short" aria-hidden="true">&#x2713; Right</span>
+                </button>
                 <button type="button" class="btn btn-secondary btn-lg" id="btn-save-draft" data-testid="entry-form-save-draft-button">
                     Save as Draft
                 </button>
@@ -668,12 +789,33 @@
              aria-labelledby="complete-modal-title">
             <div class="modal-icon">🎉</div>
             <h2 class="modal-title" id="complete-modal-title">Session Complete!</h2>
-            <p class="modal-message">
+            <p class="modal-message" id="complete-message">
                 You've logged all <span id="complete-count">0</span> incorrect questions for this session.
             </p>
             <div class="modal-actions">
                 <button class="btn btn-secondary" id="complete-review" data-testid="entry-form-complete-review-button">Review Entries</button>
                 <button class="btn btn-primary" id="complete-done" data-testid="entry-form-complete-done-button">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- #831 Wave 2: Finish session on a new session whose every logged
+         question is a mistake. A student who logs only mistakes in a new
+         session would otherwise read 100% wrong everywhere accuracy is
+         counted; this is where they can still add the rest. -->
+    <div class="modal-backdrop" id="all-wrong-modal" data-testid="entry-form-all-wrong-modal">
+        <div class="modal" data-modal-surface role="dialog" aria-modal="true"
+             aria-labelledby="all-wrong-modal-title" aria-describedby="all-wrong-modal-message">
+            <h2 class="modal-title" id="all-wrong-modal-title">You logged only wrong answers</h2>
+            <p class="modal-message" id="all-wrong-modal-message">
+                You logged only wrong answers. Did you get the rest right?
+                Add each one you got right with Got it right before you finish,
+                so this session counts them.
+            </p>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" id="all-wrong-cancel" data-testid="entry-form-all-wrong-cancel-button">Cancel</button>
+                <button class="btn btn-secondary" id="all-wrong-finish" data-testid="entry-form-all-wrong-finish-button">Finish anyway</button>
+                <button class="btn btn-primary" id="all-wrong-add" data-testid="entry-form-all-wrong-add-button">Add the ones I got right</button>
             </div>
         </div>
     </div>
@@ -724,6 +866,8 @@
     </div>
 
     <script src="../js/modal_dialog.js"></script>
+
+    <script src="../js/toast.js"></script>
     <!-- The first-run tour (#430): its generated steps, then the runner.
          question_entry.js starts it once the form is released, and again
          when a tag-context pill mounts. -->
@@ -734,6 +878,10 @@
          note's row with; both are per-page links. -->
     <script src="../js/local_date.js"></script>
     <script src="../js/quick_note.js"></script>
+    <script src="../js/assistant_mark.js"></script>
+    <script src="../js/assistant_redraw.js"></script>
+    <script src="../js/entry_more_menu.js"></script>
+    <script src="../js/draft_reason.js"></script>
     <script src="../js/question_entry.js"></script>
 </body>
 </html>

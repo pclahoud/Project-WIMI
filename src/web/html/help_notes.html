@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -93,7 +94,7 @@ Attachments**. It is empty and invisible until you have a note.
 
 Press **+ Add Note** and a card appears straight away, with its own rich text
 editor and the placeholder *"Write your note here..."* It has the same toolbar as
-the fields above it — headings, lists, tables, links, and the maths button — so a
+the fields above it — headings, lists, tables, links, and the math button — so a
 note is a perfectly good place for a two-column comparison or a worked formula.
 [Logging a mistake](help_logging_a_mistake.html) covers that toolbar in detail.
 
@@ -117,12 +118,15 @@ text: Quick note saves a note that belongs to no entry, for something worth
 
 Sometimes the thing worth writing down is
 not about the entry in front of you. Press **Quick note** in the entry form's
-header, or **Ctrl+Shift+N** from anywhere on the page — inside either written
+header (under **More** when the form is narrow or the window short), or **Ctrl+Shift+N** from anywhere on the page — inside either written
 field included — and a dialog opens on **New note**: the same editor, a
 **Subjects…** button, and **Save note**, which writes the note on its own the
 moment you press it, outside the entry's autosave. Its second tab, **Your
 notes**, lists every note on its own, newest first, with **Edit** and
 **Delete**, so an untagged one is always reachable from there.
+
+A note an assistant writes is saved straight away, as its other changes
+are; Quick note no longer opens filled in from a suggestion.
 
 ## Attaching it to a subject
 
@@ -132,8 +136,8 @@ with any subject. That is a legitimate end state and nothing forces you off it.
 Press **Subjects** and a dialog opens headed **Note 1 — Assign Subjects**, with
 the hint *"Select which subjects this note relates to:"*. It has two halves:
 
-- **Tick boxes for the subjects already on this entry** — its primary and secondary subjects, whichever you have tagged. This is the common case and the fast one.
-- **A search box underneath**, labelled *"Search for additional subjects:"*, over every subject in the exam. A note may be tagged with a subject the entry itself is not tagged with, and WIMI keeps such a tag rather than tidying it away. That is deliberate: the general point you reached while working a cardiology question may actually be about pharmacology.
+- **Checkboxes for the subjects already on this entry** — its primary and secondary subjects, whichever you have tagged. This is the common case and the fast one.
+- **A search box underneath**, labeled *"Search for additional subjects:"*, over every subject in the exam. A note may be tagged with a subject the entry itself is not tagged with, and WIMI keeps such a tag rather than tidying it away. That is deliberate: the general point you reached while working a cardiology question may actually be about pharmacology.
 
 Press **Save** and the chips appear in the card's header. If the entry has no
 subjects yet the dialog says so and offers the search box alone.
@@ -142,11 +146,11 @@ subjects yet the dialog says so and offers the search box alone.
 
 Both directions are open and neither has a limit.
 
-- **One entry, many notes.** A question that provoked three separate realisations gets three notes, each tagged with what it is about. That is better than one long note holding all three, because each one is then findable on its own.
+- **One entry, many notes.** A question that provoked three separate realizations gets three notes, each tagged with what it is about. That is better than one long note holding all three, because each one is then findable on its own.
 - **One note, many subjects.** A note about telling two conditions apart is genuinely about both of them, and tagging it with both is correct.
 
 The guidance is to **split by subject rather than by thought.** If two
-realisations are about the same subject, one note is fine. If they are about
+realizations are about the same subject, one note is fine. If they are about
 different subjects, two notes will each find their way back to you and one will
 only find its way back half the time.
 
@@ -165,17 +169,19 @@ This is the part worth being precise about, because it is the reason to bother
 tagging subjects at all — and because it is narrower than you might assume.
 
 **On the entry itself.** Reopen the entry and the notes are there to edit. On the
-entry's read-only detail view they appear under **QUESTION NOTES** with a count,
+entry's read-only detail view they appear under **Question notes** with a count,
 and if the entry's notes carry different subjects they are split into tabs — one
 tab per subject, plus a **General** tab for any note with no subject. So an entry
-with six notes reads as a short set of labelled sections rather than a wall.
+with six notes reads as a short set of labeled sections rather than a wall. A
+tab for a subject with a long name shows the start of it; rest the pointer on
+the tab to read the whole name.
 
 **On your next entry about the same subject.** This is the payoff. Tag a primary
 subject on a new entry and the Notes block's **+ Add existing** button counts up
 the notes you have already written about that subject on other entries. Press it
 and you get a checklist — each row showing the first line of the note and which
 entry it came from — with a confirm button reading **Attach selected**. The
-button stays greyed with *"No primary subjects yet — tag one to see matches"*
+button stays grayed with *"No primary subjects yet — tag one to see matches"*
 until you have tagged something, which is a good hint about the order to work in:
 tag the subjects first, then look at what you already know.
 
@@ -201,7 +207,7 @@ it on one of your entries instead: press **Choose an entry**, pick a session,
 then press **Use this entry** on the entry you mean — each one is previewed with
 your answer, the correct answer, and what you wrote about why you got it wrong
 and why the correct answer is correct, and drafts are marked **Draft**. The list
-starts with the entries tagged with this subject; tick **Show every entry in
+starts with the entries tagged with this subject; check **Show every entry in
 this exam** to choose from all of them. The back arrow returns you to the note
 as you left it, and **Save note** writes an ordinary note on that entry, the
 same as a note card would.

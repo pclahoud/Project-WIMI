@@ -136,6 +136,101 @@ class PreferencesBridgeMixin:
             self._log_error(f'Error resetting the tour: {e}', {})
             return serialize_response(False, error=f'Failed to reset the tour: {e}')
 
+    @pyqtSlot(result=str)
+    @instrumented_slot
+    def getIncludeCorrectByView(self) -> str:
+        """Each mistake view's *Include correct answers* switch (#831):
+        ``{'views': {view_key: bool}}``; a view not in it is off."""
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            return serialize_response(
+                True, data={'views': self.user_db.get_include_correct_by_view()})
+        except Exception as e:
+            self._log_error(f'Error reading the Include correct answers switches: {e}', {})
+            return serialize_response(
+                False, error=f'Failed to read the Include correct answers switches: {e}')
+
+    @pyqtSlot(str, bool, result=str)
+    @instrumented_slot
+    def setIncludeCorrectForView(self, view_key: str, on: bool) -> str:
+        """Remember one view's switch (#831). An unknown view key is refused
+        with a sentence; the whole map comes back on success."""
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            views = self.user_db.set_include_correct_for_view(view_key, on)
+            return serialize_response(True, data={'views': views})
+        except ValidationError as e:
+            return serialize_response(False, error=str(e))
+        except Exception as e:
+            self._log_error(f'Error saving an Include correct answers switch: {e}',
+                            {'view_key': view_key})
+            return serialize_response(
+                False, error=f'Failed to save the Include correct answers switch: {e}')
+
+    @pyqtSlot(result=str)
+    @instrumented_slot
+    def getEntryBrowserResult(self) -> str:
+        """The entry browser's remembered Result filter (#831 Wave 2):
+        ``{'result': 'mistakes' | 'all' | 'correct'}``, Mistakes by default."""
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            return serialize_response(
+                True, data={'result': self.user_db.get_entry_browser_result()})
+        except Exception as e:
+            self._log_error(f'Error reading the Result filter: {e}', {})
+            return serialize_response(False, error=f'Failed to read the Result filter: {e}')
+
+    @pyqtSlot(str, result=str)
+    @instrumented_slot
+    def setEntryBrowserResult(self, value: str) -> str:
+        """Remember the entry browser's Result filter (#831 Wave 2)."""
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            return serialize_response(
+                True, data={'result': self.user_db.set_entry_browser_result(value)})
+        except ValidationError as e:
+            return serialize_response(False, error=str(e))
+        except Exception as e:
+            self._log_error(f'Error saving the Result filter: {e}', {'value': value})
+            return serialize_response(False, error=f'Failed to save the Result filter: {e}')
+
+    @pyqtSlot(result=str)
+    @instrumented_slot
+    def getWeightCardView(self) -> str:
+        """Which view the weight card opens on (#831 Wave 3):
+        ``{'view': 'points_lost' | 'by_mistakes' | None}``, None when the
+        student has not chosen."""
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            return serialize_response(
+                True, data={'view': self.user_db.get_weight_card_view()})
+        except Exception as e:
+            self._log_error(f'Error reading the weight card view: {e}', {})
+            return serialize_response(
+                False, error=f'Failed to read the weight card view: {e}')
+
+    @pyqtSlot(str, result=str)
+    @instrumented_slot
+    def setWeightCardView(self, view: str) -> str:
+        """Remember the weight card's view (#831 Wave 3). Anything but the
+        two views is refused with a sentence."""
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            return serialize_response(
+                True, data={'view': self.user_db.set_weight_card_view(view)})
+        except ValidationError as e:
+            return serialize_response(False, error=str(e))
+        except Exception as e:
+            self._log_error(f'Error saving the weight card view: {e}', {'view': view})
+            return serialize_response(
+                False, error=f'Failed to save the weight card view: {e}')
+
     @pyqtSlot(bool, result=str)
     @instrumented_slot
     def setTourAutoStartForTest(self, enabled: bool) -> str:

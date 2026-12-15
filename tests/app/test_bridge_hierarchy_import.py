@@ -236,3 +236,82 @@ def test_explicit_sort_order_overrides_array_position(bridge, user_db, exam):
     assert _names(roots[0].children) == [
         "Listed third", "Listed second", "Listed first",
     ]
+
+
+# ==================== #1159 Wave 2: level conflicts ====================
+#
+# Owner, #1159 decision 3: a subject the exam has, whose level the file only
+# implies by position and which differs, is a conflict to answer. The answers
+# travel as their own slot argument, never inside the file (#605 Wave 2's
+# rule), and an import without them is refused with nothing written.
+
+def _levelled(bridge, user_db, exam):
+    tree = {"root_nodes": [{"name": "Cardio", "id": "c", "children": [
+        {"name": "Heart", "id": "h"}]}]}
+    assert json.loads(bridge.importSubjectHierarchy(exam.id, json.dumps(tree)))["success"]
+    heart = user_db.fetchone("SELECT id FROM subject_nodes WHERE name = 'Heart'")["id"]
+    implied = user_db.fetchone("SELECT level_type FROM subject_nodes WHERE id = ?",
+                               (heart,))["level_type"]
+    with user_db.transaction():
+        user_db.execute("UPDATE subject_nodes SET level_type = 'Organ' WHERE id = ?",
+                        (heart,))
+    return tree, heart, implied
+
+
+def _level_of(user_db, node_id):
+    return user_db.fetchone("SELECT level_type FROM subject_nodes WHERE id = ?",
+                            (node_id,))["level_type"]
+
+
+def test_1159_the_preview_lists_the_conflicts(bridge, user_db, exam):
+    tree, heart, implied = _levelled(bridge, user_db, exam)
+    preview = json.loads(bridge.previewSubjectHierarchyImport(
+        exam.id, json.dumps(tree)))["data"]
+    assert [(c["subject_id"], c["current"], c["from_file"])
+            for c in preview["level_conflicts"]] == [(heart, "Organ", implied)]
+    assert preview["counts"]["level_conflicts"] == 1
+
+
+def test_1159_the_import_slots_refuse_without_answers(bridge, user_db, exam):
+    tree, heart, _ = _levelled(bridge, user_db, exam)
+    tree["root_nodes"][0]["name"] = "Cardiology"
+    for response in (
+            bridge.importSubjectHierarchy(exam.id, json.dumps(tree)),
+            bridge.importSubjectHierarchyWithChoice(exam.id, json.dumps(tree), "null"),
+            bridge.importSubjectHierarchyWithAnswers(exam.id, json.dumps(tree), "{}")):
+        out = json.loads(response)
+        assert not out["success"]
+        assert "level differs from the level this file gives it" in out["error"]
+    assert _level_of(user_db, heart) == "Organ"
+    assert user_db.fetchone("SELECT 1 FROM subject_nodes WHERE name = 'Cardiology'") is None
+
+
+def test_1159_answers_inside_the_file_are_ignored(bridge, user_db, exam):
+    """Mutation: read ``level_conflicts`` out of the file in
+    ``_read_import_request`` and this import goes through."""
+    tree, heart, _ = _levelled(bridge, user_db, exam)
+    for key in ("level_conflicts", "level_resolutions", "answers"):
+        tree[key] = {str(heart): "file"}
+    out = json.loads(bridge.importSubjectHierarchy(exam.id, json.dumps(tree)))
+    assert not out["success"]
+    assert _level_of(user_db, heart) == "Organ"
+
+
+def test_1159_the_answers_slot_applies_them(bridge, user_db, exam):
+    tree, heart, implied = _levelled(bridge, user_db, exam)
+    out = json.loads(bridge.importSubjectHierarchyWithAnswers(
+        exam.id, json.dumps(tree),
+        json.dumps({"existing_subjects": None, "level_conflicts": {str(heart): "file"}})))
+    assert out["success"], out
+    assert heart in out["data"]["updated_ids"]
+    assert _level_of(user_db, heart) == implied
+
+
+def test_1159_unreadable_answers_are_refused(bridge, user_db, exam):
+    tree, heart, _ = _levelled(bridge, user_db, exam)
+    for answers in ("not json", "[1]", json.dumps({"level_conflicts": ["file"]}),
+                    json.dumps({"existing_subjects": 3})):
+        out = json.loads(bridge.importSubjectHierarchyWithAnswers(
+            exam.id, json.dumps(tree), answers))
+        assert not out["success"] and "could not be read" in out["error"], answers
+    assert _level_of(user_db, heart) == "Organ"

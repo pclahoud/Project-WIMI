@@ -595,6 +595,74 @@ class TagsMixin:
         return self.get_tag(tag_id)
 
 
+    #: The longest name a type or group may have. The entry form's picker,
+    #: chips and analytics legends are drawn for a short label.
+    TAG_NAME_MAX = 60
+
+    def rename_tag(self, tag_id: int, new_name: str) -> Tag:
+        """Rename a type or a group (owner, #1142).
+
+        One row in the shared library (#888), so the new name shows on every
+        exam that lists it and on every entry that carries it, the same as a
+        definition. The definition, the colour, the lists and the entries are
+        untouched. A default keeps its ``default_key``, so a renamed default
+        stays renamed on the next new exam.
+
+        Refused with a sentence, never an ``IntegrityError``: a missing tag,
+        a blank or over-long name, and a name already taken in the same place
+        (another type in the same group, or another group at the same level;
+        the owner chose refusing over merging).
+        """
+        tag = self.fetchone(
+            "SELECT * FROM tags WHERE id = ? AND is_active = TRUE", (tag_id,))
+        if not tag:
+            raise TagError(f"Error type {tag_id} not found.")
+        is_group = bool(tag['is_group'])
+        name = ' '.join((new_name or '').split())
+        what = 'group' if is_group else 'error type'
+        if not name:
+            raise TagError(f'Give the {what} a name.')
+        if len(name) > self.TAG_NAME_MAX:
+            raise TagError(
+                f'That name is {len(name)} characters long. A name can be '
+                f'at most {self.TAG_NAME_MAX}.')
+        if name == tag['tag_name']:
+            return self.get_tag(tag_id)
+        clash = self._find_library_tag(name, tag['parent_id'], is_group)
+        if clash and clash['id'] != tag_id:
+            if is_group:
+                raise TagError(f'A group called "{name}" already exists.')
+            raise TagError(
+                f'An error type called "{name}" already exists in this group.')
+
+        with self.transaction():
+            self.execute(
+                "UPDATE tags SET tag_name = ?, updated_at = CURRENT_TIMESTAMP"
+                " WHERE id = ?", (name, tag_id))
+
+        if self.error_logger:
+            self.error_logger.debug(
+                f"Renamed tag {tag_id}: {tag['tag_name']!r} -> {name!r}",
+                category=ErrorCategory.DATABASE)
+        return self.get_tag(tag_id)
+
+    def tag_rename_impact(self, tag_id: int) -> Dict[str, int]:
+        """Where a rename would show: how many exams list it, and how many
+        entries carry it (for a group, any type in it). Read for the dialog,
+        before the student confirms."""
+        if not self.fetchone(
+                "SELECT 1 FROM tags WHERE id = ? AND is_active = TRUE", (tag_id,)):
+            raise TagError(f"Error type {tag_id} not found.")
+        ids = [tag_id] + self._tag_descendant_ids(tag_id)
+        marks = ','.join('?' * len(ids))
+        exams = self.fetchone(
+            f"SELECT COUNT(DISTINCT exam_context_id) AS n FROM exam_error_types"
+            f" WHERE tag_id IN ({marks})", ids)['n']
+        entries = self.fetchone(
+            f"SELECT COUNT(DISTINCT question_entry_id) AS n FROM entry_tags"
+            f" WHERE tag_id IN ({marks})", ids)['n']
+        return {'exam_count': exams, 'entry_count': entries}
+
     def delete_tag(self, tag_id: int, exam_context: Optional[str] = None) -> Dict[str, Any]:
         """
         Delete for good: remove a type (or an EMPTY group) from the library.
@@ -1032,11 +1100,11 @@ class TagsMixin:
         with self.transaction():
             for group_name, color, type_names in _DEFAULT_TAG_GROUPS:
                 group_id = self._ensure_library_default(
-                    group_name, None, True, color)
+                    group_name, None, True, color, f"group:{group_name}")
                 default_ids.append(group_id)
                 for tag_name in type_names:
                     default_ids.append(self._ensure_library_default(
-                        tag_name, group_id, False, color))
+                        tag_name, group_id, False, color, f"type:{tag_name}"))
             if exam_id is not None:
                 for tag_id in default_ids:
                     self._list_on_exam(exam_id, tag_id)
@@ -1048,9 +1116,22 @@ class TagsMixin:
             )
 
     def _ensure_library_default(self, name: str, parent_id: Optional[int],
-                                is_group: bool, color: str) -> int:
-        """The library row for one default, created (or reactivated) if needed."""
-        existing = self._find_library_tag(name, parent_id, is_group)
+                                is_group: bool, color: str, key: str) -> int:
+        """The library row for one default, created (or reactivated) if needed.
+
+        Found by its fixed ``default_key`` first (m058, #1142), so a default
+        the student renamed is still recognised and its shipped name is not
+        added again beside it. A row with no key and the shipped name in the
+        shipped place is the fallback (a default renamed before m058), and is
+        given the key so the next lookup finds it the first way.
+        """
+        existing = self.fetchone(
+            "SELECT * FROM tags WHERE default_key = ?", (key,))
+        if existing is None:
+            existing = self._find_library_tag(name, parent_id, is_group)
+            if existing is not None and existing.get('default_key') is None:
+                self.execute("UPDATE tags SET default_key = ? WHERE id = ?",
+                             (key, existing['id']))
         if existing:
             if not existing.get('is_active', 1):
                 self.execute("UPDATE tags SET is_active = TRUE,"
@@ -1060,10 +1141,11 @@ class TagsMixin:
         return self.execute("""
             INSERT INTO tags (
                 exam_context, tag_name, tag_category, color_hex,
-                description, is_active, parent_id, is_group, display_order
-            ) VALUES (NULL, ?, ?, ?, ?, TRUE, ?, ?, ?)
+                description, is_active, parent_id, is_group, display_order,
+                default_key
+            ) VALUES (NULL, ?, ?, ?, ?, TRUE, ?, ?, ?, ?)
         """, (
             name, 'other' if is_group else 'mistake_type', color,
             _DEFAULT_TAG_DEFINITIONS.get(name), parent_id, is_group,
-            self._next_tag_display_order(parent_id),
+            self._next_tag_display_order(parent_id), key,
         )).lastrowid

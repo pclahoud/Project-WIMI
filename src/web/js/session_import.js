@@ -128,7 +128,8 @@ function resetImportState() {
         sessionName: '',
         importImages: true,
         imagesDirectory: '',
-        sessionDurationMinutes: null
+        sessionDurationMinutes: null,
+        sessionKind: 'practice'
     };
     ImportState.importResult = null;
 
@@ -137,6 +138,8 @@ function resetImportState() {
     const fileInfo = document.getElementById('import-file-info');
     if (dropzone) dropzone.classList.remove('hidden');
     if (fileInfo) fileInfo.classList.add('hidden');
+    const kindSelect = document.getElementById('import-session-kind');
+    if (kindSelect) kindSelect.value = 'practice';
 }
 
 // =========================================================================
@@ -585,8 +588,8 @@ function getImportDurationMinutes() {
 async function loadImportSources() {
     const container = document.getElementById('import-source-select-container');
     try {
-        const examName = SessionState.examContext?.exam_name;
-        const sources = await api.getQuestionSources(examName);
+        // The banks listed on this exam, by id (#989).
+        const sources = await api.getQuestionSourcesForExam(SessionState.examContextId);
 
         let html = '<select id="import-source-id" class="import-target-select" style="width: 100%;">';
         html += '<option value="">-- Select Source --</option>';
@@ -624,6 +627,10 @@ function renderPreview() {
     ImportState.sessionConfig.sessionName = nameInput?.value || '';
     ImportState.sessionConfig.importImages = imagesCheckbox?.checked || false;
     ImportState.sessionConfig.sessionDurationMinutes = getImportDurationMinutes();
+    // #998: Practice unless the student chose Practice exam.
+    const kindSelect = document.getElementById('import-session-kind');
+    ImportState.sessionConfig.sessionKind =
+        kindSelect && kindSelect.value === 'practice_exam' ? 'practice_exam' : 'practice';
     if (sourceSelect) {
         ImportState.sessionConfig.questionSourceId = sourceSelect.value ? parseInt(sourceSelect.value) : null;
     }
@@ -716,7 +723,8 @@ async function executeImport() {
         field_mappings: fieldMappings,
         import_images: ImportState.sessionConfig.importImages,
         images_directory: ImportState.sessionConfig.imagesDirectory || '',
-        session_duration_minutes: ImportState.sessionConfig.sessionDurationMinutes
+        session_duration_minutes: ImportState.sessionConfig.sessionDurationMinutes,
+        session_kind: ImportState.sessionConfig.sessionKind || 'practice'
     };
 
     barFill.style.width = '30%';

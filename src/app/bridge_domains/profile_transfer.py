@@ -250,7 +250,7 @@ class ProfileTransferBridgeMixin:
                     'username': u.username,
                     'display_name': u.display_name,
                     'is_current': u.id == current_user_id,
-                    # What a replace would delete if the student unticks
+                    # What a replace would delete if the student unchecks
                     # "keep the images already in this profile" (#150).
                     'media_file_count': count_profile_media(
                         self.master_db, u.id, u.username
@@ -315,7 +315,7 @@ class ProfileTransferBridgeMixin:
             to True when absent**, because the alternative deletes files
             with no undo: an archive exported without media has nothing to
             put back, and the replaced database may still reference the very
-            images that were deleted. Unticking is a deliberate "make the
+            images that were deleted. Unchecking is a deliberate "make the
             media match this archive exactly" choice.
 
         Returns:

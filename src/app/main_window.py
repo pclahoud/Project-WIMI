@@ -39,6 +39,7 @@ from app import APP_VERSION
 from app.bridge import DatabaseBridge
 from app.browser_pane import BrowserPaneController
 from app.media_manager import MediaManager
+from app import window_geometry
 from database import MasterDatabase, UserDatabase
 from app_logging import ErrorLogger, JavaScriptErrorBridge
 
@@ -112,6 +113,7 @@ class MainWindow(QMainWindow):
         self._setup_web_view()
         self._setup_web_channel()
         self._setup_browser_pane()
+        self._setup_assistant_panel()
         self._setup_media_handler()
         self._setup_menu_bar()
         self._setup_status_bar()
@@ -124,13 +126,28 @@ class MainWindow(QMainWindow):
     def _setup_window(self):
         """Configure the main window properties"""
         self._update_window_title()
+        # The fixed request test mode keeps, so every scenario's viewport is
+        # the one the suite is measured against. A real launch replaces it
+        # with the remembered place or a screen-sized default before the
+        # window is shown (run_application -> app.window_geometry.restore).
         self.setGeometry(100, 100, 1400, 900)
-        self.setMinimumSize(QSize(800, 600))
+        self.setMinimumSize(QSize(window_geometry.MIN_WIDTH, window_geometry.MIN_HEIGHT))
+        # Set by run_application only, so test mode never writes a place.
+        self.remember_geometry = False
         
-        # Set window icon if available
-        icon_path = self.src_dir / 'assets' / 'icon.png'
-        if icon_path.exists():
-            self.setWindowIcon(QIcon(str(icon_path)))
+        # The window icon: WIMI the fox (assets/wimi_icon*.svg, rendered by
+        # scripts/build_icons.py). Frozen, the PNGs are data under _MEIPASS
+        # (both specs stage src/assets as 'assets'); the executable's own
+        # icon comes from the spec's icon= instead.
+        assets_dir = (Path(sys._MEIPASS) / 'assets') if self.is_frozen \
+            else (self.src_dir / 'assets')
+        icon = QIcon()
+        for size in (16, 32, 64, 256):
+            icon_path = assets_dir / f'icon_{size}.png'
+            if icon_path.exists():
+                icon.addFile(str(icon_path), QSize(size, size))
+        if not icon.isNull():
+            self.setWindowIcon(icon)
         
         # Create central widget and layout
         central_widget = QWidget()
@@ -266,6 +283,20 @@ class MainWindow(QMainWindow):
         # scheme handler / plugin manager get rewired consistently.
         self.db_bridge.userDatabaseLoaded.connect(self._on_test_user_database_loaded)
 
+        # #984 Wave 1: tell open pages when an assistant files a proposal on
+        # another connection (bridge.assistantEvent). Main-thread QTimer.
+        from app.assistant_notifier import AssistantNotifier
+        self.assistant_notifier = AssistantNotifier(self.db_bridge, parent=self)
+        self.assistant_notifier.start()
+
+        # #984 Wave 5: an assistant moves this window through the driver,
+        # never by loading a page itself (the page leaves on its own). The
+        # bridge's screen slots and the in-app MCP server's screen tools
+        # reach it as db_bridge._screen_driver.
+        from app.screen_driver import ScreenDriver
+        self.screen_driver = ScreenDriver(self.db_bridge, parent=self)
+        self.db_bridge._screen_driver = self.screen_driver
+
         # Create JavaScript error bridge
         self.js_error_bridge = JavaScriptErrorBridge(self.error_logger)
         
@@ -294,7 +325,11 @@ class MainWindow(QMainWindow):
         # self.web_page: test mode swaps the view's page after
         # construction, and a captured reference would go stale.
         self.browser_pane = BrowserPaneController(self)
-        self.browser_pane.attach_to_splitter(self.splitter)
+        # #984 Wave 6: the pane is one page of the right-hand slot it shares
+        # with the assistant panel (owner's answer 12, A); see app.side_slot.
+        from app.side_slot import SideSlot
+        self.side_slot = SideSlot(self.splitter)
+        self.browser_pane.attach_to_splitter(self.splitter, slot=self.side_slot)
 
         # Shortcut buttons come from the student's question sources. Both
         # callables resolve self.user_db at call time rather than closing
@@ -302,9 +337,15 @@ class MainWindow(QMainWindow):
         # captured reference would keep serving the previous profile's
         # banks. A missing database yields an empty row, not an error —
         # the profile picker runs before any user database is attached.
+        # With a session named by the app page, only that session's exam's
+        # banks (#991). The session is read off the controller at call time
+        # for the same reason the database is.
         def _pane_sources():
             db = getattr(self, 'user_db', None)
-            return db.get_pane_sources() if db else []
+            if not db:
+                return []
+            return db.get_pane_sources(
+                getattr(self.browser_pane, 'session_id', None))
 
         def _pane_source_opened(source_id):
             db = getattr(self, 'user_db', None)
@@ -345,9 +386,55 @@ class MainWindow(QMainWindow):
 
         self.browser_pane.set_state_provider(_pane_state, saver=_pane_state_save)
 
+        # Every page load forgets the session (#991); the entry form names it
+        # again through setBrowserPaneSession once it knows it. A page that
+        # never names one therefore shows every bank, and leaving the entry
+        # form cannot leave its exam's filter on the pane. The view's signal
+        # follows whichever page the view holds, so test mode's page swap
+        # does not disconnect it.
+        self.web_view.loadStarted.connect(
+            lambda: self.browser_pane.set_session(None))
+        # #1092: a page leaving takes its microphone with it, so the WIMI
+        # panel's button is not left waiting on a page that is gone.
+        self.web_view.loadStarted.connect(self._release_main_view_microphone)
+
         # BrowserPaneBridgeMixin's slots (openBrowserPane /
         # closeBrowserPane / getBrowserPaneStatus) delegate to this.
         self.db_bridge._browser_pane_controller = self.browser_pane
+
+        # #1104: what an outside MCP client does in the pane is drawn on the
+        # pane's activity bar, which answers its prompts and holds its Stop.
+        driver = getattr(self, 'screen_driver', None)
+        if driver is not None and getattr(driver, 'outside', None) is not None:
+            self.browser_pane.attach_outside_activity(driver.outside)
+
+    def _release_main_view_microphone(self) -> None:
+        """The main view is loading another page (#1092): a recording the
+        old page held is discarded and its lock released."""
+        release = getattr(self.db_bridge, 'release_microphone_for_view', None)
+        if release is not None:
+            try:
+                release('main')
+            except Exception as e:  # noqa: BLE001 - navigation must go on
+                print(f"Microphone release on navigation failed: {e}")
+
+    def _setup_assistant_panel(self):
+        """Build the assistant panel (#984 Wave 6): its own view and
+        QWebChannel, in the right-hand slot beside the question bank.
+
+        Must run after _setup_browser_pane(), which builds the slot. The
+        page itself loads the first time the panel opens.
+        """
+        from app.assistant_view import AssistantPanelController
+        from app.bridge_domains.assistant_panel import AssistantPanelBridge
+        self.assistant_bridge = AssistantPanelBridge(self.db_bridge, parent=self)
+        self.assistant_panel = AssistantPanelController(
+            self, self.assistant_bridge, self.side_slot, self.splitter)
+        self.db_bridge._assistant_panel_controller = self.assistant_panel
+        # #1024: the pane's right-click menu can hand a selection to it.
+        pane = getattr(self, 'browser_pane', None)
+        if pane is not None and hasattr(pane, 'set_selection_handler'):
+            pane.set_selection_handler(self.assistant_panel.receive_selection)
 
     def _setup_media_handler(self):
         """Set up the media manager the bridge serves images through.
@@ -378,6 +465,14 @@ class MainWindow(QMainWindow):
         
         # Store reference in bridge for access from JavaScript
         self.db_bridge.media_manager = self.media_manager
+
+        # #1153: where an assistant's image change finds its file (media.add's
+        # ``ready``), by this window's own app data folder.
+        from database.proposal_ops_media import media_dir_for, set_media_dir_resolver
+        set_media_dir_resolver(media_dir_for(self.app_data_dir))
+        if self.user_db:
+            self._release_assistant_media_files()
+            self._reconcile_assistant_anki_changes()
 
         # Give plugins access to the media manager
         if self.plugin_manager:
@@ -434,6 +529,21 @@ class MainWindow(QMainWindow):
             'Show a web browser beside the app, for a question bank')
         self.browser_pane_action.triggered.connect(self._toggle_browser_pane)
         view_menu.addAction(self.browser_pane_action)
+
+        # #984 Wave 6: the assistant panel shares the pane's slot, so
+        # showing one hides the other. Ctrl+Shift+A is used nowhere else in
+        # WIMI (Ctrl+B is the pane, Ctrl+Shift+N is Quick note on a page).
+        self.assistant_panel_action = QAction('&WIMI', self)
+        self.assistant_panel_action.setCheckable(True)
+        self.assistant_panel_action.setShortcut(QKeySequence('Ctrl+Shift+A'))
+        self.assistant_panel_action.setStatusTip(
+            'Show WIMI, your assistant, beside the app, in the question bank\'s place')
+        self.assistant_panel_action.triggered.connect(self._toggle_assistant_panel)
+        view_menu.addAction(self.assistant_panel_action)
+        # The pane's check mark follows the slot too: opening the assistant closes
+        # the pane through its own close, which a menu check mark cannot see.
+        if getattr(self, 'side_slot', None) is not None:
+            self.side_slot.changed = self._sync_side_actions
         
         if self.dev_mode:
             view_menu.addSeparator()
@@ -454,7 +564,7 @@ class MainWindow(QMainWindow):
         """Show or hide the browser pane from the View menu.
 
         Keeps the menu item's checked state in step with what actually
-        happened: if the controller is missing or refuses, the tick is
+        happened: if the controller is missing or refuses, the check mark is
         put back rather than left claiming a pane that is not there.
         """
         pane = getattr(self, 'browser_pane', None)
@@ -471,11 +581,42 @@ class MainWindow(QMainWindow):
         if isinstance(state, dict) and 'open' in state:
             self.browser_pane_action.setChecked(bool(state['open']))
 
+    def _toggle_assistant_panel(self, checked: bool):
+        """Show or hide the assistant panel from the View menu."""
+        panel = getattr(self, 'assistant_panel', None)
+        if panel is None:
+            self.assistant_panel_action.setChecked(False)
+            return
+        try:
+            state = panel.open_panel() if checked else panel.close_panel()
+        except Exception as e:  # noqa: BLE001 - a menu action must not crash the app
+            if self.error_logger:
+                self.error_logger.error(f'Assistant panel toggle failed: {e}')
+            self.assistant_panel_action.setChecked(not checked)
+            return
+        self.assistant_panel_action.setChecked(bool(state.get('open')))
+
+    def _sync_side_actions(self, current):
+        """Keep both View menu check marks true to what the slot shows."""
+        for action, name in ((getattr(self, 'browser_pane_action', None), 'bank'),
+                             (getattr(self, 'assistant_panel_action', None), 'assistant')):
+            if action is not None:
+                action.setChecked(current == name)
+
     def _setup_status_bar(self):
-        """Create the status bar"""
+        """Create the status bar, shown only in a development checkout.
+
+        Its messages ("Loaded: index.html", "Page reloaded", "User database
+        loaded") are for whoever is developing WIMI, and a student reported
+        them as a stray bar in the release build, costing a strip of screen
+        height. The widget still exists in every build, because several
+        paths call ``showMessage`` on it; a frozen build (release or test)
+        just never shows it.
+        """
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage('Ready')
+        self.status_bar.setVisible(not self.is_frozen)
     
     def _setup_shortcuts(self):
         """Set up keyboard shortcuts"""
@@ -545,6 +686,27 @@ class MainWindow(QMainWindow):
             '<p>© 2025 Project WIMI</p>'
         )
     
+    def _release_assistant_media_files(self) -> None:
+        """On opening a profile, remove the image files no assistant change
+        needs any more (#1153): one a crash left between an undo's commit and
+        its delete, or one whose image went with a deleted entry. Never
+        stops a profile opening."""
+        try:
+            from app.assistant.media_release import release_assistant_media_files
+            release_assistant_media_files(self.user_db, self.media_manager)
+        except Exception as exc:  # noqa: BLE001 - housekeeping only
+            self.error_logger.error(
+                f"Could not remove the assistant's unused image files: {exc}",
+                context={'phase': 'profile open'})
+
+    def _reconcile_assistant_anki_changes(self) -> None:
+        """On opening a profile: an assistant's change to Anki that WIMI
+        closed in the middle of is asked about once (#1203 Wave 1, the
+        bridge's ``assistant_reconcile``). Never stops a profile opening."""
+        reconcile = getattr(self.db_bridge, 'reconcile_assistant_anki_changes', None)
+        if callable(reconcile):
+            reconcile()
+
     def set_user_database(self, user_db: UserDatabase):
         """Update the user database reference"""
         old_db = self.user_db
@@ -559,6 +721,8 @@ class MainWindow(QMainWindow):
             error_logger=self.error_logger
         )
         self.db_bridge.media_manager = self.media_manager
+        self._release_assistant_media_files()
+        self._reconcile_assistant_anki_changes()
 
         # Give plugins access to the updated media manager, then reload them
         # for the incoming profile -- before the outgoing database is closed
@@ -620,6 +784,20 @@ class MainWindow(QMainWindow):
         # try/except, because a window that cannot close is worse than a
         # profile released in the wrong order: the databases below still have
         # to be closed, or a SQLite WAL handle keeps the profile file locked.
+        # The assistant panel's page first, on the same rule (#153), and its
+        # conversation and jobs thread with it (#984 Wave 6, answer 13).
+        panel = getattr(self, 'assistant_panel', None)
+        if panel is not None:
+            try:
+                panel.teardown()
+            except Exception as exc:  # noqa: BLE001 - close must not raise
+                logger = getattr(self, 'error_logger', None)
+                if logger is not None:
+                    logger.error(
+                        f"Assistant panel teardown failed on close: {exc}",
+                        context={'phase': 'closeEvent'}
+                    )
+
         pane = getattr(self, 'browser_pane', None)
         if pane is not None:
             try:
@@ -644,6 +822,10 @@ class MainWindow(QMainWindow):
             teardown_anki = getattr(self.db_bridge, 'teardownAnki', None)
             if teardown_anki is not None:
                 teardown_anki()
+
+        # Remember where the window is, before master_db closes below.
+        if getattr(self, 'remember_geometry', False):
+            window_geometry.save(self, self.master_db)
 
         # Close database connections. After the teardown above, deliberately:
         # phase 3 of a sync job runs on this thread and may touch master_db.
@@ -705,6 +887,12 @@ def run_application(
     # actually receiving records -- with no hook at all. Reading it back off
     # the window attaches to whichever logger won.
     window.error_logger.install_shutdown_hook(app)
+
+    # Open where the student left the window, or sized to the screen on a
+    # first launch (app/window_geometry.py). Before show(), so it never
+    # flashes at the fixed default first.
+    window.remember_geometry = True
+    window_geometry.restore(window, master_db, app)
 
     window.show()
 

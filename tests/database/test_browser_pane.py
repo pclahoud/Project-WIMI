@@ -172,6 +172,10 @@ class TestGetPaneSources:
             # so existing banks keep receiving the desktop user-agent.
             'desktop_site': True,
             'last_opened_at': None,
+            # #991: with no session there is no exam to order by, and no
+            # session bank.
+            'link_order': None,
+            'is_session_source': False,
         }
 
     def test_soft_deleted_sources_are_excluded(self, db):

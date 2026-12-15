@@ -16,6 +16,15 @@ class DateTimeEncoder(json.JSONEncoder):
         return super().default(obj)
 
 
+def include_correct_param(params: Any) -> bool:
+    """A mistake view's *Include correct answers* switch from a slot's JSON
+    params (#831): ``include_correct`` or ``includeCorrect``, off when
+    absent, so a caller that predates the switch counts mistakes."""
+    if not isinstance(params, dict):
+        return False
+    return params.get('include_correct', params.get('includeCorrect')) is True
+
+
 def serialize_response(success: bool, data: Any = None, error: str = None) -> str:
     """
     Create a standardized JSON response.

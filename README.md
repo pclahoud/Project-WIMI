@@ -26,12 +26,13 @@ Over hundreds of entries those counts separate the topics you never learned from
 - **Session timer.** Multi-round timing with breaks, and you can import a session you timed somewhere else.
 - **Question bank beside the form.** An embedded browser pane holds your question bank next to the entry form. Logins survive between sessions.
 - **Speech-to-text.** Dictate a reflection instead of typing it. Transcription runs on your own machine through [whisper.cpp](https://github.com/ggerganov/whisper.cpp), and the speech model downloads the first time you use it.
-- **Related topics.** Link one subject to another with a written reason. The links appear on each subject's deep-dive page.
+- **Related topics.** Link one subject to another with a written reason, and edit the reason or type later. Each subject's deep-dive page draws a map of its parents, children and related subjects above the list of your reasons. If you have set up an assistant, **Find related topics** on the entry form asks it to suggest links from your explanation, and each suggestion waits for you to confirm it.
 - **Import, export, archive and restore.** Bring a whole exam outline in from a JSON file behind a preview that tells you what will change, write it back out, and restore subjects or whole dimensions after you archive them.
 - **Profiles.** Several study profiles on one machine, each one portable as a single `.wimi` file.
 - **Folder sync.** Keep one profile in step across your own computers through a folder in whatever cloud client you already run, tested with Box Drive. WIMI writes files into that folder and never talks to a cloud service itself.
 - **Plugin system.** Python plugins on the backend, JavaScript and CSS on the frontend, through an API that asks for permissions.
-- **Local-first.** Everything lives in a SQLite file on your machine. No account, no server, no telemetry.
+- **An optional assistant.** A side panel where you can ask a model about your own data and have it make changes, such as a note, an entry or a link between subjects. Each change is marked as entered by the assistant and can be undone, and removing anything asks you first. You choose the model: one running on your computer, or a hosted provider under your own key.
+- **Local-first.** Everything lives in a SQLite file on your machine. No account, no server, no telemetry. The one exception is the assistant, if you set one up with a hosted provider: it sends what you ask about, and what Find related topics reads, to that provider.
 
 ![The tree editor, showing a weighted subject hierarchy with per-edge question counts](assets/screenshots/tree-editor.png)
 

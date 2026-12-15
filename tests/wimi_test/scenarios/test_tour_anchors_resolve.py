@@ -64,8 +64,8 @@ def _an_exam_with_an_unfinished_session(db) -> dict:
 
 def _an_exam_with_a_finished_session(db) -> dict:
     """One finished entry of one, so the card offers Review, and the Edit
-    modal's Questions Incorrect field carries its step: lowering it can delete
-    entries only once something is logged."""
+    modal's entries list carries its step: it has a row to delete only once
+    something is logged (#831 Wave 2)."""
     exam = db.create_exam_context(exam_name="Tour setup, finished", exam_description="")
     subject = db.create_subject_node(exam_context="Tour setup, finished", name="Cardio",
                                      level_type="System")
@@ -115,6 +115,32 @@ def _an_exam_with_an_entry_to_browse(db, name: str = "Tour browse") -> dict:
     exam_id = db.conn.execute("SELECT exam_context_id FROM review_sessions WHERE id = ?",
                               (session_id,)).fetchone()[0]
     return {"exam": exam_id}
+
+
+def _a_new_session_on_a_weighted_exam(db) -> dict:
+    """A logged session with right and wrong answers on two weighted
+    subjects, so the weight card opens on Points lost and draws its list and
+    Biggest unknowns, the two #831 steps (owner: tour steps in Wave 5)."""
+    name = "Tour points lost"
+    exam = db.create_exam_context(exam_name=name, exam_description="")
+    cardio = db.create_subject_node_with_weight(
+        exam_context=name, name="Cardio", level_type="System",
+        exam_weight_low=10, exam_weight_high=14).id
+    db.create_subject_node_with_weight(
+        exam_context=name, name="Renal", level_type="System",
+        exam_weight_low=6, exam_weight_high=10)
+    session = db.create_review_session(
+        exam_context_id=exam.id, total_questions=None, total_incorrect=None,
+        totals_source="logged", session_name=name, date_encountered=date.today()).id
+    for _ in range(3):
+        db.create_question_entry(review_session_id=session, user_answer="",
+                                 correct_answer="", primary_subject_ids=[cardio],
+                                 is_correct=True)
+    db.create_question_entry(review_session_id=session, user_answer="A",
+                             correct_answer="B", reflection="r", explanation="e",
+                             primary_subject_ids=[cardio])
+    db.conn.commit()
+    return {"exam": exam.id}
 
 
 def _a_weighted_tree(db, name: str, deleted: bool = False) -> dict:
@@ -208,6 +234,25 @@ _PANEL_SETTLED_ON_HYPERTENSION = (
     "(() => { const w = document.getElementById('weight-modal-child-name');"
     " return !!w && w.textContent.trim() === 'Hypertension'"
     " && !!document.querySelector('[data-tour-anchor=\"tree-parent-make-primary\"]'); })()")
+
+
+def _a_new_session(db) -> dict:
+    """A session that logs every question (#831 Wave 2): its card counts
+    Questions / Right / Wrong, and the entry form shows Result, Got it right
+    and Finish session. One correct answer and one draft mistake, so the form
+    opens on the draft, where Got it right is drawn (Result reads Incorrect)."""
+    exam = db.create_exam_context(exam_name="Tour new session", exam_description="")
+    subject = db.create_subject_node(exam_context="Tour new session", name="Cardio",
+                                     level_type="System")
+    session = db.create_review_session(
+        exam_context_id=exam.id, total_questions=None, total_incorrect=None,
+        totals_source="logged", session_name="Tour new", date_encountered=date.today())
+    db.create_question_entry(review_session_id=session.id, user_answer="", correct_answer="",
+                             is_correct=True, primary_subject_ids=[subject.id])
+    db.create_question_entry(review_session_id=session.id, user_answer="A", correct_answer="",
+                             primary_subject_ids=[subject.id])
+    db.conn.commit()
+    return {"exam_id": exam.id, "session_id": session.id}
 
 
 def _a_draft_entry(db) -> dict:
@@ -333,7 +378,10 @@ STATES: dict[str, list[tuple]] = {
          "session-setup"),
         # Edit is the student's click that opens the modal holding the field.
         ("a finished session, Edit open", _an_exam_with_a_finished_session, "session-setup",
-         "document.querySelector('.prev-session-actions [onclick^=\"editSession\"]').click();"),
+         "document.querySelector('.prev-session-actions [onclick^=\"editSession\"]').click();",
+         "document.querySelectorAll('#edit-session-entry-list li').length > 0"),
+        ("a session that logs every question", lambda db: {"exam_id": _a_new_session(db)["exam_id"]},
+         "session-setup"),
     ],
     "entry-browser": [
         ("an exam with an entry", _an_exam_with_an_entry_to_browse, "entry-browser"),
@@ -366,6 +414,8 @@ STATES: dict[str, list[tuple]] = {
         ("a draft on a shared subject", _a_draft_on_a_shared_subject, "entry-form"),
         ("a timed session, a draft with a note and an image",
          _a_timed_draft_with_a_note_and_an_image, "entry-form"),
+        ("a session that logs every question",
+         lambda db: {"session_id": _a_new_session(db)["session_id"]}, "entry-form"),
     ],
     # Rows are collapsed on load, and the shared-parents chip sits on a child,
     # so Expand All is the student's click that reaches it.
@@ -400,6 +450,8 @@ STATES: dict[str, list[tuple]] = {
         ("an exam with an entry", _one_active_exam_with_an_entry, "analytics"),
         ("two dimensions, weights and lopsided mistakes",
          lambda db: seed_analytics_tour_exam(db, "Tour analytics axes"), "analytics"),
+        ("a new session on a weighted exam", _a_new_session_on_a_weighted_exam,
+         "analytics"),
     ],
 }
 

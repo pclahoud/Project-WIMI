@@ -37,20 +37,16 @@ anyway (macOS ``mv``s the ``.app`` into a fresh one; Windows ``mkdir``s
 ``app_data`` and ``logs`` inside PyInstaller's), so copying in afterwards is the
 natural seam and keeps exactly one copy of each file in the bundle.
 
-The relations artifact also conveys its runtime's licences (#336)
-------------------------------------------------------------------
-When ``WIMI_BUILD_RELATIONS=1`` (both build scripts set it for a ``relations``
-build) or ``--relations`` is passed, :mod:`relations_third_party` also stages
-every licence file of the relation-extraction runtime and its dependencies
-into ``licenses/third-party/``, with an ``INDEX.txt``. It reads the build
-environment's installed metadata, so it must run under the interpreter that
-built the bundle, which is how both build scripts already call it. A default
-build stages nothing extra: the runtime is not in it.
+The relations artifact's third-party licences are gone with it
+--------------------------------------------------------------
+Until #1007 Wave 3 (2026-11-15) a ``relations`` build also staged its
+relation-extraction runtime's licence files into ``licenses/third-party/``
+(#336). That build is retired, so every build stages exactly the two texts
+below, as the default build always did.
 """
 from __future__ import annotations
 
 import argparse
-import os
 import platform
 import shutil
 import subprocess
@@ -72,7 +68,48 @@ LICENSE_FILES = [
     (Path("licenses") / "LGPL-3.0.txt", Path("licenses") / "LGPL-3.0.txt"),
 ]
 
+# Windows builds only (#1193 Wave 5, owner's answer (a) on #1193, 2026-12-12):
+# pywinpty 3.1.2 carries four programs the guided sign-in runs, and the wheel
+# conveys only pywinpty's own MIT text. Each file below is its upstream's
+# LICENSE, fetched VERBATIM (bytes, line endings included) on 2026-12-12:
+#
+#   licenses/Windows-Terminal-MIT.txt  -- conpty.dll and OpenConsole.exe.
+#       Both are byte-identical (sha256) to the NuGet package
+#       Microsoft.Windows.Console.ConPTY 1.25.260930003, the version winpty-rs
+#       1.0.8's build.rs pins (CONPTY_NUGET_VERSION); its nuspec declares
+#       `<license type="expression">MIT</license>`, copyright "(c) Microsoft
+#       Corporation", project https://github.com/microsoft/terminal, and names
+#       no commit. Text from
+#       https://raw.githubusercontent.com/microsoft/terminal/dc8ae365847d41f62d1ebca93815bb00959bc12f/LICENSE
+#       (tag v1.25.2733.0, 2026-10-01, the first tag after the package's
+#       2026-09-30 build stamp). The same bytes are at v1.25.622.0,
+#       v1.25.1912.0 and v1.25.3131.0, so the choice of tag does not change
+#       the text. CRLF line endings, as published.
+#   licenses/winpty-MIT.txt            -- winpty.dll and winpty-agent.exe.
+#       Both report "winpty version 0.4.3"; pywinpty's release workflow copies
+#       them from conda-forge's `winpty` (.github/scripts/copy_winpty.sh in the
+#       3.1.2 sdist). Text from
+#       https://raw.githubusercontent.com/rprichard/winpty/3e1ab962d5262dd76159870c6dc0724927ca6a9d/LICENSE
+#       (tag 0.4.3).
+#
+# Both repositories publish MIT (read off each LICENSE, and GitHub's own
+# licence detection agrees). The macOS build carries no pywinpty and so none
+# of these. scripts/check_bundled_licenses.py pins both by digest.
+WINDOWS_ONLY_LICENSE_FILES = [
+    (Path("licenses") / "Windows-Terminal-MIT.txt", Path("licenses") / "Windows-Terminal-MIT.txt"),
+    (Path("licenses") / "winpty-MIT.txt", Path("licenses") / "winpty-MIT.txt"),
+]
+
 SOURCE_NOTICE_NAME = "CORRESPONDING-SOURCE.txt"
+
+
+def licence_files_for(target: str) -> list[tuple[Path, Path]]:
+    """The (source, destination) pairs a build for *target* (a
+    ``sys.platform`` value) stages."""
+    files = list(LICENSE_FILES)
+    if target == "win32":
+        files += WINDOWS_ONLY_LICENSE_FILES
+    return files
 
 
 def _app_version() -> str:
@@ -96,11 +133,7 @@ def _git(*args: str) -> str | None:
     return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
 
 
-def _relations_requested(flag: bool) -> bool:
-    return flag or os.environ.get("WIMI_BUILD_RELATIONS") == "1"
-
-
-def _source_notice(relations: bool = False) -> str:
+def _source_notice(target: str = sys.platform) -> str:
     """The section 6 notice.
 
     This states a *place* (section 6(d)), which is what a published mirror
@@ -193,12 +226,15 @@ def _source_notice(relations: bool = False) -> str:
         "needed to read either one.",
         "",
     ]
-    if relations:
+    if target == "win32":
         lines += [
-            "  licenses/third-party/    the relation-extraction runtime (PyTorch,",
-            "                           Transformers, GLiNER2 and their dependencies):",
-            "                           each component's own licence and notice",
-            "                           files, listed in licenses/third-party/INDEX.txt",
+            "Windows builds also carry pywinpty's console programs, under these",
+            "MIT licences:",
+            "",
+            "  licenses/Windows-Terminal-MIT.txt   conpty.dll, OpenConsole.exe",
+            "                                      (Microsoft, Windows Terminal)",
+            "  licenses/winpty-MIT.txt             winpty.dll, winpty-agent.exe",
+            "                                      (winpty 0.4.3)",
             "",
         ]
     lines += [
@@ -209,17 +245,16 @@ def _source_notice(relations: bool = False) -> str:
     return "\n".join(lines)
 
 
-def stage(bundle_dir: Path, relations: bool = False) -> list[Path]:
+def stage(bundle_dir: Path, target: str = sys.platform) -> list[Path]:
     """Copy the licence texts and write the source notice. Returns what it wrote.
 
-    With ``relations``, also stage the relations runtime's third-party licence
-    files (#336); see the module docstring.
-    """
+    *target* is the build's own ``sys.platform`` (each build script runs on
+    the system it builds for); tests pass it to stage either platform's set."""
     if not bundle_dir.is_dir():
         raise SystemExit(f"ERROR: bundle directory does not exist: {bundle_dir}")
 
     written: list[Path] = []
-    for src_rel, dest_rel in LICENSE_FILES:
+    for src_rel, dest_rel in licence_files_for(target):
         src = REPO_ROOT / src_rel
         if not src.is_file():
             # Never ship a build claiming a licence file it does not have.
@@ -229,31 +264,8 @@ def stage(bundle_dir: Path, relations: bool = False) -> list[Path]:
         shutil.copy2(src, dest)
         written.append(dest)
 
-    if relations:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import relations_third_party
-
-        staged = relations_third_party.stage_relations(bundle_dir)
-        root = bundle_dir / relations_third_party.THIRD_PARTY_DIR
-        # The other half of #408. Both .spec files drop torch's vendored
-        # licence tree from the bundle on the understanding that THIS folder
-        # carries it. A relations build where that tree is gone and this one
-        # is empty would convey nothing for torch, which is worse than before.
-        torch_dirs = [p for p in root.glob("torch-*") if p.is_dir()]
-        torch_texts = [f for d in torch_dirs for f in d.iterdir()
-                       if f.is_file() and f.name != relations_third_party.FILES_NAME]
-        if not torch_texts:
-            raise SystemExit(
-                "ERROR: no torch licence texts were staged under "
-                f"{root}. The .spec files drop torch's own licence tree from the "
-                "bundle (#408) because this folder conveys it; refusing to "
-                "produce an artifact that conveys neither.")
-        written.append(root / relations_third_party.INDEX_NAME)
-        print(f"  staged licences for {len(staged)} relations-runtime components "
-              f"({sum(len(s.files) for s in staged)} files)")
-
     notice = bundle_dir / SOURCE_NOTICE_NAME
-    notice.write_text(_source_notice(relations), encoding="utf-8")
+    notice.write_text(_source_notice(target), encoding="utf-8")
     written.append(notice)
     return written
 
@@ -271,9 +283,9 @@ def main() -> int:
              "second copy of the parser is what that issue is about",
     )
     parser.add_argument(
-        "--relations", action="store_true",
-        help="also stage the relations runtime's licences (implied by "
-             "WIMI_BUILD_RELATIONS=1, which both build scripts set)",
+        "--platform", default=sys.platform, choices=["win32", "darwin", "linux"],
+        help="stage this platform's set instead of the running one's (tests); "
+             "the build scripts never pass it",
     )
     args = parser.parse_args()
 
@@ -285,7 +297,7 @@ def main() -> int:
     if not args.bundle_dir:
         parser.error("bundle_dir is required unless --print-version is given")
 
-    written = stage(Path(args.bundle_dir), relations=_relations_requested(args.relations))
+    written = stage(Path(args.bundle_dir), args.platform)
     for path in written:
         print(f"  staged {path.relative_to(Path(args.bundle_dir).parent.parent).as_posix()}")
     return 0

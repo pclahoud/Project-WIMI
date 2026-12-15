@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 23</p>
+                <p class="help-eyebrow">Chapter 24</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Speaking instead of typing</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -64,7 +65,7 @@
 
 ## In short
 
-The two written fields on the entry form each carry a Speak button, and what you say is turned into text by a program running on your own computer. Nothing is uploaded and nothing is sent anywhere, at any point. The cost of that is a one-off download of about 190 MB of speech model, which happens per computer rather than per profile, and the limits that come with running on a laptop instead of a data centre: English only, and a recogniser that gets most technical terms right rather than all of them.
+The two written fields on the entry form each carry a Speak button, and what you say is turned into text by a program running on your own computer. Nothing is uploaded and nothing is sent anywhere, at any point. The cost of that is a one-off download of about 190 MB of speech model, which happens per computer rather than per profile, and the limits that come with running on a laptop instead of a data center: English only, and a recognizer that gets most technical terms right rather than all of them.
 
 ## What this is for
 
@@ -93,6 +94,11 @@ tells you what pressing it will do, and it changes: **Speak** when everything
 is ready, **Download and speak** when the model is not on this computer yet,
 **Stop** while it is recording, **Transcribing…** while it is working out what
 you said.
+
+The same button is also in the WIMI panel's message bar, beside **Send**, so
+you can speak a question to the assistant instead of typing it. What you say
+goes into the message box and waits there for you to send it;
+[The assistant](help_the_assistant.html#speaking-to-wimi) has the details.
 
 Everything else about speech lives in **Settings**, under **Speech to Text**.
 
@@ -126,7 +132,7 @@ tool would sweep it up.
 ## The one-off download
 
 WIMI ships the speech *program* and not the speech *model*. The model is the
-part that does the recognising, it is about 190 MB, and it is downloaded once.
+part that does the recognizing, it is about 190 MB, and it is downloaded once.
 
 The first time you press the button it reads **Download and speak**, and the
 line underneath says what that costs: about 190 MB, once, and after that it
@@ -142,7 +148,7 @@ stops it and keeps nothing — you can start again whenever you like.
 
 You can also do it in advance, from Settings, Speech to Text, where the model
 section has its own **Download** button and a progress line in megabytes and
-per cent.
+percent.
 
 The file is checked after it arrives, against both an expected size and an
 expected fingerprint. A file that does not match is not used, and WIMI says
@@ -154,8 +160,8 @@ download it again.
 Two of the four speech settings travel with your profile and two do not, and
 the split is not arbitrary.
 
-- **Which model to use, and which microphone to record from, stay on this computer.** Both name something that only exists here. The microphone identifier names a piece of hardware plugged in to this machine; on another machine it selects nothing. And the model size names a weights file in this machine's own data folder — so if that choice travelled, a profile carried to a laptop that had only ever downloaded the smaller model would be asking for a file that is not there.
-- **Whether to prime the recogniser is a stated preference, so it travels.** It is a judgement about how you want recognition to behave, and it denotes no machine.
+- **Which model to use, and which microphone to record from, stay on this computer.** Both name something that only exists here. The microphone identifier names a piece of hardware plugged in to this machine; on another machine it selects nothing. And the model size names a weights file in this machine's own data folder — so if that choice traveled, a profile carried to a laptop that had only ever downloaded the smaller model would be asking for a file that is not there.
+- **Whether to prime the recognizer is a stated preference, so it travels.** It is a judgment about how you want recognition to behave, and it denotes no machine.
 
 The practical consequence: **set up speech once per computer.** A profile you
 carry to a second machine arrives with no model downloaded and no microphone
@@ -171,14 +177,14 @@ you are about to remove the one speech is set to use.
 ## Choosing a model
 
 The dropdown in Settings opens on **Recommended**, and under it lists nine
-models, smallest first, each labelled with its size in megabytes and whether it
+models, smallest first, each labeled with its size in megabytes and whether it
 is downloaded. Taking the recommendation is the right answer unless you have a
 reason not to.
 
 What a bigger model buys is measured rather than assumed, and the figures are
 printed on the page. On this project's own corpus:
 
-- the **recommended** model recognised **84%** of the technical terms, at about half of real time, and is 190 MB;
+- the **recommended** model recognized **84%** of the technical terms, at about half of real time, and is 190 MB;
 - the next size up managed **85%**, for 488 MB;
 - a smaller one managed **75%**, for 148 MB.
 
@@ -205,7 +211,7 @@ in the field.
 Two things about that wait:
 
 - **Nothing is transcribed until you press Stop, and there is no running transcript.** The whole recording is processed in one go afterwards. The only thing that is live is the meter. A progress figure during transcription would be invented, because the speech program reports nothing at all until it is finished.
-- **One recording at a time, across both fields.** Start one in the reflection field and the explanation field's button goes quiet and says so: WIMI is still working on the other field, and the button comes back when that transcript arrives.
+- **One recording at a time, across both fields and the WIMI panel.** Start one in the reflection field and the explanation field's button goes quiet and says so: WIMI is still working on the other field, and the button comes back when that transcript arrives. The panel's microphone does the same, naming the field that has the microphone, and while the panel is recording the entry form's two buttons say WIMI is still working on the **WIMI message box**. Leaving a page while it records discards that recording, so the other button comes back.
 
 A recording that takes more than two minutes to transcribe is stopped, and WIMI
 says a shorter recording usually goes through and that the audio has been
@@ -240,27 +246,27 @@ This is the setting that is actually worth understanding.
 
 Before each recording WIMI builds a short piece of prose from the subjects on
 the entry you are writing — their names, your aliases for them, their parents
-and their siblings — and hands it to the recogniser as a hint about the words to
-expect. Settings calls it **Prime the recogniser with my own subject names**,
+and their siblings — and hands it to the recognizer as a hint about the words to
+expect. Settings calls it **Prime the recognizer with my own subject names**,
 and it is on by default.
 
 It is the difference between hearing a drug name or an eponym correctly and
 getting something that sounds like it. The measurement that settled the shape
-of it used the word "WIMI" itself: with no hint the recogniser produced
+of it used the word "WIMI" itself: with no hint the recognizer produced
 "Winnie" every time; with a bare list of terms it produced "Wimmy" every time;
 with the terms wrapped in a sentence saying that a student is explaining an exam
 question out loud, it produced "WIMI" every time.
 
 Two things follow:
 
-- **It works best when your entry is already tagged.** Tag the subjects first, then dictate, and the recogniser is primed with exactly the vocabulary you are about to use. With nothing tagged, WIMI falls back to the subjects you have most often got wrong on that exam, which is a reasonable guess and a weaker one.
+- **It works best when your entry is already tagged.** Tag the subjects first, then dictate, and the recognizer is primed with exactly the vocabulary you are about to use. With nothing tagged, WIMI falls back to the subjects you have most often got wrong on that exam, which is a reasonable guess and a weaker one.
 - **Turn it off only for the specific symptom it causes.** The help text says so: turn it off only if it is putting words into your transcripts that you did not say. A hint about expected vocabulary can, occasionally, be taken too seriously.
 
 ## What to expect, stated plainly
 
 - **English only.** There is no language setting, and the recommended model is an English-only one. Some of the other models in the dropdown are multilingual, but WIMI asks them for English regardless, so choosing one does not buy you another language.
 - **Most technical terms, not all of them.** 84% term recall is what the recommended model measured. Drug generics and eponyms are the ones that break, and ten different configurations were tried before accepting that better than this is not available from a model that fits inside a desktop application.
-- **Punctuation is whatever the recogniser produced.** WIMI does not add it, normalise it or tidy it. What you get is the program's own output with nothing done to it.
+- **Punctuation is whatever the recognizer produced.** WIMI does not add it, normalize it or tidy it. What you get is the program's own output with nothing done to it.
 - **Nothing corrects the transcript against your subject tree afterwards.** Priming is a hint given *before* recognition; checking the finished text against your own subject names would be a different feature and is not built.
 - **Read it before you save.** It is going into a required field that your future self will read, so the thirty seconds you saved typing is worth five of them checking.
 

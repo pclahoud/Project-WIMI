@@ -141,20 +141,12 @@ def _everything(db) -> dict:
 # --------------------------------------------------------------- registry
 
 
-def test_registry_has_v38_and_keeps_the_gaps():
-    """The registry snapshot, moved here from m037's test as it instructs.
+# The registry snapshot moved to test_user_039_clear_official_locks.py when
+# m039 landed (#968), as its docstring instructed.
 
-    **A new migration will make this fail, and the fix is to MOVE these lines
-    into its test, not to loosen them.** Carried m023 -> ... -> m037 -> here.
-    m038 was reserved for #888 on that issue before it was written.
-    """
-    versions = [m.version for m in MIGRATIONS]
-    assert versions == sorted(versions)
-    assert versions[versions.index(38) - 1] == 37
-    for skipped in (8, 11, 12, 13, 14, 29):
-        assert skipped not in versions
+
+def test_v38_keeps_its_name():
     assert {m.version: m.name for m in MIGRATIONS}[38] == "universal_error_types"
-    assert max(versions) == 38
 
 
 def test_the_defaults_match_tags_py():

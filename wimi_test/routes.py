@@ -30,6 +30,7 @@ Valid route names:
 - ``error-viewer``
 - ``profile-select``
 - ``assessment``
+- ``assistant-proposals`` (#984 Wave 1, the review list)
 - ``help`` (the manual's index; chapter pages are generated per
   chapter and are reached from it by link, so they deliberately have no
   route of their own -- one per chapter would mean editing this file every
@@ -65,6 +66,7 @@ ROUTES: MappingProxyType = MappingProxyType({
     "profile-select": "profile_select.html",
     "assessment": "assessment.html",
     "calendar": "calendar.html",
+    "assistant-proposals": "assistant_proposals.html",
     "help": "help.html",
 })
 

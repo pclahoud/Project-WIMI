@@ -1,0 +1,135 @@
+/*
+ * This turn's changes, in the assistant panel (#1193 Wave 10). The block
+ * assistant_turn_changes.js draws at the end of a turn that made changes.
+ * Each change's status and each field's "Before:" and "After:" are words;
+ * colour and weight only repeat them. Theme tokens only; no :empty (#134)
+ * and no capitals (#733).
+ */
+
+.assistant-item.assistant-turn-changes {
+    padding: 0;
+    background: transparent;
+}
+
+.assistant-turn-changes-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--color-primary);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    font-size: var(--font-size-xs);
+    color: var(--text-primary);
+}
+
+.assistant-turn-changes-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-xs) var(--space-sm);
+}
+
+.assistant-turn-changes-title {
+    flex: 1 1 auto;
+    margin: 0;
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
+}
+
+.assistant-turn-change-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+.assistant-turn-change {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding-top: var(--space-xs);
+    border-top: 1px solid var(--border-color);
+}
+
+.assistant-turn-change:first-child {
+    padding-top: 0;
+    border-top: 0;
+}
+
+.assistant-turn-change-sentence,
+.assistant-turn-change-status,
+.assistant-turn-change-note,
+.assistant-turn-change-new,
+.assistant-turn-changes-message {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.assistant-turn-change-sentence {
+    font-weight: var(--font-weight-semibold);
+}
+
+.assistant-turn-change-status,
+.assistant-turn-change-note,
+.assistant-turn-change-new {
+    color: var(--text-secondary);
+}
+
+.assistant-turn-change[data-status="undone"] .assistant-turn-change-sentence,
+.assistant-turn-change[data-status="rejected"] .assistant-turn-change-sentence {
+    font-weight: var(--font-weight-normal);
+}
+
+.assistant-turn-change-fields {
+    margin: 0;
+    display: grid;
+    grid-template-columns: minmax(5rem, auto) 1fr;
+    gap: 2px var(--space-sm);
+    width: 100%;
+}
+
+.assistant-turn-change-field {
+    margin: 0;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.assistant-turn-change-value {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.assistant-turn-change-word {
+    font-weight: var(--font-weight-semibold);
+}
+
+.assistant-turn-change-before {
+    color: var(--text-secondary);
+}
+
+/* `hidden` loses to a class rule's display (the calendar dialogs, #778). */
+.assistant-turn-changes-message[hidden] {
+    display: none;
+}
+
+/* 24px targets, the WCAG 2.2 AA size the chips keep (2026-10-03). */
+.assistant-turn-change-undo,
+.assistant-turn-undo-all {
+    min-height: 24px;
+}
+
+.assistant-turn-change-undo:focus-visible,
+.assistant-turn-undo-all:focus-visible,
+.assistant-turn-changes-message:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+}

@@ -128,8 +128,11 @@ def test_an_exam_with_no_entries_and_no_filter_still_reads_no_entries_yet(
     title = _title_after(wimi_page)
     assert title == "No entries yet", (
         f"#702: an exam with no entries and no filter reads {title!r}")
-    assert wimi_page.eval_js("Object.keys(entryBrowser.filterParams()).length") == 0, (
-        "filterParams() must be empty when no filter is in force")
+    # #831 Wave 2: the Result filter is always in force (Mistakes is its
+    # default), so it is the one key, and showEmpty() reads it as a filter
+    # only when the exam has entries it could have hidden.
+    assert wimi_page.eval_js("JSON.stringify(Object.keys(entryBrowser.filterParams()))") == (
+        '["is_correct"]'), "filterParams() must hold only the Result filter by default"
 
 
 @pytest.mark.slow

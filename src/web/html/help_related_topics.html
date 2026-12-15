@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 18</p>
+                <p class="help-eyebrow">Chapter 19</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Linking one topic to another</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -54,7 +55,7 @@
                 </a>
                 <a class="help-chapter-nav-link help-chapter-nav-link--next" href="help_finding_links_automatically.html" data-testid="help-chapter-next">
                     <span class="help-chapter-nav-label">Next</span>
-                    <span class="help-chapter-nav-title">Letting WIMI find the links</span>
+                    <span class="help-chapter-nav-title">Letting your assistant find the links</span>
                 </a>
             </nav>
         </main>
@@ -64,7 +65,7 @@
 
 ## In short
 
-A relation is two of your subjects joined by a sentence you write. WIMI will not record one without the sentence, and there is no add-now-explain-later state anywhere in the app. Relations are drawn as a plain list on a subject's own page, never as a graph, and the list holds the same relations whichever parent context you are viewing that subject through — the context changes the order and nothing else.
+A relation is two of your subjects joined by a sentence you write. WIMI will not record one without the sentence, and there is no add-now-explain-later state anywhere in the app. A subject's own page shows its relations twice: as a map of the subject with its parents, children and related topics around it, and as a list underneath that holds every sentence. The list holds the same relations whichever parent context you are viewing that subject through — the context changes the order and nothing else.
 
 ## What a relation is
 
@@ -84,11 +85,13 @@ as a renal lesion* is the thing you were missing.
 
 ## Where you write one
 
-On a subject's own page. If that subject has no relations yet, the only thing
-there is a single quiet **+ Link a related topic** — no card, no heading, no
-empty box telling you about a feature you are not using. Once it has one, the
-page grows a **Related Topics** card with **+ Link another topic** in its
-header.
+On a subject's own page. If that subject has nothing around it at all — no
+parent, no child and no relation — the only thing there is a single quiet
+**+ Link a related topic**: no card, no heading, no empty box telling you about
+a feature you are not using. Otherwise the page has a **Related Topics** card
+holding the subject map described below. Its header carries **+ Link a related
+topic** while the subject has no relations yet, and **+ Link another topic**
+once it has one.
 
 The modal is titled **Link a related topic** and its opening line is *"Relations
 are yours to write. Say how this topic connects to another topic in your own
@@ -118,7 +121,7 @@ plenty.
 **How sure are you?** Certain, Likely, Possible, or "Checked — not related".
 Likely is pre-selected. The last one is not a mistake and is covered below.
 
-**Save relation** stays greyed out until you have both chosen a topic and typed
+**Save relation** stays grayed out until you have both chosen a topic and typed
 something in the reason. **Cancel** throws the whole thing away.
 
 ## The sentence is the required field, and that is the whole design
@@ -135,7 +138,7 @@ two subjects are related. This is the point of the feature."*
 The reasoning is the same as the entry form's two written fields. A link with no
 sentence is the "people who bought this also bought" of study tools: it looks
 like knowledge, it took no thought, and a hundred of them tell you nothing. A
-link with a sentence is a thing you worked out once and can recognise again.
+link with a sentence is a thing you worked out once and can recognize again.
 Writing the sentence *is* the act of recording the relation, not paperwork
 attached to it.
 
@@ -182,7 +185,8 @@ annotation about an absence rather than a related topic.
 
 Each row carries, in order along the top: the relation wording for *this*
 subject's side, the other topic as a link, the other topic's dimension if it
-differs from this one's, how sure you said you were, and a **Remove** button.
+differs from this one's, how sure you said you were, an **Edit** button and a
+**Remove** button.
 Your sentence sits underneath, and under that the other topic's position in the
 tree.
 
@@ -191,18 +195,56 @@ is the main thing the panel is for day to day: it is a one-hop route between two
 things you decided were connected, which is a route no tree gives you, because a
 tree can only express "is part of".
 
-**It is a list and not a diagram, on purpose.** WIMI already has the drawing
-machinery — the sunbursts on the analytics screens use it — and a relation graph
-was considered and rejected. A graph of twenty relations is pretty and
-unreadable, it shows you the shape of your notes rather than their content, and
-it buries the one thing that matters here, which is the sentences.
+**The list is the full record; the map above it is the picture.** The map
+shows where things sit and draws a line for each relation, but a line cannot
+hold a sentence, so the sentences live here. The list is also the only place a
+"Checked — not related" row appears: drawing a line for it would assert the very
+link you ruled out.
+
+## The subject map
+
+Above the list, in the same card, the page draws the subject in the middle with
+its neighbors around it:
+
+- **Parents above**, one box for each subject this one sits under.
+- **Children below.** Past eight, the row shows seven and a **+N more** box; pressing it draws the rest in place.
+- **Related topics to either side.** A topic whose every relation points *at* this subject sits on the left; every other related topic sits on the right. Each relation is a line, with an arrow showing which way it reads.
+
+The boxes are in the same places every time you open the page, because their
+positions come from your tree rather than from a layout that moves about. Each
+box carries the subject's name and its number of mistakes, counted the way that
+subject's own page counts its **Total Mistakes**, so the number on a box is the
+number you see when you open it. The box in the middle follows the **Show as
+part of** choice, so it matches the figure on this page. If a related topic is
+in a different dimension, its box names that dimension.
+
+What you can do with it:
+
+- **Press a box** to open that subject's own page. The map does not rearrange itself around the subject you pressed; you go to its page, as a link would take you.
+- **Point at a relation line**, or move to it with the keyboard, to see its relation wording and your sentence. Each line has a small handle at its middle for the keyboard, and pressing the line or its handle opens the same **Edit relation** dialog as the list's **Edit**.
+- **Press the + beside a related topic** to draw that topic's own related topics further out, faded. Press it again, now a **−**, to put them away. The map shows one step out until you ask for more.
+- **Press + Link**, on the box in the middle, to open **Link a related topic**. There is no dragging a line between two boxes.
+- **Uncheck things under Show in the graph** to hide them: **Parents**, **Children**, **Related topics**, and one box for each relation type you have used (**No type** for a relation written before types existed). Hidden things leave a gap rather than letting the rest move.
+
+If the subject has two or more parents, each parent box carries a small **Show
+as part of** button. Pressing it chooses that parent in the page's **Show as
+part of** selector, exactly as choosing it in the selector does, and pressing it
+again goes back to **All parents**. The selector works the other way too: choose
+a parent there and the map highlights that parent's line and presses its button.
+
+**From the keyboard the map is one Tab stop.** Tab lands on it once; inside it,
+the arrow keys move to the nearest box or control in that direction — up and
+down between the rows, left and right along a row — and **Home** goes back to
+the subject in the middle. Tab again leaves the map. Every box is a real button
+whose name says what it is, such as *Hypertension, parent, 12 mistakes*.
 
 ## The order is the parent context's only effect
 
 If the subject has several parents, its page carries a **Show as part of**
 selector — the subject of its own chapter. On the Related Topics panel that
 selector changes the **order** of the list and never its contents. Every
-relation you wrote is in the list in every context.
+relation you wrote is in the list in every context. In the map it highlights the
+chosen parent's line, and the related topics stay the same.
 
 What the order does is put the relations that belong to the context you are
 reading in first:
@@ -239,16 +281,8 @@ which way you are pointing, so you can close a loop from either subject's page.
 
 Two *different* types between the same pair also coexist: *A causes B* and *A
 confused with B* are different claims and both fit. What is refused is the same
-pair with the same type twice. WIMI says so, and tells you the route: remove the
-existing one from the panel and write it again.
-
-**That is the only way to change what a relation says.** There is no edit, here
-or anywhere else, and the cost of remove-and-rewrite is worth knowing before you
-reach for it: the new relation starts its own history, so the date you first
-noticed the link is not carried over. If the reason you wrote three weeks ago is
-nearly right, that is a real trade rather than a formality. The message used to
-say *"Edit or remove it"*, which sent people looking for an edit that has never
-existed.
+pair with the same type twice. WIMI says so, and tells you the route: *"Edit it
+from the panel to change what it says, or remove it."*
 
 The one structural thing WIMI will not let you do is relate a subject to itself.
 It says so, and adds that two subjects relating to each other in both directions
@@ -273,6 +307,28 @@ topic with eleven incoming relations usually means either that it is genuinely
 central or that you have written the same thought five ways. You also get a
 warning inside the modal, before you save, if the topic you just picked is
 already over that line.
+
+## Changing what a relation says
+
+**Edit**, on a row of the list, opens a dialog titled **Edit relation**. So does
+pressing a relation's line in the map. It changes two things and nothing else:
+
+- **Relation** — the type, read as a sentence from this subject's side, with the current one selected. A type you have since retired is still offered, marked *(retired)*, so editing only the sentence leaves the type alone.
+- **Why are they related?** — your sentence, ready to rewrite. It is still required: **Save changes** stays grayed out while the box is empty.
+
+The two topics and the direction the relation points are not editable, because
+a relation between different topics, or the other way round, is a different
+relation. The dialog says so: to change either topic or the direction, remove
+the relation and link the topics again. One case looks like an exception and is
+not: a *confused with* relation has no direction, so the list offers each
+one-way type in both readings, and choosing one gives the relation a direction
+for the first time.
+
+An edit keeps the relation itself — the same row, on both subjects' pages,
+with its history — so it is the better choice whenever the link is right and
+the wording is not. If the new type would make the relation a duplicate of one
+these two topics already have, or one WIMI has suggested and is waiting for
+you to answer, WIMI refuses the change and says which.
 
 ## Removing one
 
@@ -307,14 +363,20 @@ the analytics, and writing fifty of them will not move a single number.
 They are there to be navigated and read. That is the feature.
 
 One name to disentangle while you are here: an entry's own page has a section
-headed **Related Topics to Review**, and that is a different thing entirely —
+headed **Related topics to review**, and that is a different thing entirely —
 subjects near this one in the tree, worked out by WIMI, with no sentences and
 nothing you wrote. The panel this chapter is about lives on a *subject's* page
 and contains only relations you authored.
 
+That section shows up to four of those nearby subjects, favoring the ones with
+more mistakes. Its own **Include correct answers** box counts the questions you
+got right too when choosing and ordering them, and WIMI remembers the box's
+setting. The names are all it shows, so checking it can only change which
+subjects appear and in what order.
+
 ## Where to go next
 
-- [Letting WIMI find the links](help_finding_links_automatically.html) — the same relations, proposed from an explanation you wrote, and why that starts from a button.
+- [Letting your assistant find the links](help_finding_links_automatically.html) — the same relations, proposed by your assistant from an explanation you wrote, and why that starts from a button.
 - [Choosing which parent an entry counts under](help_parent_context.html) — the Show as part of selector, and what it does to everything that is not this panel.
 - [Dimensions, and questions with several axes](help_dimensions.html) — what it means for a relation to cross one.
     </script>

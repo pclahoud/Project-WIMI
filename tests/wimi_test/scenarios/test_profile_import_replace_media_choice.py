@@ -1,6 +1,6 @@
 """Regression: replacing a profile asks what to do with its images (#150).
 
-A ``.wimi`` exported with *Include media* unticked carries no images. The
+A ``.wimi`` exported with *Include media* unchecked carries no images. The
 replace path used to rename the target's media directory aside, copy the
 archive's media in (none), and delete the renamed original on success --
 so importing such an archive deleted every image the profile had and put
@@ -9,14 +9,14 @@ nothing back. The database backup was kept; the media backup was not.
 The owner's decision was **a checkbox at import time**. This drives the
 real modal against a real archive, because the part worth guarding is not
 ``replace_profile`` (unit-tested in ``tests/app/test_bridge_profile_transfer.py``)
-but the surface: ticked by default, and a hint that says what unticking
+but the surface: checked by default, and a hint that says what unchecking
 would actually destroy, for this profile and this archive.
 
 The import is deliberately **not** executed here -- the choice is what is
 under test, and the picker cannot replace the profile it has open anyway.
 
 #497: which hint fires depends on whether the archive HOLDS image files,
-not on the export's *Include media* choice. That box is ticked by default,
+not on the export's *Include media* choice. That box is checked by default,
 so a profile with no images exports as ``included: true, file_count: 0`` --
 and the hint used to treat that as an archive with images, printing the
 weaker warning for an import that deletes every image and puts none back.
@@ -82,7 +82,7 @@ MEDIA_LINE = "document.getElementById('importMediaInfo').textContent"
 
 def _give_open_profile_an_image(session: WimiTestSession):
     """One image file in the open profile's media folder, so an export with
-    *Include media* ticked really carries something."""
+    *Include media* checked really carries something."""
     media_dir = (session.config.app_data_dir / "media"
                  / f"user_{session.user.user_id}_{session.user.username}")
     media_dir.mkdir(parents=True, exist_ok=True)
@@ -139,7 +139,7 @@ def test_a_media_less_archive_offers_to_keep_the_images_and_says_what_is_at_stak
     )
     _open_preview(wimi_page, archive, target_id)
 
-    # Ticked by default: the answer that cannot lose anything.
+    # Checked by default: the answer that cannot lose anything.
     assert wimi_page.eval_js(KEEP_BOX + ".checked") is True, (
         "keeping the images must be the default (#150)"
     )
@@ -147,10 +147,10 @@ def test_a_media_less_archive_offers_to_keep_the_images_and_says_what_is_at_stak
     assert "3 images" in hint, f"the hint does not say what is at stake: {hint!r}"
     assert wimi_page.eval_js(WARNED) is False, "keeping images is not a warning"
 
-    # Unticking is the destructive choice, and has to read like one.
+    # Unchecking is the destructive choice, and has to read like one.
     wimi_page.eval_js(KEEP_BOX + ".checked = false; updateImportControls();")
     hint = wimi_page.eval_js(HINT)
-    assert "Deletes all 3 images" in hint, f"unticking understates what it does: {hint!r}"
+    assert "Deletes all 3 images" in hint, f"unchecking understates what it does: {hint!r}"
     assert "no images to put back" in hint, (
         "the archive carrying no media is the whole reason this is dangerous"
     )
@@ -165,7 +165,7 @@ def test_a_media_less_archive_offers_to_keep_the_images_and_says_what_is_at_stak
 def test_an_archive_with_media_describes_the_choice_differently(
     wimi_session: WimiTestSession, wimi_page: WimiPage, tmp_path,
 ) -> None:
-    """With media in the archive, unticking removes only what it lacks.
+    """With media in the archive, unchecking removes only what it lacks.
 
     Same checkbox, different consequence -- if the hint were static it
     would be wrong in one of these two tests.
@@ -189,7 +189,7 @@ def test_an_archive_with_media_describes_the_choice_differently(
     hint = wimi_page.eval_js(HINT)
     assert "1 image" in hint, f"singular count not handled: {hint!r}"
     assert "does not contain" in hint, (
-        "with media in the archive, unticking deletes only the images the "
+        "with media in the archive, unchecking deletes only the images the "
         f"archive lacks -- the hint must not claim otherwise: {hint!r}"
     )
 
@@ -201,10 +201,10 @@ def test_an_archive_with_media_describes_the_choice_differently(
 def test_the_default_export_of_a_profile_with_no_images_gets_the_strong_warning(
     wimi_session: WimiTestSession, wimi_page: WimiPage, tmp_path,
 ) -> None:
-    """#497: *Include media* ticked (the default) and nothing to include.
+    """#497: *Include media* checked (the default) and nothing to include.
 
     The archive's manifest says ``included: true`` with ``file_count: 0``.
-    Replacing a profile that has images with it, unticked, deletes all of
+    Replacing a profile that has images with it, unchecked, deletes all of
     them and puts none back -- so it must read exactly like the archive
     exported without media in the first test, not like the one with media.
     """

@@ -1,41 +1,26 @@
 """Regression: the entry form says NOTHING about relation suggestions it cannot
-make (#60, owner's decision #5179/#5183).
+make (#60, owner's decision #5179/#5183; #1007 decision 1).
 
-    Settings states that relation extraction is unavailable on this machine,
-    and why. **The entry form shows nothing.** No disabled button, no
-    "unavailable" notice, no tooltip, no placeholder where the proposals
-    would have been. Manual creation (#14) is the fallback, and it is not
-    labelled as a fallback — it is simply how relations are made.
+    **The entry form shows nothing.** No disabled button, no "unavailable"
+    notice, no tooltip, no placeholder where the proposals would have been.
+    Manual creation (#14) is how relations are made otherwise.
 
-That follows two of #14's own decisions rather than inventing a rule: decision
-10, *"a student who never touches this must never notice it exists"*, and
-decision 11, *"degrade to absent, not to an empty card"*.
-
-Why this scenario can run here, and the full flow cannot
---------------------------------------------------------
-This machine's `.venv` has no `torch`, `transformers`, `gliner2` or `peft`, so
-`getRelationExtractionStatus` reports `dev_runtime_missing` — which is exactly
-the state this test needs. **The absence of the runtime is the fixture.**
-
-The opposite scenario — press the button, get proposals, confirm one — needs
-the 845 MB model and a venv carrying the runtime, so it is not written here.
-What stands in for it: `tests/app/test_bridge_relation_proposals.py` drives
-the real job runner over a fake runtime, and
-`tests/test_relation_proposals_markup.py` pins the wiring and the copy.
+Since #1007 Wave 2 "cannot make" means one thing: **no assistant is set up**
+(Settings -> Assistant has no provider, no model, or a hosted provider with no
+key for this profile). There is no local-model fallback, so there are two
+states, and this is the second. A fresh test profile has no assistant, which
+is the fixture.
 
 The trap this is written around
 -------------------------------
-Asserting an absence is easy to do vacuously. A test that merely checked the
-mount was empty would pass against a page that had never loaded
-`relation_proposals.js` at all, or where the module threw on its first line,
-or where the mount id was misspelled — none of which is the decision being
-tested. So this asserts the **positive control first**: the module is loaded,
-its attach function ran, and the controller exists. Only then is the empty
-mount a finding rather than a tautology.
+Asserting an absence is easy to do vacuously. So this asserts the **positive
+controls first**: the module is loaded and attached, the entry is saved and
+HAS an explanation (so nothing but the assistant is missing), and the bridge
+says the assistant is not set up. And after the silence is asserted, the
+assistant is set up and the same page draws the button, so the silence was
+the decision rather than a page that could never have drawn anything.
 
-That is #121's lesson applied to a feature rather than to a gate: an assertion
-that a page does not say something passes whether or not the page could ever
-have said it.
+That is #121's lesson applied to a feature rather than to a gate.
 """
 from __future__ import annotations
 
@@ -45,6 +30,7 @@ from datetime import date
 import pytest
 
 from _helpers.page_gate import wait_for_release
+from _helpers.w114_form_ready import poll
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
@@ -70,23 +56,19 @@ STATE = """
 
 
 def _seed(db):
-    """A session the entry form can open.
+    """A saved entry WITH an explanation, in an exam with two subjects, so
+    everything a press needs is present except the assistant.
 
     Through ``create_review_session`` and keyed as ``session_id``, which is
-    what every other entry-form scenario does -- my first version used raw
-    SQL and a ``session`` query key, and the page never finished
-    initialising. The positive control in the first test is what said so,
-    rather than the silence assertion passing anyway.
-
-    No explanation is seeded: this scenario is about a machine that cannot
-    extract, where silence is required whatever the form holds.
+    what every other entry-form scenario does.
     """
     exam = db.create_exam_context(
         exam_name='Silence Exam',
         exam_description='#60 — the entry form says nothing it cannot deliver',
     )
-    db.create_subject_node(
-        exam_context=exam.exam_name, name='SI Hypertension', level_type='Topic')
+    for name in ('SI Hypertension', 'SI Stroke'):
+        db.create_subject_node(
+            exam_context=exam.exam_name, name=name, level_type='Topic')
     session = db.create_review_session(
         exam_context_id=exam.id,
         total_questions=3,
@@ -94,19 +76,29 @@ def _seed(db):
         session_name='Silence session',
         date_encountered=date.today(),
     )
+    entry = db.create_question_entry(
+        session.id, 'A', 'B',
+        explanation='<p>SI Hypertension is a risk factor for SI Stroke.</p>')
     db.conn.commit()
-    return session.id
+    return session.id, entry.id
 
 
 @pytest.mark.slow
 @pytest.mark.regression
-def test_the_entry_form_shows_nothing_when_extraction_cannot_run(
+def test_the_entry_form_shows_nothing_when_no_assistant_is_set_up(
     wimi_session: WimiTestSession, wimi_page: WimiPage
 ) -> None:
-    session_id = _seed(wimi_session.user.db)
+    session_id, entry_id = _seed(wimi_session.user.db)
 
-    wimi_page.goto('entry-form', query={'session_id': session_id})
+    wimi_page.goto('entry-form', query={'session_id': session_id,
+                                        'entry': entry_id})
     wait_for_release(wimi_page)
+
+    status = wimi_page.eval_js(
+        "(async () => await api.getRelationExtractionStatus())()",
+        await_promise=True)
+    assert status['ready'] is False and status['assistant']['ready'] is False, (
+        f'this profile was meant to have no assistant set up: {status}')
 
     state = json.loads(wimi_page.eval_js(STATE))
 
@@ -133,6 +125,20 @@ def test_the_entry_form_shows_nothing_when_extraction_cannot_run(
         f'cannot offer. Degrade to absent, not to an empty card (#14 '
         f'decision 11)')
 
+    # --- the control the other way: set an assistant up and the SAME page
+    # --- draws the button, so the silence above was the decision. The
+    # --- endpoint is never contacted; nothing is pressed.
+    wimi_page.eval_js(
+        "(async () => { await api.saveAssistantSettings(" + json.dumps(
+            {'provider': 'local', 'model': 'fake-model',
+             'endpoint': 'http://127.0.0.1:9/v1'})
+        + "); await EntryState.relationProposals.refresh(); return true; })()",
+        await_promise=True)
+    assert poll(wimi_page, "!!document.querySelector("
+                           "'[data-testid=\"entry-form-relations-find\"]')"), (
+        'with an assistant set up the Find button never appeared, so the '
+        'silence above may not have been the decision being tested')
+
 
 @pytest.mark.slow
 @pytest.mark.regression
@@ -146,7 +152,7 @@ def test_the_rest_of_the_form_is_unaffected(
     So this checks the things that come after `initRelationProposals()` in the
     init chain are there: the editors mounted, and the footer buttons bound.
     """
-    session_id = _seed(wimi_session.user.db)
+    session_id, _entry_id = _seed(wimi_session.user.db)
 
     wimi_page.goto('entry-form', query={'session_id': session_id})
     wait_for_release(wimi_page)

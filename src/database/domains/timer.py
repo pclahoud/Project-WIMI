@@ -56,6 +56,41 @@ class TimerMixin:
         )
         return TimerRound.from_db_row(row) if row else None
 
+    def get_active_timer_rounds(self, session_ids) -> dict:
+        """Map each session id to its latest active round, in one query (#980).
+
+        The batch form of :meth:`get_active_timer_round`, for a caller that
+        needs the active round of every session in a list. Same predicate
+        (``ended_at IS NULL``) and the same choice among several active rounds
+        (the highest ``round_number``), so for every id the value equals what
+        ``get_active_timer_round(id)`` returns. A session with no active round
+        is absent from the map rather than mapped to ``None``.
+        """
+        from ..models import TimerRound
+        ids = list(dict.fromkeys(int(i) for i in session_ids))
+        result = {}
+        # Chunked so a long list stays under SQLite's bound-variable limit.
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            placeholders = ', '.join('?' for _ in chunk)
+            rows = self.fetchall(
+                "SELECT * FROM ("
+                "  SELECT r.*, ROW_NUMBER() OVER ("
+                "    PARTITION BY r.review_session_id"
+                "    ORDER BY r.round_number DESC"
+                "  ) AS _active_rank"
+                "  FROM session_timer_rounds r"
+                f"  WHERE r.review_session_id IN ({placeholders})"
+                "    AND r.ended_at IS NULL"
+                ") WHERE _active_rank = 1",
+                tuple(chunk)
+            )
+            for row in rows:
+                row = dict(row)
+                row.pop('_active_rank', None)
+                result[row['review_session_id']] = TimerRound.from_db_row(row)
+        return result
+
     def get_timer_rounds(self, session_id: int) -> list:
         """Get all timer rounds for a session, ordered by round_number."""
         from ..models import TimerRound

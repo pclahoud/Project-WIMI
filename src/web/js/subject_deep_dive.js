@@ -93,11 +93,45 @@ class SubjectDeepDive {
 
         this.initQuickNote();
 
+        // #984 Wave 5: ready for an assistant's command once the page has
+        // drawn its subject.
+        if (typeof AiScreen !== 'undefined') {
+            AiScreen.register({ route: 'subject-deep-dive',
+                                isReady: () => !!this.aiScreenReady });
+        }
+
         // Load exam name for display (read-only)
         await this.loadExamLabel();
 
+        // #831: one Include correct answers switch for the whole page
+        // (owner's default), in the header. It drives every figure and list
+        // on the page, the difficulty and time card included.
+        await this.mountIncludeCorrectSwitch();
+
         // Load all subject data
         await this.loadSubjectData();
+        this.listenForAssistantChanges();
+
+        this.aiScreenReady = true;
+        // Take the assistant's one-use token off the address, so a reload
+        // does not ask for it again. Nothing arrives with it any more: the
+        // Quick note filled in from a note proposal retired with #1117 Wave
+        // 3, since an assistant's note is now made at once.
+        if (typeof AiScreen !== 'undefined') await AiScreen.takeArrival();
+    }
+
+    /** Whether the page's switch is on (#831); off without the module. */
+    includeCorrect() {
+        return typeof IncludeCorrectSwitch !== 'undefined'
+            && IncludeCorrectSwitch.isOn('deep_dive');
+    }
+
+    async mountIncludeCorrectSwitch() {
+        if (typeof IncludeCorrectSwitch === 'undefined') return;
+        await IncludeCorrectSwitch.load();
+        const host = document.querySelector('.subject-header .header-right');
+        IncludeCorrectSwitch.mount(host, 'deep_dive',
+            () => this.loadSubjectData({ skipParentEdges: true }));
     }
 
     /**
@@ -184,6 +218,7 @@ class SubjectDeepDive {
                 subjectId: this.subjectId,
                 examContextId: this.examContextId,
                 primaryParentId: this.activeParentId,
+                includeCorrect: this.includeCorrect(),
             });
 
             let deepDiveData, parentEdges;
@@ -372,13 +407,11 @@ class SubjectDeepDive {
         if (select) {
             select.addEventListener('change', (e) => {
                 const value = e.target.value;
-                this.activeParentId = value === '' ? null : parseInt(value, 10);
-                console.log('Active parent context changed:', this.activeParentId);
                 // Refetch the deep-dive with the new context and
-                // re-render every section. ``skipParentEdges=true``
-                // because the parent edge list itself does not change
-                // when the selection changes.
-                this.loadSubjectData({ skipParentEdges: true });
+                // re-render every section (the parent edge list itself
+                // does not change). One path with the graph's toggle
+                // (#1007 Wave 4, point 3).
+                this.applyParentContext(value === '' ? null : parseInt(value, 10));
             });
         }
     }
@@ -572,6 +605,9 @@ class SubjectDeepDive {
                 subtitle: 'Your mistakes whose main subject is this one or a subject ' +
                     'beneath it, sorted by how hard you rated each question and how ' +
                     'long you spent on it.',
+                subtitleWithCorrect: 'Your questions, right and wrong, whose main subject ' +
+                    'is this one or a subject beneath it, sorted by how hard you rated each ' +
+                    'one and how long you spent on it.',
                 emptyScope: 'this subject',
             });
         }
@@ -579,6 +615,7 @@ class SubjectDeepDive {
             examContextId: this.examContextId,
             subjectId: this.subjectId,
             primaryParentId: this.activeParentId,
+            includeCorrect: this.includeCorrect(),
         });
     }
 
@@ -896,6 +933,64 @@ class SubjectDeepDive {
 
             container.appendChild(item);
         });
+        this.drawNoteMarks(notes);
+    }
+
+    /**
+     * The assistant's bubbles on the notes listed (#1117 Wave 4): one after
+     * each note an assistant wrote or changed, outside the row so its Undo
+     * is not a press on the row. A note is edited in Quick note, which
+     * clears the mark; this page only reads.
+     */
+    async drawNoteMarks(notes) {
+        const container = document.getElementById('subjectNotesList');
+        if (!container || typeof AssistantMark === 'undefined') return;
+        const token = (this.noteMarksToken = (this.noteMarksToken || 0) + 1);
+        const marks = await AssistantMark.fetchMarks('note', (notes || []).map(n => n.note_id));
+        if (token !== this.noteMarksToken) return;
+        AssistantMark.unmountAll(container, 'deep-dive-note-mark-');
+        AssistantMark.byTarget(marks).forEach((list, noteId) => {
+            const row = container.querySelector(`[data-testid="deep-dive-subject-note-${noteId}"]`);
+            const mark = AssistantMark.newest(list);
+            if (!row || !mark) return;
+            AssistantMark.mount(row, mark, {
+                key: `deep-dive-note-mark-${noteId}`,
+                where: 'after',
+                fieldLabel: 'this note',
+                confirm: AssistantMark.confirmFor(mark),
+                onUndone: () => { this.loadSubjectData({ skipParentEdges: true }); },
+                onRefused: (message) => this.notify('Not undone', message, 'error')
+            });
+        });
+    }
+
+    /**
+     * A new assistant change to a relation or a note shown here redraws
+     * them (#1117 Wave 4). Nothing on this page holds an unsaved edit of
+     * its own except an open dialog, so a redraw waits while one is open.
+     *
+     * #1193 Wave 11 widened it to what the rest of the page shows (the
+     * entries counted here, the subject and its weights, the error types)
+     * and made the wait real: the change is shown once the dialog closes,
+     * where it used to be dropped. A burst is one redraw.
+     */
+    listenForAssistantChanges() {
+        if (typeof AssistantRedraw === 'undefined') return;
+        this.assistantRedraw = AssistantRedraw.watch({
+            name: 'subject-deep-dive',
+            kinds: ['relation', 'note', 'entry', 'subject', 'subject_edge', 'error_type'],
+            redraw: async (marks) => {
+                const dialogOpen = (typeof QuickNote !== 'undefined' && QuickNote.isOpen())
+                    || (window.ModalDialog && window.ModalDialog.openSurfaces().length > 0);
+                if (dialogOpen) return false;
+                if (!this.subjectData) return true;
+                await AssistantRedraw.keepFocus(
+                    () => this.loadSubjectData({ skipParentEdges: !marks.some(
+                        m => m.target_kind === 'subject' || m.target_kind === 'subject_edge') }));
+                AssistantRedraw.announce('The assistant changed something on this page. It is up to date.');
+                return true;
+            }
+        });
     }
 
     // =====================================================================
@@ -1018,7 +1113,7 @@ class SubjectDeepDive {
      * the form's search widget, so it is not a shared module; this is the
      * smallest chooser over the exam's subject list: a search, a list of
      * checkboxes with each subject's path, Save and Cancel. Resolves to the
-     * ticked ids on Save and to `null` on Cancel, Escape or a backdrop
+     * checked ids on Save and to `null` on Cancel, Escape or a backdrop
      * click, which is the contract `QuickNote.open`'s `chooseSubjects` asks.
      */
     chooseNoteSubjects(subjects, currentIds) {
@@ -1048,7 +1143,7 @@ class SubjectDeepDive {
             title.textContent = 'Quick note — Assign Subjects';
             const hint = document.createElement('p');
             hint.className = 'qn-hint';
-            hint.textContent = 'Tick the subjects this note is about. Search to find any subject in this exam.';
+            hint.textContent = 'Check the subjects this note is about. Search to find any subject in this exam.';
             const searchLabel = document.createElement('label');
             searchLabel.className = 'qn-visually-hidden';
             searchLabel.htmlFor = 'deep-dive-subject-chooser-search';
@@ -1107,13 +1202,13 @@ class SubjectDeepDive {
             };
             const render = () => {
                 const q = search.value.trim().toLowerCase();
-                // The ticked subjects always stay in view, so one can be
-                // unticked whatever the search says.
-                const ticked = all.filter(s => chosen.has(s.id));
+                // The checked subjects always stay in view, so one can be
+                // unchecked whatever the search says.
+                const checked = all.filter(s => chosen.has(s.id));
                 const rest = all.filter(s => !chosen.has(s.id) && (!q
                     || String(s.name || '').toLowerCase().includes(q)
                     || String(s.path || '').toLowerCase().includes(q)));
-                list.replaceChildren(...ticked.map(option), ...rest.slice(0, SHOW).map(option));
+                list.replaceChildren(...checked.map(option), ...rest.slice(0, SHOW).map(option));
                 more.textContent = rest.length > SHOW
                     ? `Showing ${SHOW} of ${rest.length} subjects. Type to narrow them.`
                     : (all.length === 0 ? 'This exam has no subjects to tag.' : '');
@@ -1247,16 +1342,63 @@ class SubjectDeepDive {
             return;
         }
         if (!this.relationsPanel) {
+            // #1007 Wave 4: the graph lives in the panel's card. Its line
+            // handles open the panel's edit dialog (#1007 Wave 4b), its "+"
+            // the panel's "Link a related topic", and a parent's "Show as
+            // part of" toggle drives this page's selector.
+            const subjectMap = typeof SubjectMap === 'undefined' ? null : new SubjectMap({
+                subjectId: this.subjectId,
+                examContextId: this.examContextId,
+                onEditRelation: (id, opener) =>
+                    this.relationsPanel.openEditModal(id, opener),
+                onLink: () => this.relationsPanel.openModal(),
+                onChooseParent: (parentId, opener) =>
+                    this.chooseParentContext(parentId, opener),
+            });
             this.relationsPanel = new SubjectRelationsPanel({
                 mount,
                 subjectId: this.subjectId,
                 examContextId: this.examContextId,
+                subjectMap,
             });
         }
         // Not awaited: the panel renders itself when its fetch lands.
-        this.relationsPanel.load(
+        this.relationsLoad = this.relationsPanel.load(
             this.activeParentId, this.subjectData.subject_name
         );
+    }
+
+    /**
+     * #1007 Wave 4, point 3: the graph's "Show as part of" toggle sets this
+     * page's selector, exactly as choosing it in the selector does. The
+     * selector's own change path reloads the page's data, which redraws
+     * the graph with that parent's line highlighted, so the coupling runs
+     * one way through one code path in both directions.
+     *
+     * @param {number|null} parentId - null for "All parents".
+     * @param {HTMLElement} [opener] - refocused after the redraw.
+     */
+    async chooseParentContext(parentId, opener) {
+        const openerId = opener && opener.getAttribute
+            ? opener.getAttribute('data-testid') : null;
+        await this.applyParentContext(parentId);
+        if (openerId) {
+            const again = document.querySelector(`[data-testid="${openerId}"]`);
+            if (again) again.focus();
+        }
+    }
+
+    /**
+     * The one path a parent-context change takes, from the selector or
+     * from the graph: reload every section, and wait for the relations
+     * card (and so the graph) to redraw. The selector is rebuilt by
+     * renderMultiParentSelector with this choice selected.
+     */
+    async applyParentContext(parentId) {
+        this.activeParentId = parentId;
+        console.log('Active parent context changed:', this.activeParentId);
+        await this.loadSubjectData({ skipParentEdges: true });
+        if (this.relationsLoad) await this.relationsLoad;
     }
 
     /**
@@ -1380,15 +1522,31 @@ class SubjectDeepDive {
 }
 
 /**
- * The deep dive's tip for the difficulty and time card, word for word from
- * docs/planning/DIFFICULTY_TIME_CARD_PLAN.md ("Tip text"), chosen under the
- * owner's delegation on #898 (comment 12219).
+ * The deep dive's tip for the difficulty and time card: three questions and
+ * their answers, word for word as the owner approved them (#831 comment
+ * 14474, owner 2026-11-20), replacing the #898 plan's sentence once the
+ * median began to follow Include correct answers. DifficultyTimeCard draws
+ * each question in bold before its answer.
  * test_difficulty_time_card_on_the_deep_dive.py pins it.
  */
-SubjectDeepDive.DIFFICULTY_TIME_TIP =
-    'The same four groups, for mistakes whose main subject is this one or a ' +
-    'subject beneath it. Fast and slow use your median for the whole exam, so ' +
-    'they mean the same here as on the dashboard.';
+SubjectDeepDive.DIFFICULTY_TIME_TIP = [
+    {
+        q: 'Which questions are counted?',
+        a: 'Your mistakes on this subject and the subjects beneath it, plus the ' +
+            'questions you got right while Include correct answers is on.',
+    },
+    {
+        q: 'What are fast and slow measured against?',
+        a: 'Your median time per question across the whole exam, not just this ' +
+            'subject. So slow means slower than you usually are on this exam.',
+    },
+    {
+        q: 'Do fast and slow mean the same here as on the dashboard?',
+        a: 'Yes, when both pages have Include correct answers set the same way. If ' +
+            'only one of them includes correct answers, the two medians differ, so a ' +
+            'question can be fast on one page and slow on the other.',
+    },
+];
 
 // Initialize when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {

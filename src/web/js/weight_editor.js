@@ -7,7 +7,9 @@
  * - Relative weight editing for child subjects
  * - Effective weight calculation with confidence indicators
  * - Lock status display and enforcement
- * - Real-time sibling rebalancing preview
+ * - Live preview of the subject being edited, beside its siblings as stored
+ *   (Apply writes this subject only; nothing else moves a sibling except
+ *   Rebalance siblings, #447, #740)
  * - Weight history display
  */
 
@@ -29,7 +31,6 @@ const WeightEditorState = {
     examConfig: null,
     weightConfig: null,
     precision: 1,
-    algorithm: 'proportional',
     isPreviewMode: false,
     history: [],
     historyExpanded: false,
@@ -172,7 +173,6 @@ async function initWeightEditor(node, examConfig) {
     WeightEditorState.node = node;
     WeightEditorState.examConfig = examConfig;
     WeightEditorState.precision = examConfig?.precision ?? 1;
-    WeightEditorState.algorithm = examConfig?.balancing_algorithm || 'proportional';
     WeightEditorState.isPreviewMode = false;
 
     // Check for weight range (exam_weight_low !== exam_weight_high)
@@ -432,6 +432,12 @@ function getSiblings(node) {
         id: s.id,
         name: s.name,
         weight: s.relative_weight ?? s.exam_weight_low ?? s.weight ?? 0,
+        // #740: only a relative weight is a share of the parent, so only a
+        // list of relative weights has a total that 100% means anything to.
+        // An exam weight (the fallback above) is a share of the whole exam
+        // at any depth (#64), and siblings' exam weights summing to 100 is
+        // not a rule (#664 removed the same check from the feasibility badge).
+        isRelative: s.relative_weight !== null && s.relative_weight !== undefined,
         isCurrent: s.id === node.id,
         isLocked: s.weight_locked || false,
         weightSource: s.weight_source || 'user_defined',
@@ -761,21 +767,11 @@ function renderWeightEditor(node) {
                 </div>
             ` : ''}
             
-            <!-- Algorithm Info (only show if not locked) -->
-            ${!isLocked ? `
-                <div class="weight-algorithm-info">
-                    <span class="icon">⚖️</span>
-                    <span>Balancing:</span>
-                    <span class="weight-algorithm-name">${WimiEscape.html(capitalizeFirst(WeightEditorState.algorithm))}</span>
-                    <span class="weight-algorithm-desc">${getAlgorithmDescription(WeightEditorState.algorithm)}</span>
-                </div>
-            ` : ''}
-            
             <!-- Siblings Preview -->
             <div class="weight-siblings-section">
                 <div class="weight-siblings-header">
                     <label>Sibling Weight Distribution</label>
-                    ${WeightEditorState.isPreviewMode ? '<span class="weight-preview-badge">Preview Mode</span>' : ''}
+                    <span class="weight-preview-badge" data-testid="weight-preview-badge"${WeightEditorState.isPreviewMode ? '' : ' style="display: none"'}>Not applied: only this subject changes</span>
                 </div>
 
                 <div class="siblings-chart-enhanced" id="siblings-chart-enhanced" data-testid="tree-siblings-chart-enhanced">
@@ -894,6 +890,10 @@ async function rebalanceSiblings() {
             parentId,
             reason: 'User clicked Rebalance siblings'
         });
+        // #1117 Wave 4: the student shared the children out themselves.
+        if (typeof treeMarksEdited === 'function') {
+            await treeMarksEdited('subject', parentId, 'children_weights');
+        }
 
         const affected = (result && result.affected_edges) || [];
         const skipped = (result && result.skipped) || [];
@@ -1128,45 +1128,63 @@ function renderBasicSiblingsChart() {
 }
 
 /**
- * Render the total validation display
+ * Render the total of the sibling list.
+ *
+ * #740: the preview moves only the subject being edited, because Apply
+ * writes only that subject. So the "after" total is the stored total plus
+ * this subject's change, never a redistribution, and the block never says
+ * the weights "will sum to 100%".
+ *
+ * The total is judged against 100% only when every sibling carries a
+ * relative weight, i.e. a share of the same parent. Exam weights are shares
+ * of the whole exam (#64), so a list of them gets no total at all: summing
+ * them (and only their low bounds, at that) means nothing.
  * @returns {string} HTML string
  */
 function renderTotalValidation() {
     const siblings = WeightEditorState.siblings;
+    const precision = WeightEditorState.precision;
+
+    // Count locked siblings
+    const lockedCount = siblings.filter(s => s.isLocked && !s.isCurrent).length;
+    const lockedNote = lockedCount > 0 ? `
+            <div class="locked-siblings-note">
+                <span class="icon">🔒</span>
+                ${lockedCount} sibling${lockedCount > 1 ? 's' : ''} locked (Rebalance siblings leaves ${lockedCount > 1 ? 'them' : 'it'} alone)
+            </div>
+        ` : '';
+
+    const allRelative = siblings.length > 0 && siblings.every(s => s.isRelative);
+    if (!allRelative) {
+        return lockedNote;
+    }
+
     const currentTotal = siblings.reduce((sum, s) => sum + s.weight, 0);
     const previewWeights = calculatePreviewWeights();
     let previewTotal = 0;
     previewWeights.forEach(w => previewTotal += w);
-    
-    const precision = WeightEditorState.precision;
+
     const tolerance = Math.pow(10, -precision) * 5;
-    
-    const isCurrentValid = Math.abs(currentTotal - 100) < tolerance;
     const isPreviewValid = Math.abs(previewTotal - 100) < tolerance;
-    
+
     let previewClass = 'valid';
     let validationMessage = '';
     let validationClass = 'success';
-    
+
     if (!isPreviewValid) {
         if (previewTotal > 100) {
             previewClass = 'invalid';
             validationClass = 'error';
-            validationMessage = `⚠️ Total exceeds 100% by ${(previewTotal - 100).toFixed(precision)}%`;
+            validationMessage = `⚠️ These shares of the parent total ${(previewTotal - 100).toFixed(precision)}% over 100%`;
         } else {
             previewClass = 'warning';
             validationClass = 'warning';
-            validationMessage = `⚠️ Total is ${(100 - previewTotal).toFixed(precision)}% below 100%`;
+            validationMessage = `⚠️ These shares of the parent total ${(100 - previewTotal).toFixed(precision)}% under 100%`;
         }
-    } else if (WeightEditorState.isPreviewMode) {
-        validationMessage = '✓ Weights will sum to 100%';
     }
-    
-    // Count locked siblings
-    const lockedCount = siblings.filter(s => s.isLocked && !s.isCurrent).length;
-    
+
     return `
-        <div class="siblings-total-label">Total Weight</div>
+        <div class="siblings-total-label">Total of these shares</div>
         <div class="siblings-total-values">
             <span class="total-current">${currentTotal.toFixed(precision)}%</span>
             ${WeightEditorState.isPreviewMode ? `
@@ -1174,12 +1192,7 @@ function renderTotalValidation() {
                 <span class="total-preview ${previewClass}">${previewTotal.toFixed(precision)}%</span>
             ` : ''}
         </div>
-        ${lockedCount > 0 ? `
-            <div class="locked-siblings-note">
-                <span class="icon">🔒</span>
-                ${lockedCount} sibling${lockedCount > 1 ? 's' : ''} locked (won't be adjusted)
-            </div>
-        ` : ''}
+        ${lockedNote}
         ${validationMessage ? `
             <div class="validation-message ${validationClass}">
                 ${validationMessage}
@@ -1227,68 +1240,24 @@ function renderWeightHistory() {
 // =========================================================================
 
 /**
- * Calculate preview weights for all siblings based on the current adjustment
- * Respects locked weights during rebalancing
+ * The weights the sibling chart draws while a value is being edited.
+ *
+ * #740: only the subject being edited takes its new value. Every other
+ * sibling keeps its stored weight, because Apply (setExplicitWeight,
+ * updateRelativeWeight or updateSubjectNode) writes this subject alone and
+ * nothing redistributes a weight except the Rebalance siblings button
+ * (#447, #687). This used to spread the change across the unlocked siblings
+ * by the exam's "balancing algorithm", drawing a redistribution Apply never
+ * performed.
  * @returns {Map} Map of nodeId -> preview weight
  */
 function calculatePreviewWeights() {
     const siblings = WeightEditorState.siblings;
-    const nodeId = WeightEditorState.nodeId;
     const newWeight = WeightEditorState.currentWeight;
-    const originalWeight = WeightEditorState.originalWeight;
-    const algorithm = WeightEditorState.algorithm;
-    
     const previewWeights = new Map();
-    
-    // Start with current weights
     siblings.forEach(s => {
         previewWeights.set(s.id, s.isCurrent ? newWeight : s.weight);
     });
-    
-    // If no change, return current weights
-    const delta = newWeight - originalWeight;
-    if (Math.abs(delta) < 0.001) {
-        return previewWeights;
-    }
-    
-    // Get unlocked siblings (not the current node, and not locked)
-    const unlockedSiblings = siblings.filter(s => !s.isCurrent && !s.isLocked);
-    
-    if (unlockedSiblings.length === 0) {
-        // No unlocked siblings to adjust
-        return previewWeights;
-    }
-    
-    // Calculate distribution based on algorithm
-    const totalUnlockedWeight = unlockedSiblings.reduce((sum, s) => sum + s.weight, 0);
-    const adjustmentNeeded = -delta;
-    
-    if (algorithm === 'proportional') {
-        unlockedSiblings.forEach(s => {
-            if (totalUnlockedWeight > 0) {
-                const proportion = s.weight / totalUnlockedWeight;
-                const adjustment = adjustmentNeeded * proportion;
-                const newSiblingWeight = Math.max(0, s.weight + adjustment);
-                previewWeights.set(s.id, newSiblingWeight);
-            } else {
-                const evenAdjustment = adjustmentNeeded / unlockedSiblings.length;
-                previewWeights.set(s.id, Math.max(0, s.weight + evenAdjustment));
-            }
-        });
-    } else if (algorithm === 'even') {
-        const evenAdjustment = adjustmentNeeded / unlockedSiblings.length;
-        unlockedSiblings.forEach(s => {
-            const newSiblingWeight = Math.max(0, s.weight + evenAdjustment);
-            previewWeights.set(s.id, newSiblingWeight);
-        });
-    }
-    
-    // Round to precision
-    const precision = WeightEditorState.precision;
-    previewWeights.forEach((value, key) => {
-        previewWeights.set(key, Number(value.toFixed(precision)));
-    });
-    
     return previewWeights;
 }
 
@@ -1888,6 +1857,15 @@ async function applyWeightChange() {
         WeightEditorState.originalWeight = newWeight;
         WeightEditorState.isPreviewMode = false;
 
+        // #1117 Wave 4: the student set this weight, so the assistant's
+        // bubble on it goes (an edge weight, or the subject's own).
+        if (typeof treeMarksEdited === 'function') {
+            if (WeightEditorState.currentEdgeId) {
+                await treeMarksEdited('subject_edge', WeightEditorState.currentEdgeId, 'relative_weight');
+            }
+            await treeMarksEdited('subject', WeightEditorState.nodeId, 'exam_weight');
+        }
+
         // Invalidate cache for multi-dimensional exams
         if (typeof invalidateDimensionCache === 'function' && TreeState.usesDimensions && TreeState.currentDimensionId) {
             invalidateDimensionCache(TreeState.currentDimensionId);
@@ -1955,6 +1933,10 @@ async function applyWeightRangeChange() {
         WeightEditorState.originalWeightHigh = newHigh;
         WeightEditorState.originalWeight = newLow;
         WeightEditorState.isPreviewMode = false;
+        // #1117 Wave 4: the student's range replaces the assistant's.
+        if (typeof treeMarksEdited === 'function') {
+            await treeMarksEdited('subject', WeightEditorState.nodeId, 'exam_weight');
+        }
 
         // Invalidate cache for multi-dimensional exams
         if (typeof invalidateDimensionCache === 'function' && TreeState.usesDimensions && TreeState.currentDimensionId) {
@@ -2037,17 +2019,6 @@ function getWeightModeLabel(mode) {
         case 'official_fixed': return 'Official Fixed';
         case 'user_defined': return 'User Defined';
         default: return mode;
-    }
-}
-
-function getAlgorithmDescription(algorithm) {
-    switch (algorithm) {
-        case 'proportional':
-            return 'Changes distributed by current weight ratio';
-        case 'even':
-            return 'Changes distributed equally';
-        default:
-            return '';
     }
 }
 

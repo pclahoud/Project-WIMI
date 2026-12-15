@@ -1,7 +1,8 @@
 """A page that can hide behind a modal must be known to be at risk (#420).
 
 `aria-modal="true"` does nothing on QtWebEngine 6.9.2 / Chromium 130, measured
-four ways in `modal_dialog.js`'s own header. What makes a dialog modal here is
+four ways in `modal_dialog.js`'s own header (re-measured on Chromium 140
+in #993, 2026-11-12: still not honoured). What makes a dialog modal here is
 that helper's walk from the surface to `<body>`, writing `aria-hidden` on each
 sibling along the path.
 
@@ -71,6 +72,14 @@ KNOWN_AT_RISK = {
     # aria-hidden attributes. The section ships hidden, so the region exists
     # only on a computer with Anki switched on.
     "entry_detail.html",
+    # #1095: the assistant panel's step-limit dialog, beside the transcript's
+    # role="log" and the status line's role="status". Measured by
+    # tests/wimi_test/scenarios/test_assistant_panel_step_limit_dialog.py,
+    # opened by its real invoker (a turn reaching its step limit, which moves
+    # focus into it): fewer nodes exposed open than closed over the same
+    # transcript, the header's buttons unreachable, and modal_dialog.js
+    # holding aria-hidden attributes.
+    "assistant.html",
 }
 
 

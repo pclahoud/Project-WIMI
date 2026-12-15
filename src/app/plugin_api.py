@@ -164,7 +164,8 @@ class PluginAPI:
         return self._db.get_study_streak(exam_context_id=exam_id)
 
     def get_sources(self, exam_context_name: str = '') -> list:
-        """Get question sources."""
+        """Get question sources: every bank, or the banks listed on the exam
+        of that name (#989; the name is resolved to its id)."""
         sources = self._db.get_question_sources(
             exam_context=exam_context_name or None
         )
@@ -187,9 +188,18 @@ class PluginAPI:
         return self._model_to_dict(entry)
 
     def create_session(self, data: dict) -> dict:
-        """Create a review session. Requires 'write:sessions'."""
+        """Create a review session. Requires 'write:sessions'.
+
+        The session is a new one (#831 Wave 2, owner): it counts its
+        questions from the entries logged in it, right and wrong, as one
+        started on Session setup does. ``total_questions`` and
+        ``total_incorrect`` are ignored if given.
+        """
         self._require('write:sessions')
-        session = self._db.create_review_session(**data)
+        data = {k: v for k, v in dict(data).items()
+                if k not in ('total_questions', 'total_incorrect', 'totals_source')}
+        session = self._db.create_review_session(
+            total_questions=None, total_incorrect=None, totals_source='logged', **data)
         return self._model_to_dict(session)
 
     def add_note(self, entry_id: int, data: dict) -> dict:

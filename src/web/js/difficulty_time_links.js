@@ -38,6 +38,9 @@
         }
         var scope = payload.scope || {};
         var params = { exam: String(scope.exam_context_id) };
+        // #831 Wave 2: the card's Include correct answers switch, always
+        // sent, so the browser's remembered Result filter cannot move it.
+        params.is_correct = scope.include_correct ? 'all' : '0';
         if (scope.subject_id !== null && scope.subject_id !== undefined) {
             params.counted_subject = String(scope.subject_id);
             if (scope.primary_parent_id !== null && scope.primary_parent_id !== undefined) {

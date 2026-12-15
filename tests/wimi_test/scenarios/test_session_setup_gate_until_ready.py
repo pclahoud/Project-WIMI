@@ -73,20 +73,15 @@ from _helpers.w114_form_ready import (
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
-PAGE_RENDERED = "(() => !!document.getElementById('session-total-questions'))()"
+# The question counts this probe typed into are gone (#831 Wave 2: a new
+# session counts its entries), so it types into the session name, the one
+# free-text field left on the form.
+PAGE_RENDERED = "(() => !!document.getElementById('session-name'))()"
 DATE_VALUE = "document.getElementById('session-date').value"
-QUESTIONS_VALUE = "document.getElementById('session-total-questions').value"
-INCORRECT_VALUE = "document.getElementById('session-total-incorrect').value"
+NAME_VALUE = "document.getElementById('session-name').value"
 ACTIVE_ID = (
     "(() => document.activeElement ? document.activeElement.id"
     " || document.activeElement.tagName : null)()"
-)
-# `validateForm()` ran and found incorrect > total. This is the observable
-# proof that a real keystroke reached a bound handler, and it needs no
-# question source: the error branch is reached from the two counts alone.
-FORM_ERROR_SHOWN = (
-    "(() => { const c = document.getElementById('form-error');"
-    " return !!c && !c.classList.contains('hidden'); })()"
 )
 
 HOLDING = "Preparing the session form"
@@ -135,7 +130,8 @@ DATE_IS_TODAY = (
 
 def _seed(db) -> int:
     exam = db.create_exam_context(exam_name="W120 Exam", exam_description="")
-    db.create_question_source(source_name="W120 Bank")
+    # #989: a bank with no exam is listed on none, so it is listed here.
+    db.create_question_source(source_name="W120 Bank", exam_ids=[exam.id])
     db.conn.commit()
     return exam.id
 
@@ -161,14 +157,10 @@ def test_the_form_refuses_input_rather_than_swallowing_and_reverting_it(
     date_focus_during = wimi_page.eval_js(ACTIVE_ID)
     assert_still_gated(wimi_page, "after clicking the date field")
 
-    real_click(wimi_page, centre_of(wimi_page, "#session-total-questions"))
-    real_type(wimi_page, "5")
-    real_click(wimi_page, centre_of(wimi_page, "#session-total-incorrect"))
-    real_type(wimi_page, "9")
-    questions_during = wimi_page.eval_js(QUESTIONS_VALUE)
-    incorrect_during = wimi_page.eval_js(INCORRECT_VALUE)
-    error_during = wimi_page.eval_js(FORM_ERROR_SHOWN)
-    assert_still_gated(wimi_page, "after typing both question counts")
+    real_click(wimi_page, centre_of(wimi_page, "#session-name"))
+    real_type(wimi_page, "Block 5")
+    name_during = wimi_page.eval_js(NAME_VALUE)
+    assert_still_gated(wimi_page, "after typing a session name")
 
     # ---- Assert: refused, not swallowed -----------------------------------
     assert date_focus_during != "session-date", (
@@ -176,18 +168,11 @@ def test_the_form_refuses_input_rather_than_swallowing_and_reverting_it(
         f"{date_focus_during!r}). A date chosen there is overwritten by the "
         f"unconditional `value = getTodayDateString()` later in the chain "
         f"(#120)")
-    assert questions_during == "", (
-        f"'5' typed during load landed in Total Questions "
-        f"(value={questions_during!r}). The `input` handler is not bound "
-        f"until initializeFormValidation() at the very end of the chain, so "
-        f"the keystroke is swallowed and Start stays disabled on a form that "
-        f"looks complete (#120)")
-    assert incorrect_during == "", (
-        f"'9' typed during load landed in Questions Incorrect "
-        f"(value={incorrect_during!r})")
-    assert error_during is False, (
-        "the validation error appeared during load, which means the handlers "
-        "were already bound and this run is measuring the wrong state")
+    assert name_during == "", (
+        f"'Block 5' typed during load landed in Session Name "
+        f"(value={name_during!r}). The form's handlers are not bound until "
+        f"the very end of the chain, so input in this window is swallowed "
+        f"(#120)")
 
     # ---- Assert: the date default is already in place while gated ---------
     # This is what makes the gate sufficient for the reverted date: the
@@ -208,12 +193,9 @@ def test_the_form_refuses_input_rather_than_swallowing_and_reverting_it(
     real_click(wimi_page, centre_of(wimi_page, "#session-date"))
     date_focus_after = wimi_page.eval_js(ACTIVE_ID)
 
-    real_click(wimi_page, centre_of(wimi_page, "#session-total-questions"))
-    real_type(wimi_page, "5")
-    real_click(wimi_page, centre_of(wimi_page, "#session-total-incorrect"))
-    real_type(wimi_page, "9")
-    questions_after = wimi_page.eval_js(QUESTIONS_VALUE)
-    error_after = poll(wimi_page, FORM_ERROR_SHOWN, timeout_ms=5000)
+    real_click(wimi_page, centre_of(wimi_page, "#session-name"))
+    real_type(wimi_page, "Block 5")
+    name_after = wimi_page.eval_js(NAME_VALUE)
 
     # ---- Assert: cleared, as explicitly as it was blocked -----------------
     assert is_gated(wimi_page) is False, (
@@ -229,12 +211,8 @@ def test_the_form_refuses_input_rather_than_swallowing_and_reverting_it(
         f"a real click did not focus the date field after handover "
         f"(activeElement={date_focus_after!r}) -- the gate never lifted for "
         f"input, and a student still cannot back-date a session")
-    assert questions_after == "5", (
-        f"typing did not work after handover (value={questions_after!r})")
-    assert error_after is True, (
-        "9 incorrect of 5 questions did not raise the validation error after "
-        "handover, so real keystrokes are still not reaching validateForm() "
-        "-- which is #120's 'the form gets stuck' with the gate on top")
+    assert name_after == "Block 5", (
+        f"typing did not work after handover (value={name_after!r})")
 
 
 @pytest.mark.slow

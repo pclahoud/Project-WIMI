@@ -13,7 +13,7 @@ would read *Note updated* and the row would still hold NULL tags.
 
 Two edits of one untagged free note, in order:
 
-1. **Subjects… -> tick -> Save changes**, text untouched: the row's
+1. **Subjects… -> check -> Save changes**, text untouched: the row's
    ``linked_subject_ids`` is the subject, the list row's chips name it, and
    ``+ Add existing`` on the open entry (tagged with that subject) counts it.
 2. **Text only -> Save changes**, tags left as they are: the text is written
@@ -33,6 +33,7 @@ from _helpers.quick_note import (
     wait_dialog_open,
 )
 from _helpers.w114_form_ready import poll
+from _helpers.entry_header import press_header_action
 
 TEXT = "QNT a wide QRS with peaked T waves is hyperkalemia"
 EDITED = "QNT a wide QRS with peaked T waves is hyperkalemia until proven otherwise"
@@ -90,14 +91,14 @@ def test_an_edit_under_your_notes_writes_the_new_tags_and_a_text_edit_keeps_them
     assert wimi_page.eval_js(ADD_EXISTING_COUNT) == "", (
         "+ Add existing already counts something before the tag exists")
 
-    wimi_page.locator(testid="entry-form-quick-note-button").click()
+    press_header_action(wimi_page, "entry-form-quick-note-button")
     wait_dialog_open(wimi_page)
     wimi_page.locator(testid="quick-note-tab-list").click()
     assert poll(wimi_page, f"{ROW_COUNT} === 1", timeout_ms=10000), "the Your notes list never rendered"
     assert _row_chips(wimi_page, note_id) == ["General"], (
         f"the control is void: the untagged row does not read General: {_row_chips(wimi_page, note_id)!r}")
 
-    # ---- Act 1: Edit -> Subjects... -> tick -> Save changes ------------
+    # ---- Act 1: Edit -> Subjects... -> check -> Save changes ------------
     _open_edit(wimi_page, note_id)
     assert wimi_page.eval_js(
         "document.querySelector('[data-testid=\"quick-note-chip-general\"]') !== null"), (

@@ -428,43 +428,24 @@ class TestEntriesBySubjectPrimaryParent:
 
         assert [e.id for e in via_c] == [entry_id]
 
-    def test_graph_answer_is_not_preferred_over_sqlite(self, user_db, monkeypatch):
-        """The graph-first shortcut must stay removed.
+    def test_an_entry_above_the_subject_is_not_returned(self, user_db):
+        """The SQL answer for C's subtree holds D's entry and not A's.
 
-        ``_graph_get_entries_for_subject`` resolves ``HAS_CHILD`` edges that
-        ``_etl_subjects`` builds from the legacy ``parent_id`` column, so it
-        cannot answer a polyhierarchy question — and the shortcut returned
-        its answer verbatim, skipping the §5.4 predicate entirely. Feed it a
-        deliberately wrong answer and require the SQL result instead.
+        This test used to feed a stubbed graph read a wrong answer (the
+        entry on A) and require SQLite's instead, guarding the removed
+        graph-first shortcut. The graph layer is gone (#1007 Wave 0), so
+        the stub is gone too; what remains is the live half -- an entry on
+        an ancestor is not inside the subject's subtree.
         """
         exam_id = _exam_context(user_db)
         session = _make_session(user_db, exam_id)
         a, b, c, d = _build_diamond(user_db)
         wanted = _log_entry(user_db, session, d)
-        decoy = _log_entry(user_db, session, a)
-
-        # `_graph_read_ready` is a read-only property that is True on a real
-        # profile DB with the graph library installed, which is exactly why
-        # the shortcut fired in production. It is False wherever that library
-        # is absent (CI, any fresh venv), which would let this test pass
-        # vacuously -- so force it True on the class for this test rather
-        # than require it from the environment. The decoy below is what a
-        # reintroduced shortcut would return, in any environment.
-        monkeypatch.setattr(
-            type(user_db), '_graph_read_ready', property(lambda self: True)
-        )
-        monkeypatch.setattr(
-            user_db,
-            '_graph_get_entries_for_subject',
-            lambda *args, **kwargs: [decoy],
-            raising=False,
-        )
+        _log_entry(user_db, session, a)
 
         via_c = user_db.get_entries_by_subject(c, include_children=True)
 
-        assert [e.id for e in via_c] == [wanted], (
-            "SQLite is authoritative; the graph read must not be consulted"
-        )
+        assert [e.id for e in via_c] == [wanted]
 
     def test_exam_context_scoping_is_opt_in(self, user_db):
         """New optional arg; default keeps the old unscoped behaviour."""

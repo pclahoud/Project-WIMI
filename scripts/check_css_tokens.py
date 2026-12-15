@@ -280,8 +280,8 @@ def location(path: PurePath, root: PurePath, line: int) -> str:
 
     A gate's reported location is a repo-relative identifier, not a path to
     open, so it must read the same on every host (#621). ``str(path)`` would
-    render backslashes on Windows; ``check_relations_runtime_imports.py``
-    already uses ``as_posix()`` for the same reason.
+    render backslashes on Windows. (``check_relations_runtime_imports.py``
+    used ``as_posix()`` for the same reason until #1007 Wave 3 retired it.)
     """
     return f"{path.relative_to(root).as_posix()}:{line}"
 

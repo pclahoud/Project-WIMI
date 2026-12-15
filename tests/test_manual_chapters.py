@@ -587,7 +587,8 @@ def test_the_renderer_declares_what_the_pages_call():
     # looks like it checks a definition plus a call; it does not, because the
     # module comment above names the function twice in prose, so the count is
     # already 2 with no call anywhere. Same mutant as the one recorded in
-    # `test_efficiency_score_is_disabled.py`.
+    # `test_efficiency_score_is_disabled.py` (#146; deleted when the score was
+    # retired, so see its history).
     assert "var lines = helpStripComments(" in source, (
         "helpStripComments is defined and renderHelpMarkdown no longer calls "
         "it. Every <!-- tour --> block in docs/manual/ would then render as a "

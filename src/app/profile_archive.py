@@ -390,7 +390,7 @@ def _reject_path_traversal(names) -> None:
 
 
 def _remove_db_artifacts(db_path: Path) -> None:
-    """Remove a user DB file and its WAL/SHM/graph side files (best-effort).
+    """Remove a user DB file and its WAL/SHM side files and any old graph sibling (best-effort).
 
     Best-effort means *it does not raise*; it does not mean it says
     nothing. Each branch below used to be a bare ``except OSError: pass``,
@@ -424,7 +424,10 @@ def _remove_db_artifacts(db_path: Path) -> None:
                 f"Could not remove {candidate}: {exc}. A failed profile "
                 f"operation has left this file behind."
             )
-    # Optional LadybugDB sibling (file or directory) — see GraphMixin.
+    # A LadybugDB sibling (file or directory). WIMI no longer creates one --
+    # the graph layer was removed in #1007 Wave 0 -- but builds before that
+    # did, and the file can still sit beside a profile on a real disk. So a
+    # profile's removal still takes it, best-effort like the rest.
     graph_path = db_path.with_suffix('.lbdb')
     try:
         if graph_path.is_dir():

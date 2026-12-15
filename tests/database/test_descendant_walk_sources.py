@@ -3,11 +3,16 @@
 ``_get_descendant_node_ids`` and ``_build_subject_path``
 (``src/database/domains/_base.py``) used to consult the LadybugDB graph
 first and return its answer whenever the node existed there. The graph's
-``HAS_CHILD`` edges are built by ``GraphMixin._etl_subjects`` exclusively
-from ``subject_nodes.parent_id`` — the legacy single-parent column the
-polyhierarchy migration deprecated — and ``EdgesMixin`` performs no graph
+``HAS_CHILD`` edges were built by its ETL exclusively from
+``subject_nodes.parent_id`` — the legacy single-parent column the
+polyhierarchy migration deprecated — and ``EdgesMixin`` performed no graph
 dual-write at all. A second parent added via ``add_edge`` therefore never
 reached the graph.
+
+The graph layer itself was removed in #1007 Wave 0 (2026-11-15), and with it
+the two tests here that pinned the graph's disagreeing answer (they could
+only ever skip, since ``real_ladybug`` is installed nowhere). The tests left
+pin SQLite's answer, which is the behaviour that matters.
 
 The failure mode was not "slightly stale", it was *silent and total*:
 ``create_subject_node`` dual-writes the **node**, so the graph knew the
@@ -114,16 +119,6 @@ def _exam_context_id(user_db):
     return cursor.lastrowid
 
 
-def _graph_is_live(user_db):
-    """Whether the graph read path is actually available in this env.
-
-    ``real_ladybug`` is an optional dependency. When it is absent the
-    defect could not have triggered, so the divergence tests below have
-    no teeth and say so rather than passing vacuously.
-    """
-    return bool(getattr(user_db, '_graph_read_ready', False))
-
-
 # ------------------------------------------------- the defect, head-on
 
 
@@ -154,43 +149,6 @@ def test_descendant_walk_still_finds_child_via_legacy_parent(edge_only_dag, user
     assert user_db._get_descendant_node_ids(legacy_parent) == [shared_child]
 
 
-@pytest.mark.skipif(
-    "not __import__('importlib').util.find_spec('real_ladybug')",
-    reason="real_ladybug not installed — the graph read path cannot fire, "
-           "so there is no divergence to observe",
-)
-def test_graph_and_sqlite_disagree_and_sqlite_wins(edge_only_dag, user_db):
-    """Pin the divergence itself, so the test cannot quietly lose teeth.
-
-    If someone rebuilds the ETL on ``subject_edges`` (or adds graph
-    dual-writes to ``EdgesMixin``) the two sources will agree and this
-    test stops being meaningful — at which point restoring the
-    graph-first shortcut becomes a legitimate option. Until then, the
-    disagreement is the reason the shortcut is gone, and asserting on it
-    documents the precondition that the removal depends on.
-    """
-    legacy_parent, edge_only_parent, shared_child = edge_only_dag
-
-    if not _graph_is_live(user_db):
-        pytest.skip("graph present but not read-ready in this environment")
-
-    # Precondition: the graph knows the node (this is what let the old
-    # shortcut fire) but does not know the edge.
-    assert user_db._graph_get_subject_node(edge_only_parent), (
-        "Precondition broken: the graph no longer knows EdgeOnlyParent, so "
-        "the graph-first shortcut could not have fired. Re-derive this test."
-    )
-    graph_answer = user_db._graph_get_descendant_ids(edge_only_parent)
-    assert shared_child not in graph_answer, (
-        "The graph now knows the edge-only relationship. If _etl_subjects "
-        "was rebuilt on subject_edges, or EdgesMixin gained a graph "
-        "dual-write, update _base.py's comments and this test together."
-    )
-
-    # And the helper ignores it.
-    assert shared_child in user_db._get_descendant_node_ids(edge_only_parent)
-
-
 # ------------------------------------------- the same defect in the path builder
 
 
@@ -211,27 +169,6 @@ def test_subject_path_uses_primary_edge_not_graph(user_db):
     assert user_db._build_subject_path(orphan) == "Adopter > Orphan", (
         "Path builder fell back to the graph's parent_id-derived "
         "hierarchy and lost the edge-only parent."
-    )
-
-
-@pytest.mark.skipif(
-    "not __import__('importlib').util.find_spec('real_ladybug')",
-    reason="real_ladybug not installed — the graph read path cannot fire",
-)
-def test_graph_path_would_have_been_wrong(user_db):
-    """Companion to the above: show the graph's answer is the wrong one,
-    so the path assertion is not passing by coincidence."""
-    adopter = _node(user_db, "Adopter")
-    orphan = _node(user_db, "Orphan")
-    user_db.add_edge(adopter, orphan, is_primary=True)
-
-    if not _graph_is_live(user_db):
-        pytest.skip("graph present but not read-ready in this environment")
-
-    assert user_db._graph_get_subject_node(orphan), "precondition: node in graph"
-    assert user_db._graph_build_subject_path(orphan) != "Adopter > Orphan", (
-        "The graph now agrees with the primary-edge walk — see the note in "
-        "test_graph_and_sqlite_disagree_and_sqlite_wins."
     )
 
 

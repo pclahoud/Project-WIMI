@@ -30,7 +30,12 @@ const ImportExportState = {
     // `mergePlanToken` guards against a second file being chosen while
     // the first plan is still in flight.
     mergePlan: null,
-    mergePlanToken: 0
+    mergePlanToken: 0,
+    // #1159 decision 3: the student's answer for each level conflict in the
+    // current plan, keyed by subject id ('keep' or 'file'), and the page of
+    // conflict rows on screen. Reset whenever a new plan lands.
+    levelAnswers: {},
+    levelConflictPage: 0
 };
 
 // =========================================================================
@@ -760,7 +765,19 @@ function validateImportData(data) {
                 });
             } else {
                 node.aliases.forEach((alias, j) => {
-                    if (!alias.name || typeof alias.name !== 'string') {
+                    // A bare string is accepted as the alias's name (#1042).
+                    if (typeof alias === 'string') {
+                        if (!alias.trim()) {
+                            warnings.push({
+                                type: 'field',
+                                message: `Alias is blank, will be skipped`,
+                                path: `${path}.aliases[${j}]`,
+                                severity: 'warning'
+                            });
+                        }
+                        return;
+                    }
+                    if (!alias || !alias.name || typeof alias.name !== 'string') {
                         warnings.push({
                             type: 'field',
                             message: `Alias missing "name", will be skipped`,
@@ -999,6 +1016,8 @@ async function loadImportMergePlan() {
 
     const token = ++ImportExportState.mergePlanToken;
     ImportExportState.mergePlan = null;
+    ImportExportState.levelAnswers = {};
+    ImportExportState.levelConflictPage = 0;
     container.innerHTML =
         '<div class="import-plan-pending">Working out what this file changes…</div>';
 
@@ -1009,6 +1028,8 @@ async function loadImportMergePlan() {
         if (token !== ImportExportState.mergePlanToken) return;
         ImportExportState.mergePlan = plan;
         container.innerHTML = renderImportMergePlan(plan);
+        mountImportLevelConflicts(container, plan);
+        updateImportConfirmState();
     } catch (error) {
         if (token !== ImportExportState.mergePlanToken) return;
         console.error('Import preview failed:', error);
@@ -1249,6 +1270,259 @@ function renderWholeExamAxisTable(plan) {
     `;
 }
 
+/**
+ * The level names this file adds to the exam's level list (#1159).
+ *
+ * Owner's decision 1: an outline's levels that the list does not have are
+ * added to it, in the order they appear, so "one level deeper" always
+ * exists. `levels` is the planner's `{order, added, ignored_pairs, refused}`,
+ * once per plan (a whole-exam file merges every axis into one list). A
+ * file using only listed names adds nothing, and this draws nothing.
+ */
+function renderImportLevelNotes(levels) {
+    if (!levels) return '';
+    const esc = s => WimiEscape.html(String(s));
+    let notes = '';
+    const added = levels.added || [];
+    if (added.length) {
+        const items = added.map(item => {
+            const where = item.after
+                ? ` (after ${esc(item.after)})`
+                : (item.before ? ` (before ${esc(item.before)})` : '');
+            return `<strong>${esc(item.name)}</strong>${where}`;
+        }).join(', ');
+        notes += `
+            <div class="import-plan-note import-plan-levels">
+                <span class="info-icon">ℹ️</span>
+                <span>Levels added to this exam's list: ${items}.</span>
+            </div>
+        `;
+    }
+    for (const pair of (levels.ignored_pairs || [])) {
+        const times = pair.count === 1 ? 'once' : `${pair.count} times`;
+        notes += `
+            <div class="import-plan-note import-plan-levels">
+                <span class="info-icon">ℹ️</span>
+                <span>The file puts <strong>${esc(pair.child)}</strong> under
+                <strong>${esc(pair.parent)}</strong> ${times}, which goes against
+                the order of this exam's levels. That order is kept.</span>
+            </div>
+        `;
+    }
+    for (const item of (levels.refused || [])) {
+        notes += `
+            <div class="import-plan-note warning import-plan-levels">
+                <span class="info-icon">⚠️</span>
+                <span>The level <strong>${esc(item.name)}</strong> is not added
+                to this exam's list: ${esc(item.reason)} Its subjects still
+                import with it.</span>
+            </div>
+        `;
+    }
+    return notes;
+}
+
+// =========================================================================
+// Level conflicts (#1159 decision 3)
+// =========================================================================
+
+//: Conflict rows drawn per page. Every conflict must be answered before
+//: Import, so the payload carries them all and the modal pages the rows,
+//: rather than capping the list and leaving answers it cannot ask for.
+const LEVEL_CONFLICT_PAGE_SIZE = 200;
+
+function importLevelConflicts(plan) {
+    return (plan && Array.isArray(plan.level_conflicts)) ? plan.level_conflicts : [];
+}
+
+/** How many of the plan's conflicts have an answer. */
+function importLevelConflictsAnswered(plan) {
+    const answers = ImportExportState.levelAnswers || {};
+    return importLevelConflicts(plan)
+        .filter(c => answers[c.subject_id] === 'keep' || answers[c.subject_id] === 'file')
+        .length;
+}
+
+/**
+ * Import stays disabled until every level conflict has an answer. The
+ * import itself refuses an unanswered conflict too; this only stops the
+ * student pressing a button that cannot work.
+ */
+function updateImportConfirmState() {
+    const button = document.getElementById('import-confirm-btn');
+    if (!button || ImportExportState.isProcessing) return;
+    const conflicts = importLevelConflicts(ImportExportState.mergePlan);
+    const waiting = conflicts.length - importLevelConflictsAnswered(ImportExportState.mergePlan);
+    button.disabled = waiting > 0;
+    const hint = document.getElementById('import-level-conflicts-status');
+    if (hint) {
+        hint.textContent = waiting > 0
+            ? `${conflicts.length - waiting} of ${conflicts.length} answered. `
+              + 'Answer every subject to import.'
+            : `All ${conflicts.length} answered.`;
+    }
+}
+
+/**
+ * The Level conflicts section: one row per matched subject whose level the
+ * file only implies by position and which differs from the level it has
+ * now (owner, #1159 decision 3: "Bring it up as a conflict for
+ * users/agents to address"). Each row offers keep or take; Keep all and
+ * Take all answer every row at once, the rows on other pages included.
+ *
+ * Built from nodes, never markup: names, paths and level names are the
+ * file's text and the student's.
+ */
+function mountImportLevelConflicts(container, plan) {
+    const conflicts = importLevelConflicts(plan);
+    if (!conflicts.length) return;
+
+    const section = document.createElement('section');
+    section.className = 'import-plan-note warning import-level-conflicts';
+    section.id = 'import-level-conflicts';
+    section.setAttribute('aria-labelledby', 'import-level-conflicts-title');
+
+    const body = document.createElement('div');
+    body.className = 'import-level-conflicts-body';
+    section.appendChild(body);
+
+    const title = document.createElement('h5');
+    title.id = 'import-level-conflicts-title';
+    title.className = 'import-level-conflicts-title';
+    title.textContent = 'Level conflicts';
+    body.appendChild(title);
+
+    const intro = document.createElement('p');
+    const n = conflicts.length;
+    intro.textContent = (n === 1
+        ? '1 subject you already have is at a different level from the one '
+          + 'this file gives it by its position. '
+        : `${n} subjects you already have are at different levels from the `
+          + 'ones this file gives them by their position. ')
+        + 'The file does not name these levels, so WIMI does not choose: keep '
+        + 'each subject\'s level, or take the file\'s.';
+    body.appendChild(intro);
+
+    const bulk = document.createElement('div');
+    bulk.className = 'import-level-conflicts-bulk';
+    const keepAll = document.createElement('button');
+    keepAll.type = 'button';
+    keepAll.className = 'btn btn-secondary btn-sm';
+    keepAll.dataset.testid = 'level-conflicts-keep-all';
+    keepAll.textContent = 'Keep all';
+    const takeAll = document.createElement('button');
+    takeAll.type = 'button';
+    takeAll.className = 'btn btn-secondary btn-sm';
+    takeAll.dataset.testid = 'level-conflicts-take-all';
+    takeAll.textContent = 'Take all from the file';
+    bulk.append(keepAll, takeAll);
+    body.appendChild(bulk);
+
+    const list = document.createElement('ul');
+    list.className = 'import-level-conflicts-list';
+    body.appendChild(list);
+
+    const pager = document.createElement('div');
+    pager.className = 'import-level-conflicts-pager';
+    body.appendChild(pager);
+
+    const status = document.createElement('p');
+    status.id = 'import-level-conflicts-status';
+    status.className = 'import-level-conflicts-status';
+    status.setAttribute('role', 'status');
+    body.appendChild(status);
+
+    const answerAll = (value) => {
+        conflicts.forEach(c => { ImportExportState.levelAnswers[c.subject_id] = value; });
+        drawPage();
+        updateImportConfirmState();
+    };
+    keepAll.addEventListener('click', () => answerAll('keep'));
+    takeAll.addEventListener('click', () => answerAll('file'));
+
+    function choice(conflict, value, label) {
+        const wrap = document.createElement('label');
+        wrap.className = 'import-level-conflict-choice';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = `import-level-conflict-${conflict.subject_id}`;
+        radio.value = value;
+        radio.dataset.testid = `level-conflict-${value}-${conflict.subject_id}`;
+        radio.checked = ImportExportState.levelAnswers[conflict.subject_id] === value;
+        radio.addEventListener('change', () => {
+            if (!radio.checked) return;
+            ImportExportState.levelAnswers[conflict.subject_id] = value;
+            updateImportConfirmState();
+        });
+        const text = document.createElement('span');
+        text.textContent = label;
+        wrap.append(radio, text);
+        return wrap;
+    }
+
+    function drawPage() {
+        const pages = Math.ceil(conflicts.length / LEVEL_CONFLICT_PAGE_SIZE);
+        const page = Math.min(ImportExportState.levelConflictPage, pages - 1);
+        const start = page * LEVEL_CONFLICT_PAGE_SIZE;
+        const shown = conflicts.slice(start, start + LEVEL_CONFLICT_PAGE_SIZE);
+        list.replaceChildren(...shown.map(conflict => {
+            const row = document.createElement('li');
+            row.className = 'import-level-conflict';
+            row.dataset.testid = 'level-conflict-row';
+            row.dataset.subjectId = String(conflict.subject_id);
+            const what = document.createElement('div');
+            what.className = 'import-level-conflict-subject';
+            const name = document.createElement('strong');
+            name.textContent = String(conflict.name);
+            what.appendChild(name);
+            const path = (conflict.path || []).slice(0, -1);
+            if (path.length || conflict.axis) {
+                const where = document.createElement('span');
+                where.className = 'import-level-conflict-path';
+                const parts = conflict.axis ? [String(conflict.axis), ...path] : path;
+                where.textContent = ` in ${parts.map(String).join(' › ')}`;
+                what.appendChild(where);
+            }
+            const group = document.createElement('div');
+            group.className = 'import-level-conflict-choices';
+            group.setAttribute('role', 'radiogroup');
+            group.setAttribute('aria-label', `Level of ${conflict.name}`);
+            group.append(
+                choice(conflict, 'keep', `Keep "${conflict.current}"`),
+                choice(conflict, 'file', `Take "${conflict.from_file}"`));
+            row.append(what, group);
+            return row;
+        }));
+        pager.replaceChildren();
+        if (pages > 1) {
+            const prev = document.createElement('button');
+            prev.type = 'button';
+            prev.className = 'btn btn-secondary btn-sm';
+            prev.textContent = 'Previous';
+            prev.disabled = page === 0;
+            prev.addEventListener('click', () => {
+                ImportExportState.levelConflictPage = page - 1;
+                drawPage();
+            });
+            const where = document.createElement('span');
+            where.textContent = `Showing ${start + 1}–${start + shown.length} of ${conflicts.length}`;
+            const next = document.createElement('button');
+            next.type = 'button';
+            next.className = 'btn btn-secondary btn-sm';
+            next.textContent = 'Next';
+            next.disabled = page >= pages - 1;
+            next.addEventListener('click', () => {
+                ImportExportState.levelConflictPage = page + 1;
+                drawPage();
+            });
+            pager.append(prev, where, next);
+        }
+    }
+
+    drawPage();
+    container.appendChild(section);
+}
+
 function renderImportMergePlan(plan) {
     const c = plan.counts || {};
     // `label` may be a plain string, or `[singular, plural]` where the count
@@ -1305,7 +1579,7 @@ function renderImportMergePlan(plan) {
             <div class="import-plan-note warning">
                 <span class="info-icon">⚠️</span>
                 <span>This file gives no <code>id</code> for its subjects, so a
-                subject you renamed in the file cannot be recognised as the same
+                subject you renamed in the file cannot be recognized as the same
                 subject: it will be <strong>removed and added back</strong>,
                 and anything attached to the old one stays with the old one.
                 Add an <code>id</code> to each subject to keep renames
@@ -1313,6 +1587,8 @@ function renderImportMergePlan(plan) {
             </div>
         `;
     }
+
+    notes += renderImportLevelNotes(plan.levels);
 
     if (c.kept_in_use) {
         // On a whole-exam plan the kept subjects live per axis, so reading
@@ -1623,6 +1899,12 @@ function updateImportModeInfo() {
 function hideImportPreviewModal() {
     document.getElementById('import-preview-modal')?.classList.remove('active');
     ImportExportState.pendingImport = null;
+    // A closed preview has no plan: the next one starts with no answers and
+    // an enabled Import until its own plan says otherwise (#1159).
+    ImportExportState.mergePlan = null;
+    ImportExportState.levelAnswers = {};
+    const confirmBtn = document.getElementById('import-confirm-btn');
+    if (confirmBtn && !ImportExportState.isProcessing) confirmBtn.disabled = false;
     // A tip about the scope notice would otherwise stay open over a closed
     // preview. The backdrop fades out with `visibility` on a transition, so
     // the notice still renders for that long and the tour cannot tell it is
@@ -1760,6 +2042,18 @@ async function executeImport() {
     }
     if (firstAxis.ask && firstAxis.choice === null) return;   // Go back
 
+    // #1159 decision 3: every level conflict needs the student's answer.
+    // The import refuses an unanswered one too; this says so without a
+    // round trip, and leaves the preview open to answer it.
+    const conflicts = importLevelConflicts(ImportExportState.mergePlan);
+    if (conflicts.length
+            && importLevelConflictsAnswered(ImportExportState.mergePlan) < conflicts.length) {
+        Toast.error('Import Failed', 'Nothing was imported. Choose, for each '
+            + 'subject under Level conflicts, whether to keep its level or '
+            + 'take the file\'s.');
+        return;
+    }
+
     try {
         ImportExportState.isProcessing = true;
 
@@ -1773,13 +2067,29 @@ async function executeImport() {
         // Issue #67: the same bytes the preview was planned from.
         const payload = buildImportPayload();
 
-        const result = firstAxis.ask
-            ? await api.importSubjectHierarchyWithChoice(
+        // The answers travel beside the file, never in it. Only an import
+        // that raised level conflicts needs the #1159 slot; the others keep
+        // the slots they always used.
+        let result;
+        if (conflicts.length) {
+            const levelAnswers = {};
+            conflicts.forEach(c => {
+                levelAnswers[c.subject_id] = ImportExportState.levelAnswers[c.subject_id];
+            });
+            result = await api.importSubjectHierarchyWithAnswers(
+                TreeState.examContextId, payload, {
+                    existing_subjects: firstAxis.ask ? firstAxis.choice : null,
+                    level_conflicts: levelAnswers
+                });
+        } else if (firstAxis.ask) {
+            result = await api.importSubjectHierarchyWithChoice(
                 TreeState.examContextId, payload, firstAxis.choice
-            )
-            : await api.importSubjectHierarchy(
+            );
+        } else {
+            result = await api.importSubjectHierarchy(
                 TreeState.examContextId, payload
             );
+        }
 
         // Success — report what happened, not how many lines the file
         // had. "Added 2,211 subjects" after a re-import that changed
@@ -1837,12 +2147,14 @@ async function executeImport() {
     } finally {
         ImportExportState.isProcessing = false;
         
-        // Restore button
+        // Restore button; it stays disabled while a level conflict is
+        // unanswered (#1159).
         const confirmBtn = document.getElementById('import-confirm-btn');
         if (confirmBtn) {
             confirmBtn.disabled = false;
             confirmBtn.textContent = 'Import';
         }
+        updateImportConfirmState();
     }
 }
 

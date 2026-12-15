@@ -43,6 +43,10 @@ const TreeState = {
     currentDimension: null,      // Currently selected dimension object
     dimensionHierarchies: {},    // Cache: dimensionId -> { rootNodes, flatNodes }
 
+    // #1117 Wave 4: edge id -> child id, from getEffectiveQuestionCounts, so
+    // an assistant's mark on an edge (a weight) is drawn on its subject.
+    edgeToChild: new Map(),
+
     // Search/filter
     searchQuery: '',
     searchMatchIds: new Set(),
@@ -54,103 +58,11 @@ const TreeState = {
 // Toast Notification System (reused from landing)
 // =========================================================================
 
-const Toast = {
-    container: null,
-    
-    init() {
-        if (!this.container) {
-            this.container = document.createElement('div');
-            this.container.className = 'toast-container';
-            this.container.style.cssText = `
-                position: fixed;
-                bottom: 24px;
-                right: 24px;
-                z-index: 9999;
-                display: flex;
-                flex-direction: column;
-                gap: 8px;
-            `;
-            document.body.appendChild(this.container);
-        }
-    },
-    
-    show(type, title, message, duration = 4000) {
-        this.init();
-        
-        const icons = { success: '✓', error: '✕', warning: '⚠', info: 'ℹ' };
-        const colorVars = {
-            success: 'var(--color-success, #10b981)',
-            error: 'var(--color-error, #ef4444)',
-            warning: 'var(--color-warning, #f59e0b)',
-            info: 'var(--color-info, #06b6d4)'
-        };
-
-        const toast = document.createElement('div');
-        toast.style.cssText = `
-            background: var(--bg-primary, white);
-            color: var(--text-primary, #111827);
-            border-radius: 8px;
-            padding: 12px 16px;
-            box-shadow: var(--shadow-lg, 0 10px 15px -3px rgba(0,0,0,0.1));
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            min-width: 280px;
-            border-left: 4px solid ${colorVars[type]};
-            transform: translateX(100%);
-            opacity: 0;
-            transition: all 0.2s ease;
-        `;
-
-        // Built from text nodes, not a template (#548). The messages carry
-        // subject names -- "Renamed to ...", and the importer's own warnings,
-        // which quote a FILE's subject names back -- so an innerHTML template
-        // here ran whatever markup a name held.
-        const icon = document.createElement('span');
-        icon.style.cssText = `color: ${colorVars[type]}; font-size: 1.25rem;`;
-        icon.textContent = icons[type];
-
-        const body = document.createElement('div');
-        body.style.flex = '1';
-        const titleEl = document.createElement('div');
-        titleEl.style.cssText = 'font-weight: 500; margin-bottom: 2px;';
-        titleEl.textContent = title;
-        body.appendChild(titleEl);
-        if (message) {
-            const messageEl = document.createElement('div');
-            messageEl.style.cssText = 'font-size: 0.875rem; color: var(--text-muted);';
-            messageEl.textContent = message;
-            body.appendChild(messageEl);
-        }
-
-        const close = document.createElement('button');
-        close.style.cssText = 'background: none; border: none; cursor: pointer; color: var(--text-muted); font-size: 1.25rem;';
-        close.textContent = '×';
-
-        toast.append(icon, body, close);
-
-        this.container.appendChild(toast);
-        
-        requestAnimationFrame(() => {
-            toast.style.transform = 'translateX(0)';
-            toast.style.opacity = '1';
-        });
-        
-        toast.querySelector('button').onclick = () => this.dismiss(toast);
-        if (duration > 0) setTimeout(() => this.dismiss(toast), duration);
-    },
-    
-    dismiss(toast) {
-        toast.style.transform = 'translateX(100%)';
-        toast.style.opacity = '0';
-        setTimeout(() => toast.remove(), 200);
-    },
-    
-    success(title, message) { this.show('success', title, message); },
-    error(title, message) { this.show('error', title, message); },
-    warning(title, message) { this.show('warning', title, message); },
-    info(title, message) { this.show('info', title, message); }
-};
+// Toasts are toast.js's (#417): one implementation, announced through a live
+// region that exists before the first toast. `Toast` is its window global and
+// takes the same calls this file's own copy did. tree.css paints the card,
+// which this file used to draw with inline styles.
+WimiToast.configure({ look: 'card' });
 
 // =========================================================================
 // Initialization
@@ -410,9 +322,9 @@ async function loadHierarchyLevels() {
  * ``extraLevelName`` is appended when a node already in the tree carries
  * a level name the exam's configured list does not have — an imported
  * outline that brought its own vocabulary (the in-app SAT example uses
- * Section / Domain / Skill), or a level renamed through
- * ``update_hierarchy_level`` without back-filling
- * ``subject_nodes.level_type``. Per the decision on #82, that name is
+ * Section / Domain / Skill). A level renamed in the exam wizard is NOT
+ * this case any more: since #449 a rename moves the exam's subjects at that
+ * level to the new name in the same transaction. Per the decision on #82, that name is
  * offered rather than silently replaced with one of the app's own.
  *
  * The appended option exists for this modal instance ONLY, because a
@@ -481,10 +393,11 @@ async function loadHierarchy() {
         // q_typical, which is the no-op degradation path.
         await enrichNodesWithQuestionCounts();
 
-        // Stage 7 — overlay per-parent feasibility status so renderNode
-        // can draw a warning dot on rows whose children's weights don't
-        // fit cleanly. Mirrored on the dimensional load path below.
-        await enrichNodesWithFeasibility();
+        // No feasibility overlay here, on either load path (#205). Stage 7
+        // called getAllFeasibilityReports on every load to stamp a status
+        // for a warning dot; #664 made every status 'ok' and removed the
+        // dot, so the whole-tree walk bought nothing. Mirrored in
+        // loadDimensionHierarchy below.
 
         renderTree();
         updateStats();
@@ -504,8 +417,27 @@ async function loadHierarchy() {
         // Mirrored from the dimension branch above -- see the note there.
         refreshArchivedPanel();
         refreshUnassignedPanel();   // #605
+        refreshTreeMarks();         // #1117 Wave 4, mirrored below
+        refreshLevelsBanner();      // #1159 Wave 3, mirrored below
     }
 }
+
+/*
+ * enrichNodesWithFeasibility is GONE (#205), and so is its call on both
+ * load paths. It called ``api.getAllFeasibilityReports`` on every tree
+ * load to stamp ``node.feasibility_status`` for the row's warning dot.
+ * #664 (owner 2026-10-10) removed that dot and made
+ * ``validate_hierarchy_feasibility`` report ``'ok'`` for every parent,
+ * and nothing read the stamp any more -- so each load paid a whole-tree
+ * walk to write a constant nobody looked at.
+ *
+ * The bridge slot ``getAllFeasibilityReports`` and its JS wrapper stay:
+ * deleting a registered slot is a breaking change, and the report's
+ * figures are still honest. Do NOT reintroduce a per-load call to it to
+ * draw a parent/child verdict -- #64 says that comparison has no meaning
+ * (see the decision point in ``hierarchy.py``).
+ * ``test_tree_load_does_not_walk_feasibility.py`` is the guard.
+ */
 
 /**
  * Stage 5 — overlay per-edge ``q_typical`` onto the loaded tree.
@@ -523,68 +455,6 @@ async function loadHierarchy() {
  * Failures are non-fatal — the tree still renders without the dual
  * unit display.
  */
-/**
- * Stage 7 — overlay per-parent feasibility status onto the loaded tree.
- *
- * Calls ``api.getAllFeasibilityReports`` and stamps
- * ``node.feasibility_status`` onto every node in the tree that is a
- * parent (i.e. appears as a key in the response).
- *
- * **NOTHING DRAWS A WARNING FROM THIS, AND NOTHING MAY (#664, owner
- * 2026-10-10).** The row used to carry a ⚠ whenever the status was not
- * ``'ok'``, titled "Children's weights exceed this parent's range"
- * (``'over'``), "Children's minimums don't fit in this parent's maximum"
- * (``'infeasible'``) or "Children's weights leave room under this parent"
- * (``'under'``). All three compared the children's summed weights with
- * their parent's, and #64 says that comparison has no meaning: a weight is
- * a share of the **whole exam** at any depth, never of the subject above
- * it. So the dot fired on correct published blueprints — Step 2 CK lists
- * Nutrition at 15–20% and Multisystem at 4–8% as siblings, so filing the
- * first under the second warned about two numbers copied off the document
- * — while ``docs/manual/20_weights.md`` told students "there is no such
- * check anywhere in the app, and nothing warns you". The manual was right
- * and this was the check.
- *
- * ``validate_hierarchy_feasibility`` now always reports ``'ok'``, so the
- * stamp is uniformly ``'ok'`` and this function has nothing to change on
- * screen. It is kept because the report's *figures* are still real and a
- * future caller may want them; see the decision point in ``hierarchy.py``
- * for what it would take to make a per-parent verdict meaningful again.
- *
- * Failures are non-fatal — the tree still renders, mirroring
- * ``enrichNodesWithQuestionCounts`` behavior.
- *
- * Must run on BOTH the non-dimensional and dimensional load paths per
- * the feedback memory in ``feedback_dimension_code_paths.md``.
- */
-async function enrichNodesWithFeasibility() {
-    try {
-        const response = await api.getAllFeasibilityReports(TreeState.examContextId);
-        const parents = response?.parents || {};
-        if (!parents || Object.keys(parents).length === 0) return;
-
-        const stamp = (nodes) => {
-            for (const node of nodes) {
-                // The bridge serializes parent_id keys as strings (JSON
-                // object keys must be strings); coerce on lookup.
-                const key = String(node.id);
-                if (Object.prototype.hasOwnProperty.call(parents, key)) {
-                    const rep = parents[key];
-                    node.feasibility_status = rep?.status || 'ok';
-                }
-                if (node.children && node.children.length > 0) {
-                    stamp(node.children);
-                }
-            }
-        };
-        stamp(TreeState.rootNodes);
-    } catch (error) {
-        // Pre-Stage-7 bridges and exam contexts without the length
-        // triple land here — skip silently. The chip still renders.
-        console.debug('enrichNodesWithFeasibility skipped:', error?.message || error);
-    }
-}
-
 async function enrichNodesWithQuestionCounts() {
     try {
         const counts = await api.getEffectiveQuestionCounts(TreeState.examContextId);
@@ -627,6 +497,12 @@ async function enrichNodesWithQuestionCounts() {
             }
             if (row.edge_id !== undefined && !edgeIdPerChild.has(row.child_id)) {
                 edgeIdPerChild.set(row.child_id, row.edge_id);
+            }
+            // #1117 Wave 4: EVERY edge to its child, so an assistant's
+            // weight on any edge finds its row (tree_marks.js). Kept across
+            // loads: an edge id names one child for good.
+            if (row.edge_id !== undefined && row.edge_id !== null) {
+                TreeState.edgeToChild.set(Number(row.edge_id), row.child_id);
             }
         }
 
@@ -816,8 +692,9 @@ function updateDimensionInfo(dimension) {
 
     if (badgeEl) {
         // `allow_multiple` states what is EXPECTED, not what is enforced
-        // (#209). Nothing blocks a second subject; the entry form reports an
-        // over-tagged dimension as a warning. Showing "Multi-select" when the
+        // (#209). Nothing blocks a second subject; the entry form's dimension
+        // notice (#442) names an over-tagged dimension, and a Required one an
+        // entry leaves empty, and the entry still saves. Showing "Multi-select" when the
         // flag is on and nothing when it is off implied the opposite -- that
         // off meant single-select -- while the live path has always permitted
         // any number of subjects per dimension.
@@ -825,10 +702,17 @@ function updateDimensionInfo(dimension) {
         if (dimension.is_required) badges.push('Required');
         badges.push(dimension.allow_multiple ? 'Multi-select' : 'One expected');
         badgeEl.textContent = badges.join(' • ') || 'Optional';
-        badgeEl.title = dimension.allow_multiple
+        // Every sentence here is something the entry form does (#442).
+        const titles = [];
+        if (dimension.is_required) {
+            titles.push('Required: the entry form notes an entry with no subject '
+                + 'from this dimension. The entry still saves.');
+        }
+        titles.push(dimension.allow_multiple
             ? 'More than one subject from this dimension is expected on an entry.'
-            : 'One subject from this dimension is expected. WIMI warns if an entry '
-              + 'carries more, it does not block saving.';
+            : 'One subject from this dimension is expected. The entry form notes an '
+              + 'entry that carries more. The entry still saves.');
+        badgeEl.title = titles.join(' ');
         badgeEl.className = `dimension-info-badge ${dimension.is_required ? '' : 'optional'}`;
     }
 
@@ -842,6 +726,7 @@ function updateDimensionInfo(dimension) {
 
     // Stats will be updated after hierarchy loads
     updateDimensionStats();
+    if (typeof TreeMarks !== 'undefined') TreeMarks.drawDimension();
 }
 
 /**
@@ -909,17 +794,10 @@ async function loadDimensionHierarchy(dimensionId) {
         // etc.) never see question counts on their chips.
         await enrichNodesWithQuestionCounts();
 
-        // Stage 7 — overlay per-parent feasibility status so renderNode
-        // can draw a warning dot on rows whose children's weights don't
-        // fit cleanly. Mirrors the non-dimensional path in
-        // ``loadHierarchy``; per ``feedback_dimension_code_paths.md``
-        // both paths must enrich symmetrically so dimensioned exams
-        // (the common case) see the same warning dots.
-        await enrichNodesWithFeasibility();
+        // No feasibility overlay, mirroring loadHierarchy (#205, #664).
 
-        // Cache the result. q_typical AND feasibility_status are
-        // stamped onto node objects before caching so a cache hit
-        // also serves the enriched data.
+        // Cache the result. q_typical is stamped onto node objects
+        // before caching so a cache hit also serves the enriched data.
         TreeState.dimensionHierarchies[dimensionId] = {
             rootNodes: TreeState.rootNodes,
             flatNodes: new Map(TreeState.flatNodes)
@@ -955,6 +833,11 @@ async function loadDimensionHierarchy(dimensionId) {
         // exam, and the refresh is idempotent.
         refreshUnassignedPanel();
         refreshArchivedPanel();
+        // #1117 Wave 4: the assistant's marks, for the same reasons and from
+        // the same place (mirrored in loadHierarchy's plain branch).
+        refreshTreeMarks();
+        // #1159 Wave 3: the Tidy levels banner, for the same reasons.
+        refreshLevelsBanner();
     }
 }
 
@@ -964,6 +847,23 @@ async function loadDimensionHierarchy(dimensionId) {
  */
 function invalidateDimensionCache(dimensionId) {
     delete TreeState.dimensionHierarchies[dimensionId];
+}
+
+/**
+ * The assistant's marks (#1117 Wave 4, tree_marks.js). Read again from BOTH
+ * load paths -- loadHierarchy's plain branch and loadDimensionHierarchy,
+ * the initial load on a dimensioned exam -- and never awaited, so a slow
+ * read never looks like a slow tree.
+ */
+function refreshTreeMarks() {
+    if (typeof TreeMarks === 'undefined') return;
+    TreeMarks.refresh().catch(err => console.warn('Could not read the assistant\'s marks:', err));
+}
+
+/** The student edited `field` of a subject or an edge: its bubble goes. */
+function treeMarksEdited(kind, id, field) {
+    if (typeof TreeMarks === 'undefined') return Promise.resolve();
+    return TreeMarks.edited(kind, id, field);
 }
 
 // =========================================================================
@@ -1002,6 +902,10 @@ function renderTree() {
     }
 
     if (focusedRowId !== null) focusTreeRow(focusedRowId);
+
+    // Every row was just replaced, bubbles included (#1117 Wave 4): draw
+    // them again from what the last load read.
+    if (typeof TreeMarks !== 'undefined') TreeMarks.drawRows();
 
     // Every row was just replaced, so an open tour tip points at a removed
     // node, and an expanded row may have brought a step's target on screen
@@ -1727,6 +1631,7 @@ function showNodeDetails(nodeId) {
     document.getElementById('detail-name').textContent = node.name;
     document.getElementById('detail-level').textContent = levelName;
     document.getElementById('edit-name').value = node.name;
+    renderEditLevel(node);   // #1159 Wave 3
 
     // Render the subtitle (level · parents · dimension on multi-dim).
     // Parent-count is filled in lazily when loadParentsForCurrentNode
@@ -1760,6 +1665,9 @@ function showNodeDetails(nodeId) {
     if (typeof initWeightEditor === 'function') {
         initWeightEditor(node, TreeState.examContext);
     }
+
+    // The assistant's bubbles for this subject's fields (#1117 Wave 4).
+    if (typeof TreeMarks !== 'undefined') TreeMarks.drawDetails();
 
     // The panel's own controls are on screen from here (#682). The weight
     // editor and the parent rows arrive later and re-start it themselves;
@@ -2087,6 +1995,7 @@ function buildAncestorPathFor(parentId) {
 async function switchPrimaryParentTo(childId, newParentId) {
     try {
         await api.setPrimaryParent(childId, newParentId);
+        await treeMarksEdited('subject', childId, 'parent');
         TreeState.parentsCache.delete(childId);
         await loadParentsForCurrentNode(childId);
         // The tree itself needs to re-render: the canonical primary
@@ -2191,6 +2100,7 @@ async function performRemoveParentEdge(childId, edgeId) {
         } else {
             await api.removeParent(edgeId);
         }
+        await treeMarksEdited('subject', childId, 'parent');
         TreeState.parentsCache.delete(childId);
         await loadParentsForCurrentNode(childId);
         await refreshHierarchyAndKeepSelection();
@@ -2394,6 +2304,7 @@ function renderParentPickerResults(results, emptyMessage, childId) {
 async function addParentEdgeFromPicker(childId, parentId) {
     try {
         await api.addParent(childId, parentId, false);
+        await treeMarksEdited('subject', childId, 'parent');
         TreeState.parentsCache.delete(childId);
         closeAddParentPicker();
         await loadParentsForCurrentNode(childId);
@@ -2463,56 +2374,16 @@ function getNodeLevelName(node, fallbackDepth) {
     return TreeState.hierarchyLevels[depth - 1]?.level_name || `Level ${depth}`;
 }
 
-/**
- * Where ``levelName`` sits in the exam's configured levels, or -1.
- *
- * The inverse of ``getNodeLevelName``: that turns a node into the level
- * name it stores, this turns a level name into its position in
- * ``TreeState.hierarchyLevels`` so the next one along can be found.
- * -1 means the name is not configured for this exam — see
- * ``suggestChildLevelName`` for what that means.
+/*
+ * The level a new child is pre-set to (#82) is no longer worked out here.
+ * ``suggestChildLevelName`` was a third copy of the rule, and since #1159 the
+ * rule reads data this page does not hold: which axes use which level, for
+ * decision 7's axis skip. ``showAddNodeModal`` awaits
+ * ``api.suggestChildLevel``, which is ``HierarchyMixin.derive_child_level_type``
+ * -- the same derivation a create without a level stores, so the modal and the
+ * stored row cannot disagree. It reads the parent's STORED ``level_type``,
+ * never its tree depth (a node in a polyhierarchy has no single depth).
  */
-function getLevelIndex(levelName) {
-    if (typeof levelName !== 'string' || !levelName.trim()) return -1;
-    const wanted = levelName.trim();
-    return TreeState.hierarchyLevels.findIndex(
-        level => level.level_name === wanted
-    );
-}
-
-/**
- * The level to pre-select for a new child of ``parentNode`` (issue #82).
- *
- * Reads the parent's **stored** ``level_type`` and takes the next
- * configured level along. It must not use ``getNodeLevel`` — that is
- * tree depth, and depth is both wrong and unsound here:
- *
- * - A parent stored as 'System' can sit at depth 2 (nothing forces the
- *   two to agree), and pre-#82 the modal suggested
- *   ``hierarchyLevels[2]`` = 'Topic', skipping 'Subsystem'. Most users
- *   accept the pre-filled default, so the wrong name was what landed in
- *   ``subject_nodes.level_type``. This is a WRITE path, which is why it
- *   was split out of #49's four display sites.
- * - In a polyhierarchy a node has no single depth. ``buildFlatNodeMap``
- *   sets ``_parent`` to "whichever appearance was visited last" and says
- *   so, making a depth-derived suggestion depend on flat-map traversal
- *   order. ``level_type`` is per node and has no such ambiguity.
- *
- * Two cases repeat the parent's own level rather than inventing one:
- * the bottom of the list (no next level exists), and a level name the
- * exam's configured list does not contain (there is no derivable "one
- * below Domain"). The caller passes the result to
- * ``renderLevelOptions`` so an unconfigured name is still selectable.
- * The same fall-throughs live in ``createSubjectNode``
- * (``src/app/bridge_domains/hierarchy.py``) for callers that omit the
- * field entirely; keep the two in step.
- */
-function suggestChildLevelName(parentNode) {
-    const parentLevelName = getNodeLevelName(parentNode);
-    const index = getLevelIndex(parentLevelName);
-    if (index === -1) return parentLevelName;
-    return TreeState.hierarchyLevels[index + 1]?.level_name || parentLevelName;
-}
 
 function renderSiblingsChart(node) {
     const chart = document.getElementById('siblings-chart');
@@ -2563,16 +2434,53 @@ function renderChildrenList(node) {
         return;
     }
     
-    list.innerHTML = node.children.map(child => {
-        const weight = formatWeightBand(nodeWeightBand(child));
-        return `
-            <div class="child-item" onclick="selectNode(${child.id}); toggleNode(${node.id}, true);">
-                <span class="child-icon">📄</span>
-                <span class="child-name">${WimiEscape.html(child.name)}</span>
-                <span class="child-weight">${weight}</span>
-            </div>
-        `;
-    }).join('');
+    // #304: each row is a real <button>, built from nodes and wired with a
+    // listener. It was `<div class="child-item" onclick="...">` with no role
+    // and no tabindex, so Tab skipped the whole list and a keyboard user
+    // could not open a child from here at all. Nothing is interpolated into
+    // markup or into an attribute handler (#578/#579): the ids are closed
+    // over and the name goes in as text.
+    list.replaceChildren(...node.children.map(child => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'child-item';
+        row.dataset.testid = `tree-child-item-${child.id}`;
+
+        const icon = document.createElement('span');
+        icon.className = 'child-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = '📄';
+
+        const name = document.createElement('span');
+        name.className = 'child-name';
+        name.textContent = child.name;
+
+        const weight = document.createElement('span');
+        weight.className = 'child-weight';
+        weight.textContent = formatWeightBand(nodeWeightBand(child));
+
+        row.append(icon, name, weight);
+        row.addEventListener('click',
+            () => openChildFromDetails(child.id, node.id));
+        return row;
+    }));
+}
+
+/**
+ * The Children list's action (#304): select the child, keep its parent open.
+ *
+ * Both calls re-render, so the button that was pressed is gone by the time
+ * they return and a keyboard user would be dropped on <body>. Put focus on
+ * the child's own tree row instead, which is where the selection now is --
+ * but only when focus was actually lost.
+ */
+function openChildFromDetails(childId, parentId) {
+    selectNode(childId);
+    toggleNode(parentId, true);
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected) {
+        focusTreeRow(childId);
+    }
 }
 
 // =========================================================================
@@ -2701,6 +2609,7 @@ async function finishInlineEdit(nodeId, newName) {
     try {
         await api.updateSubjectNode(nodeId, { name: newName.trim() });
         node.name = newName.trim();
+        await treeMarksEdited('subject', nodeId, 'name');
         Toast.success('Updated', `Renamed to "${newName.trim()}"`);
     } catch (error) {
         Toast.error('Error', error.message);
@@ -2737,9 +2646,13 @@ function cancelInlineEdit(nodeId, restoreFocus) {
 // =========================================================================
 
 let addNodeParentId = null;
+// Each open of the Add Subject modal takes a number; a level suggestion that
+// arrives after a newer open is dropped (#1159).
+let addNodeOpenToken = 0;
 
-function showAddNodeModal(parentId = null) {
+async function showAddNodeModal(parentId = null) {
     addNodeParentId = parentId;
+    const openToken = ++addNodeOpenToken;
 
     const modal = document.getElementById('node-modal');
     const title = document.getElementById('node-modal-title');
@@ -2801,11 +2714,24 @@ function showAddNodeModal(parentId = null) {
         title.textContent = `Add Child to "${parentNode.name}"`;
 
         // Set level to one below the parent's STORED level_type — never
-        // its tree depth (#82). ``suggestChildLevelName`` may return a
-        // name outside the configured list, which is why the dropdown is
-        // rebuilt with it before the value is assigned: a value that is
-        // not one of the options silently does not stick.
-        const suggestedLevel = suggestChildLevelName(parentNode);
+        // its tree depth (#82) — as the backend derives it (#1159, one
+        // derivation with the axis skip). It may be a name outside the
+        // configured list (an unlisted parent level repeats), which is why
+        // the dropdown is rebuilt with it before the value is assigned: a
+        // value that is not one of the options silently does not stick.
+        // The modal opens only after the answer, so nobody can save the
+        // old default in between; a newer open wins over a late answer.
+        let suggestedLevel = null;
+        try {
+            const answer = await api.suggestChildLevel(parentId);
+            suggestedLevel = answer && answer.level_type;
+        } catch (error) {
+            console.warn('suggestChildLevel failed; repeating the parent level', error);
+        }
+        if (openToken !== addNodeOpenToken) return;
+        // With no answer, the rule's own last resort: repeat the parent's
+        // stored level rather than invent one.
+        suggestedLevel = suggestedLevel || getNodeLevelName(parentNode);
         renderLevelOptions(suggestedLevel);
         levelSelect.value = suggestedLevel;
         levelSelect.setAttribute('data-tour-anchor', 'tree-add-child-level');
@@ -2960,13 +2886,14 @@ async function saveNewNode() {
             if (weightLow !== null) nodeData.exam_weight_low = weightLow;
             if (weightHigh !== null) nodeData.exam_weight_high = weightHigh;
             nodeData.weight_source = weightSource;
-            // Lock official weights
-            if (weightSource === 'official') {
-                nodeData.weight_locked = true;
-            }
         } else if (relativeWeight !== null) {
+            // #448: the source is the one the student picked, on every
+            // branch. 'derived' would claim WIMI computed a number the
+            // student typed. And 'official' locks nothing here or on the
+            // range branch above (owner, 2026-11-11): it records that the
+            // weight came from the blueprint. Locking is its own action.
             nodeData.relative_weight = relativeWeight;
-            nodeData.weight_source = 'derived';
+            nodeData.weight_source = weightSource;
         } else if (simpleWeight !== null && simpleWeight > 0) {
             nodeData.exam_weight_low = simpleWeight;
             nodeData.exam_weight_high = simpleWeight;
@@ -3654,36 +3581,6 @@ function previewWeightChange(newWeight) {
     // For now, just update the visual
 }
 
-async function applyWeight() {
-    if (TreeState.selectedNodeId === null) return;
-    
-    const newWeight = parseFloat(document.getElementById('weight-value').value) || 0;
-    
-    if (newWeight === TreeState.originalWeight) {
-        Toast.info('No Change', 'Weight value is unchanged');
-        return;
-    }
-    
-    try {
-        await api.updateSubjectNodeWeight(
-            TreeState.selectedNodeId,
-            newWeight,
-            'Manual adjustment',
-            ''
-        );
-        
-        Toast.success('Updated', `Weight set to ${newWeight.toFixed(1)}%`);
-        TreeState.originalWeight = newWeight;
-        
-        // Reload to get updated sibling weights
-        await loadHierarchy();
-        showNodeDetails(TreeState.selectedNodeId);
-        
-    } catch (error) {
-        Toast.error('Error', error.message);
-    }
-}
-
 function resetWeight() {
     if (TreeState.originalWeight !== null) {
         document.getElementById('weight-slider').value = TreeState.originalWeight;
@@ -4032,6 +3929,7 @@ function setupEventListeners() {
             try {
                 await api.updateSubjectNode(TreeState.selectedNodeId, { name });
                 if (node) node.name = name;
+                await treeMarksEdited('subject', TreeState.selectedNodeId, 'name');
                 e.target.value = name;
                 reapplySearchIfActive();
                 renderTree();
@@ -4042,15 +3940,22 @@ function setupEventListeners() {
         }
     };
     
+    // The Level field and Tidy levels (#1159 Wave 3).
+    document.getElementById('edit-level').onchange = onEditLevelChange;
+    document.getElementById('btn-tidy-levels').onclick = openTidyLevels;
+    document.getElementById('tidy-levels-cancel').onclick = hideTidyLevelsModal;
+    document.getElementById('tidy-levels-apply').onclick = applyTidyLevels;
+    document.getElementById('tidy-levels-modal').onclick = (e) => {
+        if (e.target.id === 'tidy-levels-modal') hideTidyLevelsModal();
+    };
+
     // Weight controls (with null checks since enhanced editor may replace them)
     const weightSlider = document.getElementById('weight-slider');
     const weightValueInput = document.getElementById('weight-value');
-    const applyWeightBtn = document.getElementById('btn-apply-weight');
     const resetWeightBtn = document.getElementById('btn-reset-weight');
     
     if (weightSlider) weightSlider.oninput = (e) => onWeightSliderChange(e.target.value);
     if (weightValueInput) weightValueInput.onchange = (e) => onWeightInputChange(e.target.value);
-    if (applyWeightBtn) applyWeightBtn.onclick = applyWeight;
     if (resetWeightBtn) resetWeightBtn.onclick = resetWeight;
     document.getElementById('btn-show-overview').onclick = returnToExamOverview;
     document.getElementById('btn-add-child').onclick = () => {
@@ -4073,8 +3978,13 @@ function setupEventListeners() {
         };
     }
 
+    // An assistant's change to a subject, an edge or an axis (#1117 Wave 4).
+    if (typeof TreeMarks !== 'undefined') TreeMarks.listen();
+
     // Listen for alias updates to refresh the preview
     window.addEventListener('aliases-updated', (e) => {
+        // The student added, removed or changed another name (#1117 Wave 4).
+        treeMarksEdited('subject', e.detail.subjectId, 'aliases');
         if (e.detail.subjectId === TreeState.selectedNodeId) {
             loadAliasesPreview(TreeState.selectedNodeId);
         }
@@ -4106,6 +4016,8 @@ function setupEventListeners() {
                 hideAddNodeModal();
             } else if (document.getElementById('delete-node-modal').classList.contains('active')) {
                 hideDeleteModal();
+            } else if (document.getElementById('tidy-levels-modal').classList.contains('active')) {
+                hideTidyLevelsModal();
             } else if (document.getElementById('import-preview-modal')?.classList.contains('active')) {
                 hideImportPreviewModal();
             } else if (document.getElementById('import-error-modal')?.classList.contains('active')) {
@@ -4195,6 +4107,279 @@ window.addParentEdgeFromPicker = addParentEdgeFromPicker;
 window.restoreArchivedBatch = restoreArchivedBatch;
 window.refreshArchivedPanel = refreshArchivedPanel;
 window.toggleArchivedPanel = toggleArchivedPanel;
+
+// =========================================================================
+// Tidy levels and the Level field (#1159 Wave 3)
+// =========================================================================
+//
+// Owner, #1159 comment 15380: an exam whose subjects carry level names its
+// list does not have gets those names added, and "a way to re-level the
+// subjects already created is also needed". The banner appears only while
+// such names exist; the modal previews `plan_level_reconcile` and applies it
+// whole. Existing levels never move (decision 4); a new name may be moved
+// up or down, which re-previews, because where it goes changes which level
+// is "one level deeper".
+//
+// Every name and path here is the student's own text, or an imported
+// profile's: built with textContent, never markup (#548).
+
+const TIDY_LEVELS_STATE = { plan: null, order: null, busy: false, token: 0 };
+
+/** Refreshed from BOTH load paths, never awaited (see refreshUnassignedPanel). */
+async function refreshLevelsBanner() {
+    const banner = document.getElementById('levels-banner');
+    const text = document.getElementById('levels-banner-text');
+    if (!banner || !text) return;
+    let plan = null;
+    try {
+        plan = await api.previewLevelReconcile(TreeState.examContextId, null);
+    } catch (error) {
+        // Supplementary: say nothing rather than claim a state it could not read.
+        console.warn('Could not check the exam\'s levels:', error);
+        banner.classList.add('hidden');
+        return;
+    }
+    const count = (plan && plan.unlisted_count) || 0;
+    if (!count) {
+        banner.classList.add('hidden');
+        text.textContent = '';
+        return;
+    }
+    text.textContent = count === 1
+        ? '1 subject uses a level this exam\'s list doesn\'t have.'
+        : `${count} subjects use levels this exam's list doesn't have.`;
+    banner.classList.remove('hidden');
+}
+
+async function openTidyLevels() {
+    TIDY_LEVELS_STATE.order = null;
+    showTidyLevelsError('');
+    document.getElementById('tidy-levels-modal').classList.add('active');
+    await previewTidyLevels();
+}
+
+function hideTidyLevelsModal() {
+    document.getElementById('tidy-levels-modal').classList.remove('active');
+    TIDY_LEVELS_STATE.plan = null;
+    TIDY_LEVELS_STATE.order = null;
+}
+
+function showTidyLevelsError(message) {
+    const el = document.getElementById('tidy-levels-error');
+    if (!el) return;
+    el.textContent = message || '';
+    el.classList.toggle('hidden', !message);
+}
+
+async function previewTidyLevels() {
+    const token = ++TIDY_LEVELS_STATE.token;
+    const apply = document.getElementById('tidy-levels-apply');
+    apply.disabled = true;
+    try {
+        const plan = await api.previewLevelReconcile(
+            TreeState.examContextId, TIDY_LEVELS_STATE.order);
+        if (token !== TIDY_LEVELS_STATE.token) return;
+        TIDY_LEVELS_STATE.plan = plan;
+        TIDY_LEVELS_STATE.order = plan.order.slice();
+        renderTidyLevels(plan);
+        apply.disabled = !(plan.added.length || plan.candidates.length);
+    } catch (error) {
+        if (token !== TIDY_LEVELS_STATE.token) return;
+        showTidyLevelsError(error.message || String(error));
+    }
+}
+
+function renderTidyLevels(plan) {
+    const listed = new Set(plan.listed.map(n => n.trim().toLowerCase()));
+    const list = document.getElementById('tidy-levels-order');
+    list.replaceChildren();
+    plan.order.forEach((name, index) => {
+        const isNew = !listed.has(name.trim().toLowerCase());
+        const row = document.createElement('li');
+        row.className = 'tidy-levels-level' + (isNew ? ' is-new' : '');
+        row.setAttribute('data-testid', `tree-tidy-level-${index}`);
+        const label = document.createElement('span');
+        label.className = 'tidy-levels-level-name';
+        label.textContent = name;
+        row.appendChild(label);
+        const note = document.createElement('span');
+        note.className = 'tidy-levels-level-note';
+        note.textContent = isNew ? 'new' : 'in the list';
+        row.appendChild(note);
+        if (isNew) {
+            const up = document.createElement('button');
+            up.type = 'button';
+            up.className = 'btn btn-ghost btn-sm';
+            up.textContent = 'Up';
+            up.disabled = index === 0;
+            up.setAttribute('aria-label', `Move ${name} up`);
+            up.addEventListener('click', () => moveTidyLevel(index, -1));
+            const down = document.createElement('button');
+            down.type = 'button';
+            down.className = 'btn btn-ghost btn-sm';
+            down.textContent = 'Down';
+            down.disabled = index === plan.order.length - 1;
+            down.setAttribute('aria-label', `Move ${name} down`);
+            down.addEventListener('click', () => moveTidyLevel(index, 1));
+            row.append(up, down);
+        }
+        list.appendChild(row);
+    });
+
+    const notes = document.getElementById('tidy-levels-notes');
+    notes.replaceChildren();
+    (plan.refused || []).forEach(item => {
+        const li = document.createElement('li');
+        li.textContent = `"${item.name}" can't be added: ${item.reason} Its subjects keep it.`;
+        notes.appendChild(li);
+    });
+    (plan.ignored_pairs || []).forEach(pair => {
+        const li = document.createElement('li');
+        li.textContent = `${pair.count} subject${pair.count === 1 ? '' : 's'} at`
+            + ` "${pair.child}" under "${pair.parent}" don't fit this order and were not used to place it.`;
+        notes.appendChild(li);
+    });
+
+    const rows = document.getElementById('tidy-levels-rows');
+    rows.replaceChildren();
+    if (!plan.candidates.length) {
+        const empty = document.createElement('li');
+        empty.className = 'tidy-levels-empty';
+        empty.textContent = 'No subject needs a different level.';
+        rows.appendChild(empty);
+        return;
+    }
+    const KIND = {
+        repeat: 'Same level as its parent',
+        spelling: 'Spelled differently from the list',
+        odd_one_out: 'Differs from its siblings'
+    };
+    plan.candidates.forEach(c => {
+        const row = document.createElement('li');
+        row.className = 'tidy-levels-row';
+        row.setAttribute('data-testid', `tree-tidy-row-${c.subject_id}`);
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = !!c.checked;
+        box.dataset.subjectId = String(c.subject_id);
+        box.id = `tidy-row-${c.subject_id}`;
+        box.setAttribute('data-testid', `tree-tidy-check-${c.subject_id}`);
+        const label = document.createElement('label');
+        label.htmlFor = box.id;
+        label.className = 'tidy-levels-row-label';
+        const name = document.createElement('span');
+        name.className = 'tidy-levels-row-name';
+        name.textContent = c.name;
+        const change = document.createElement('span');
+        change.className = 'tidy-levels-row-change';
+        change.textContent = `${c.current} → ${c.suggestion}`;
+        const meta = document.createElement('span');
+        meta.className = 'tidy-levels-row-meta';
+        const bits = [KIND[c.kind] || c.kind];
+        if (c.path && c.path.length > 1) bits.push(c.path.join(' › '));
+        if (c.axis) bits.push(c.axis);
+        if (c.other_parents) {
+            bits.push(`judged under ${c.parent_name}; it has ${c.other_parents} other`
+                + ` parent${c.other_parents === 1 ? '' : 's'}`);
+        }
+        meta.textContent = bits.join(' · ');
+        label.append(name, change, meta);
+        row.append(box, label);
+        rows.appendChild(row);
+    });
+}
+
+function moveTidyLevel(index, step) {
+    const order = TIDY_LEVELS_STATE.order;
+    const to = index + step;
+    if (!order || to < 0 || to >= order.length) return;
+    [order[index], order[to]] = [order[to], order[index]];
+    showTidyLevelsError('');
+    previewTidyLevels();
+}
+
+async function applyTidyLevels() {
+    const plan = TIDY_LEVELS_STATE.plan;
+    if (!plan || TIDY_LEVELS_STATE.busy) return;
+    const relevel = Array.from(
+        document.querySelectorAll('#tidy-levels-rows input[type="checkbox"]'))
+        .filter(box => box.checked)
+        .map(box => Number(box.dataset.subjectId));
+    TIDY_LEVELS_STATE.busy = true;
+    const apply = document.getElementById('tidy-levels-apply');
+    apply.disabled = true;
+    try {
+        const result = await api.applyLevelReconcile(TreeState.examContextId, {
+            order: plan.order, relevel, digest: plan.digest
+        });
+        hideTidyLevelsModal();
+        const added = (result.added || []).length;
+        const changed = (result.changed || []).length;
+        Toast.success('Levels tidied',
+            `${added} level${added === 1 ? '' : 's'} added,`
+            + ` ${changed} subject${changed === 1 ? '' : 's'} re-leveled.`);
+        await loadHierarchyLevels();
+        // The one mode function, so both load paths are covered.
+        await refreshDimensionModeAfterWrite();
+        if (TreeState.selectedNodeId) showNodeDetails(TreeState.selectedNodeId);
+    } catch (error) {
+        showTidyLevelsError(error.message || String(error));
+        apply.disabled = false;
+    } finally {
+        TIDY_LEVELS_STATE.busy = false;
+    }
+}
+
+/**
+ * The details panel's Level field: the exam's listed levels, plus the
+ * subject's own when the list does not have it, so the field never claims
+ * a level the subject is not at.
+ */
+function renderEditLevel(node) {
+    const select = document.getElementById('edit-level');
+    if (!select) return;
+    const names = (TreeState.hierarchyLevels || []).map(l => l.level_name);
+    const current = node.level_type || '';
+    select.replaceChildren();
+    if (current && !names.includes(current)) {
+        const option = document.createElement('option');
+        option.value = current;
+        option.textContent = `${current} (not in the list)`;
+        select.appendChild(option);
+    }
+    names.forEach(name => {
+        const option = document.createElement('option');
+        option.value = name;
+        option.textContent = name;
+        select.appendChild(option);
+    });
+    select.value = current;
+}
+
+async function onEditLevelChange(event) {
+    const nodeId = TreeState.selectedNodeId;
+    const node = nodeId ? TreeState.flatNodes.get(nodeId) : null;
+    if (!node) return;
+    const level = event.target.value;
+    if (level === node.level_type) return;
+    try {
+        const saved = await api.updateSubjectNode(nodeId, { level_type: level });
+        node.level_type = (saved && saved.level_type) || level;
+        await treeMarksEdited('subject', nodeId, 'level_type');
+        renderEditLevel(node);
+        const shown = document.getElementById('detail-level');
+        if (shown) shown.textContent = getNodeLevelName(node);
+        renderTree();
+        refreshLevelsBanner();
+        Toast.success('Updated', 'Level saved');
+    } catch (error) {
+        renderEditLevel(node);
+        Toast.error('Error', error.message);
+    }
+}
+
+window.openTidyLevels = openTidyLevels;
+window.refreshLevelsBanner = refreshLevelsBanner;
 
 window.selectDimension = selectDimension;
 window.TreeState = TreeState;

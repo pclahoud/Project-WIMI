@@ -136,3 +136,94 @@ def test_subject_count_is_zero_for_an_empty_exam(
     data = _stats(bridge, exam.id)
     assert data['subject_count'] == 0
     assert data['weight_configured'] is False
+
+
+# ---------------------------------------------------------------------------
+# #686: the "N logged" figure counts entries, not the dead
+# ``question_analyses`` table.
+# ---------------------------------------------------------------------------
+
+
+def _log_entries(db: UserDatabase, exam_id: int, n: int, *, finished: bool) -> None:
+    """Log ``n`` entries in one session; ``finished=False`` leaves drafts."""
+    session = db.create_review_session(
+        exam_context_id=exam_id, total_questions=max(n, 1), total_incorrect=n
+    )
+    subject = None
+    if finished:
+        exam = db.get_exam_context_config(exam_id)
+        subject = db.create_subject_node(
+            exam_context=exam.exam_name, name=f'Subject {exam_id}-{n}',
+            level_type='System',
+        )
+    for i in range(n):
+        db.create_question_entry(
+            review_session_id=session.id,
+            user_answer='A',
+            correct_answer='B',
+            reflection='why' if finished else None,
+            explanation='because' if finished else None,
+            primary_subject_ids=[subject.id] if finished else None,
+        )
+
+
+@pytest.mark.unit
+def test_logged_count_is_the_exams_entries_drafts_included(
+    bridge: DatabaseBridge, user_db: UserDatabase
+) -> None:
+    """#686: it read ``question_analyses`` (never written) and so was 0.
+
+    60 entries rather than a handful, because the old read was also capped
+    at 50 -- a count below the cap would not show that half.
+    """
+    exam = user_db.create_exam_context(
+        exam_name=EXAM_NAME, exam_description='#686 logged count'
+    )
+    other = user_db.create_exam_context(
+        exam_name='Issue 686 Other Exam', exam_description='must not leak in'
+    )
+    _log_entries(user_db, exam.id, 57, finished=False)
+    _log_entries(user_db, exam.id, 3, finished=True)
+    _log_entries(user_db, other.id, 4, finished=False)
+
+    drafts = user_db.fetchone(
+        'SELECT COUNT(*) AS n FROM question_entries qe '
+        'JOIN review_sessions rs ON rs.id = qe.review_session_id '
+        'WHERE rs.exam_context_id = ? AND qe.is_draft = 1',
+        (exam.id,),
+    )['n']
+    assert 0 < drafts < 60, 'seed drifted: needs both drafts and finished entries'
+
+    assert _stats(bridge, exam.id)['question_count'] == 60, (
+        '0 means the card is counting question_analyses again; 50 means '
+        'the old limit is back (#686). Drafts count (#12).'
+    )
+    assert _stats(bridge, other.id)['question_count'] == 4
+
+
+@pytest.mark.unit
+def test_logged_count_is_zero_with_no_entries(
+    bridge: DatabaseBridge, user_db: UserDatabase
+) -> None:
+    exam = user_db.create_exam_context(
+        exam_name=EXAM_NAME, exam_description='nothing logged'
+    )
+    assert _stats(bridge, exam.id)['question_count'] == 0
+
+
+@pytest.mark.unit
+def test_a_failed_count_is_reported_not_turned_into_zero(
+    bridge: DatabaseBridge, user_db: UserDatabase, monkeypatch
+) -> None:
+    """#686: an ``except: pass`` turned any failure into a successful 0/0."""
+    exam = user_db.create_exam_context(
+        exam_name=EXAM_NAME, exam_description='failure path'
+    )
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError('count failed')
+
+    monkeypatch.setattr(user_db, 'count_entries_for_exam', boom)
+    payload = json.loads(bridge.getExamContextStats(exam.id))
+    assert payload['success'] is False
+    assert 'count failed' in payload['error']

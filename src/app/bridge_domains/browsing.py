@@ -39,6 +39,12 @@ class BrowsingBridgeMixin:
                 - untagged: Optional bool, exclusive with tag_ids (#898)
                 - counted_subject_id / counted_parent_id: Optional ints, the
                   deep dive's counting population (#898)
+                - is_correct: Optional bool, the Result filter (#831)
+                - assistant_review: Optional bool, From the assistant, to
+                  review (#1117 Wave 3); true lists them in the order the
+                  assistant made them
+                - session_kind: Optional 'practice', 'practice_exam',
+                  'unspecified' or 'all' (#998)
                 - page: Optional int (default 1)
                 - per_page: Optional int (default 20)
 
@@ -82,6 +88,10 @@ class BrowsingBridgeMixin:
                 untagged=bool(params.get('untagged', False)),
                 counted_subject_id=params.get('counted_subject_id'),
                 counted_parent_id=params.get('counted_parent_id'),
+                session_kind=params.get('session_kind'),
+                # #831 Wave 2: the Result filter; absent or null is both.
+                is_correct=params.get('is_correct'),
+                assistant_review=params.get('assistant_review'),
             )
 
             # Convert entries to dictionaries
@@ -156,15 +166,24 @@ class BrowsingBridgeMixin:
             return serialize_response(False, error=f'Failed to get entry: {e}')
 
     @pyqtSlot(int, int, int, result=str)
+    @pyqtSlot(int, int, int, bool, result=str)
     @instrumented_slot
-    def getRelatedSubjects(self, subject_id: int, exam_context_id: int, limit: int = 4) -> str:
+    def getRelatedSubjects(self, subject_id: int, exam_context_id: int, limit: int = 4,
+                           include_correct: bool = False) -> str:
         """
         Get related subjects for the 'Related Topics to Review' panel.
+
+        Two registered signatures, as ``deleteSubjectNode`` has: the
+        three-argument form is the pre-#831 contract and counts mistakes
+        only; the four-argument form carries the panel's *Include correct
+        answers* switch (owner 2026-11-19). QWebChannel resolves by
+        argument count.
 
         Args:
             subject_id: Current subject ID
             exam_context_id: Exam context ID
             limit: Maximum results (default 4)
+            include_correct: count questions answered correctly too
 
         Returns:
             JSON response with related subjects
@@ -176,7 +195,8 @@ class BrowsingBridgeMixin:
             related = self.user_db.get_related_subjects(
                 subject_id=subject_id,
                 exam_context_id=exam_context_id,
-                limit=limit
+                limit=limit,
+                include_correct=bool(include_correct),
             )
 
             return serialize_response(True, data=related)
@@ -319,10 +339,13 @@ class BrowsingBridgeMixin:
             return serialize_response(False, error='No user database connected')
 
         try:
+            # Every session, not the 50 most recent it used to cap at: a cap
+            # here made a student's oldest sessions unreachable from the
+            # filter, with nothing saying so. The dropdown bounds what it
+            # DRAWS instead, and its search reaches the rest (#980).
             sessions = self.user_db.get_review_sessions(
                 exam_context_id=exam_context_id,
                 include_completed=True,
-                limit=50
             )
 
             sessions_data = [{
@@ -331,6 +354,8 @@ class BrowsingBridgeMixin:
                 'date': s.date_encountered.isoformat() if s.date_encountered else None,
                 'entries_completed': s.entries_completed,
                 'total_incorrect': s.total_incorrect,
+                'total_questions': s.total_questions,
+                'totals_source': s.totals_source,
                 'status': s.session_status
             } for s in sessions]
 

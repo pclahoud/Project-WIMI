@@ -5,6 +5,31 @@ from typing import Optional, List, Dict, Any
 from ..base_db import DatabaseIntegrityError
 from app_logging import ErrorCategory
 
+#: The longest caption WIMI stores (#1031). A caption is a line under an
+#: image and its alt text, not a note; a note is where longer words go.
+CAPTION_MAX_LENGTH = 1000
+
+
+def normalise_media_caption(caption: Optional[str]) -> Optional[str]:
+    """``caption`` as stored: surrounding whitespace removed, and a blank
+    caption as ``None`` (no caption). Raises ``ValidationError`` with a
+    sentence when it is not text or is longer than
+    :data:`CAPTION_MAX_LENGTH`. Shared by the edit dialog's slot and the
+    assistant's ``media.set_caption`` proposal, so both refuse alike."""
+    from ..exceptions import ValidationError
+    if caption is None:
+        return None
+    if not isinstance(caption, str):
+        raise ValidationError("A caption must be text.")
+    caption = caption.strip()
+    if not caption:
+        return None
+    if len(caption) > CAPTION_MAX_LENGTH:
+        raise ValidationError(
+            f"A caption can be at most {CAPTION_MAX_LENGTH:,} characters; "
+            f"this one is {len(caption):,}. Put longer words in a note.")
+    return caption
+
 
 class MediaMixin:
     """Mixin for media operations. Composed into UserDatabase."""
@@ -358,6 +383,65 @@ class MediaMixin:
             )
             return cursor.rowcount > 0
 
+    def take_back_added_media(self, media_id: int, entry_id: int) -> Dict[str, Any]:
+        """Undo an assistant's ``media.add`` (#1153): take the image off
+        ``entry_id``, and delete the image row too when no OTHER entry has
+        ever been given it (no ``entry_media_mapping`` row for another
+        entry, active or not), which removes its mappings with it.
+
+        An image the student has since put on another entry is kept, so
+        Undo never takes it from an entry the assistant did not touch.
+        **It never touches the file on disk**: this runs inside the undo's
+        transaction, and a file deleted before a rollback cannot come back.
+        ``app.assistant.media_release`` removes the file afterwards, once
+        nothing references it.
+
+        Returns ``{'deleted': bool, 'notes': [...]}``; a note says why the
+        image was kept.
+        """
+        from ..exceptions import ValidationError
+        if self.get_entry_media(media_id) is None:
+            raise ValidationError(f"There is no image {media_id}.")
+        with self.transaction():
+            others = self.fetchone(
+                "SELECT COUNT(*) AS n FROM entry_media_mapping"
+                " WHERE media_id = ? AND question_entry_id != ?",
+                (media_id, entry_id))['n']
+            if not others:
+                self.delete_entry_media(media_id)
+                return {'deleted': True, 'notes': []}
+            self.detach_media_from_entry(media_id, entry_id)
+        shown = self.count_media_entries(media_id)
+        if shown == 1:
+            where = "it is also on 1 other entry"
+        elif shown:
+            where = f"it is also on {shown} other entries"
+        else:
+            where = "it was put on another entry, so it stays in Browse Existing Images"
+        return {'deleted': False,
+                'notes': [f"The image was taken off this entry and kept: {where}."]}
+
+    def take_back_attached_media(self, media_id: int, entry_id: int, *,
+                                 mapping_was_new: bool) -> bool:
+        """Undo an assistant's ``media.attach`` (#1153): take the image off
+        ``entry_id`` and leave it everywhere else. When the attach made the
+        (entry, image) row, the row is deleted, so the entry is exactly as
+        it was before; when the attach re-activated an old row, the row is
+        made inactive again, as it was. Deleting rather than deactivating a
+        new row is what lets an assistant's new entry with an attached
+        image still be undone: ``entry.create``'s Undo compares every
+        (entry, image) row the entry has with what it had when it was made.
+        The image and its file are never touched. Returns whether anything
+        changed."""
+        with self.transaction():
+            if mapping_was_new:
+                cursor = self.execute(
+                    "DELETE FROM entry_media_mapping"
+                    " WHERE question_entry_id = ? AND media_id = ?",
+                    (entry_id, media_id))
+                return cursor.rowcount > 0
+            return self.detach_media_from_entry(media_id, entry_id)
+
     def get_entry_media_list(self, entry_id: int) -> List['EntryMedia']:
         """
         Get all media for a question entry via junction table.
@@ -371,7 +455,7 @@ class MediaMixin:
         from ..models import EntryMedia
 
         rows = self.fetchall("""
-            SELECT em.* FROM entry_media em
+            SELECT em.*, emm.id AS mapping_id FROM entry_media em
             JOIN entry_media_mapping emm ON em.id = emm.media_id
             WHERE emm.question_entry_id = ?
             AND emm.is_active = 1
@@ -399,6 +483,36 @@ class MediaMixin:
             """, (new_filename, media_id))
 
         return self.get_entry_media(media_id)
+
+    def update_media_caption(self, media_id: int,
+                             caption: Optional[str]) -> 'EntryMedia':
+        """Set the caption of one image (#1031). The caption is on the image,
+        so it changes on every entry the image is on (decision 1). A blank
+        caption clears it. Raises ``ValidationError`` for an image that does
+        not exist or a caption :func:`normalise_media_caption` refuses."""
+        from ..exceptions import ValidationError
+        value = normalise_media_caption(caption)
+        if self.get_entry_media(media_id) is None:
+            raise ValidationError(f"There is no image {media_id}.")
+        with self.transaction():
+            self.execute("""
+                UPDATE entry_media
+                SET caption = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            """, (value, media_id))
+        return self.get_entry_media(media_id)
+
+    def count_media_entries(self, media_id: int) -> int:
+        """How many entries the image is on now: its ACTIVE attachments,
+        which is what the entry form shows. The caption dialog and the
+        assistant's caption card say this number, because the caption is
+        shared (#1031 decision 1)."""
+        row = self.fetchone("""
+            SELECT COUNT(DISTINCT question_entry_id) AS n
+            FROM entry_media_mapping
+            WHERE media_id = ? AND is_active = 1
+        """, (media_id,))
+        return int(row['n']) if row else 0
 
     def reorder_entry_media(self, entry_id: int, media_ids: List[int]) -> bool:
         """
@@ -429,7 +543,8 @@ class MediaMixin:
         Search media files globally for the current user by filename.
 
         Args:
-            query: Search query (matches user_filename or original_filename)
+            query: Search query (matches user_filename, original_filename or
+                the caption, #1031)
             limit: Maximum results
 
         Returns:
@@ -444,11 +559,12 @@ class MediaMixin:
             sql = """
                 SELECT * FROM entry_media
                 WHERE user_id = ?
-                AND (user_filename LIKE ? OR original_filename LIKE ?)
+                AND (user_filename LIKE ? OR original_filename LIKE ?
+                     OR caption LIKE ?)
                 ORDER BY updated_at DESC
                 LIMIT ?
             """
-            params = (self.user_id, search_term, search_term, limit)
+            params = (self.user_id, search_term, search_term, search_term, limit)
         else:
             sql = """
                 SELECT * FROM entry_media

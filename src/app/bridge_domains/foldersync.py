@@ -38,7 +38,7 @@ one the checkbox was bound to is user-level, so it travelled inside a
 claiming to be syncing with no folder linked anywhere. Storing it again, even
 device-locally, would be a second answer to a question ``state.json`` already
 answers. So ``getFolderSyncLink().linked`` **is** the checkbox state, and
-linking or unlinking is what ticking it does.
+linking or unlinking is what checking it does.
 """
 import json
 from contextlib import contextmanager
@@ -120,16 +120,21 @@ class FolderSyncBridgeMixin:
         if db is None or int(getattr(db, 'user_id', -1)) != int(user_id):
             yield
             return
-        db.close()
-        self.user_db = None
-        try:
-            yield
-        finally:
-            reopened = json.loads(self.selectProfile(int(user_id)))
-            if not reopened.get('success'):
-                self._log_error(
-                    f"could not reopen profile {user_id} after a fork "
-                    f"resolution: {reopened.get('error')}")
+        # The in-app MCP server opens this file on its own thread for each
+        # call. Pause it first: wait for a call in flight to close its
+        # handle, and refuse new ones until the reopen, or on Windows the
+        # replace below meets an open file and is refused (#984 Wave 0).
+        with self._mcp_profile_gate().paused():
+            db.close()
+            self.user_db = None
+            try:
+                yield
+            finally:
+                reopened = json.loads(self.selectProfile(int(user_id)))
+                if not reopened.get('success'):
+                    self._log_error(
+                        f"could not reopen profile {user_id} after a fork "
+                        f"resolution: {reopened.get('error')}")
 
     def teardownFolderSync(self) -> None:
         """Discard any staged-but-uncollected work. Called from ``closeEvent``.
@@ -371,7 +376,7 @@ class FolderSyncBridgeMixin:
         """Stop syncing this profile on this machine.
 
         **Nothing in the folder is touched.** The archives are the student's,
-        and an unlink that deleted them would make unticking a checkbox a
+        and an unlink that deleted them would make unchecking a checkbox a
         destructive act.
         """
         jobs = self._folder_sync()

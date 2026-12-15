@@ -86,6 +86,7 @@ def _read(bridge, subject_id, parent_id=None):
         '{"from_subject_id": 1, "to_subject_id": 2, "reason": "x"}'),
     lambda b: b.deleteSubjectRelation(1),
     lambda b: b.searchRelatableSubjects('{"subject_id": 1, "query": "a"}'),
+    lambda b: b.updateSubjectRelation('{"relation_id": 1, "reason": "x"}'),
 ])
 def test_every_slot_guards_on_no_user_database(empty_bridge, call):
     response = json.loads(call(empty_bridge))
@@ -301,3 +302,70 @@ def test_the_picker_slot_excludes_per_type(bridge, user_db):
 
     assert search(ids['causes']) == []
     assert search(ids['complication of']) == [b]
+
+
+# ==================== #1007 Wave 4b: editing ====================
+
+def _update(bridge, **payload):
+    return json.loads(bridge.updateSubjectRelation(json.dumps(payload)))
+
+
+def test_the_edit_slot_needs_a_relation_id(bridge):
+    out = _update(bridge, reason='x')
+    assert out['success'] is False
+    assert 'relation_id' in out['error']
+
+
+def test_the_edit_slot_changes_the_reason(bridge, user_db):
+    user_db.create_exam_context('USMLE')
+    a, b = _node(user_db, 'A'), _node(user_db, 'B')
+    rel = _create(bridge, a, b, 'Before.')['data']
+
+    out = _update(bridge, relation_id=rel['id'], reason='After.')
+
+    assert out['success'], out
+    assert out['data']['reason'] == 'After.'
+    assert _read(bridge, a)['data']['relations'][0]['reason'] == 'After.'
+
+
+def test_an_absent_type_key_keeps_the_type_and_null_clears_it(bridge, user_db):
+    """The slot's one non-pass-through: key presence is the instruction."""
+    exam_id = user_db.create_exam_context('USMLE').id
+    causes = next(t['id'] for t in _types(bridge, exam_id=exam_id)
+                  if t['label'] == 'causes')
+    a, b = _node(user_db, 'A'), _node(user_db, 'B')
+    rel = _create(bridge, a, b, 'X.', relation_type_id=causes)['data']
+
+    kept = _update(bridge, relation_id=rel['id'], reason='Y.')
+    assert kept['data']['relation_type_id'] == causes
+
+    cleared = _update(bridge, relation_id=rel['id'], reason='Y.',
+                      relation_type_id=None)
+    assert cleared['success'], cleared
+    assert cleared['data']['relation_type_id'] is None
+
+
+def test_the_edit_slot_retypes_a_symmetric_relation_from_a_named_end(bridge, user_db):
+    exam_id = user_db.create_exam_context('USMLE').id
+    ids = {t['label']: t['id'] for t in _types(bridge, exam_id=exam_id)}
+    a, b = _node(user_db, 'Measles'), _node(user_db, 'Rubella')
+    rel = _create(bridge, a, b, 'Rash.', relation_type_id=ids['confused with'])['data']
+
+    out = _update(bridge, relation_id=rel['id'], reason='Rash.',
+                  relation_type_id=ids['causes'], read_from_subject_id=b)
+
+    assert out['success'], out
+    assert (out['data']['from_subject_id'], out['data']['to_subject_id']) == (b, a)
+
+
+def test_an_edit_refusal_is_the_database_sentence(bridge, user_db):
+    user_db.create_exam_context('USMLE')
+    a, b = _node(user_db, 'A'), _node(user_db, 'B')
+    rel = _create(bridge, a, b, 'Kept.')['data']
+
+    out = _update(bridge, relation_id=rel['id'], reason='   ')
+
+    assert out['success'] is False
+    assert 'reason' in out['error'].lower()
+    assert 'Traceback' not in out['error']
+    assert 'Failed to update' not in out['error']

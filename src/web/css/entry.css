@@ -65,6 +65,31 @@
     gap: 1rem;
 }
 
+/* #1029: the header's less-used actions. On a wide window this container is
+   just part of the row; the compact rule below turns it into the More menu's
+   popup. The More button and the menu's copy of the save status exist only
+   in the compact header. */
+.entry-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+
+/* `.btn` sets display, and an author rule beats the UA's [hidden], so the
+   question bank button drew where no pane exists. */
+.entry-header-actions .btn[hidden] {
+    display: none;
+}
+
+.entry-more-btn,
+.entry-more-status {
+    display: none;
+}
+
+.entry-more-caret {
+    font-size: 0.75em;
+}
+
 .auto-save-indicator {
     display: flex;
     align-items: center;
@@ -913,6 +938,14 @@
 .fact-dropdown-anchor .tag-dropdown,
 .fact-dropdown-anchor .tag-palette {
     z-index: 120;
+    /* A wheel turn over a list that has reached its end stays in the list
+       rather than scrolling the page under it (#1133). Before this the
+       first turn ran the error-type palette to its end and every later turn
+       scrolled the document, carrying the open palette up over the sticky
+       header. question_entry.js's initDropdownScrollGuard() closes a list
+       whose field the page has scrolled under the header by any other
+       route. */
+    overscroll-behavior: contain;
 }
 
 /* ---- the error-type palette --------------------------------------------
@@ -1550,6 +1583,12 @@
     display: none;
 }
 
+/* The short form is the compact footer's; the long one is what everything
+   else paints and what a reader hears in both. */
+.draft-text-short {
+    display: none;
+}
+
 /* =========================================================================
    Auto-fill Prompt
    ========================================================================= */
@@ -1783,18 +1822,181 @@
    Responsive Adjustments
    ========================================================================= */
 
-@media (max-width: 768px) {
+/* #1029: the compact header and footer.
+
+   The trigger is the owner's: the form is NARROW (the question bank pane is
+   open beside it) OR the window is SHORT. Both numbers are measured, on
+   master dfd11fe8 with a timed session and the bank button showing:
+
+   - 1279px: the full header is one 88 px row only from 1260 px up; at
+     1240 px and below it wraps to 113 px, at 800 to 225 and at 600 to 173.
+     Below this width the full header is already two rows or more, so the
+     compact row costs nothing it was not already losing.
+   - 800px: the full header, entry nav and footer together are 241 px of a
+     1400x900 window (27%), and of 1130x689 they are 266 px (39%). 1280x720
+     (a 1920x1080 panel at 150%) and machine B's 1130x689 fall under it; the
+     856 px a granted 1400x900 window gives does not.
+
+   This REPLACES the old 768px rule's header and footer stacking rather than
+   sitting on top of it: that rule made both taller exactly where the pane is
+   open, and media queries add no specificity, so two rules on the same
+   properties fight by source order (#313's landing.css trap).
+
+   entry_more_menu.js reads whether .entry-more-btn is displayed, so this is
+   the only place the breakpoint is written. */
+@media (max-width: 1279px), (max-height: 800px) {
     .entry-header {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 0.75rem;
+        gap: 0.5rem;
+        padding: 0.25rem 0.75rem;
+    }
+
+    .entry-header-left {
+        flex: 1 1 auto;
+        min-width: 0;
+        gap: 0.5rem;
+    }
+
+    .entry-header .back-button {
+        flex-shrink: 0;
+        padding: 0.25rem 0.5rem;
+    }
+
+    /* Session name and counter on one line. The name gives way first. */
+    .entry-header-info {
+        display: flex;
+        align-items: baseline;
+        gap: 0.5rem;
+        min-width: 0;
+    }
+
+    .entry-header-info h1 {
+        font-size: 1rem;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .entry-header-meta {
+        flex-shrink: 0;
+        margin-top: 0;
+    }
+
+    /* Not one of the owner's four; the session name already says which
+       session this is. */
+    .entry-header-meta #exam-badge {
+        display: none;
     }
 
     .entry-header-right {
-        width: 100%;
-        justify-content: flex-end;
+        position: relative;
+        flex-shrink: 0;
+        gap: 0.5rem;
     }
 
+    .entry-more-btn {
+        display: inline-flex;
+    }
+
+    /* The menu's popup. Closed is display:none, which is right here: a
+       closed menu's items are not reachable controls. */
+    .entry-header-actions {
+        display: none;
+        position: absolute;
+        top: calc(100% + 0.375rem);
+        right: 0;
+        z-index: 200;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.125rem;
+        min-width: 14rem;
+        padding: 0.375rem;
+        background: var(--bg-primary);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-md);
+        box-shadow: var(--shadow-md);
+    }
+
+    .entry-header-actions.open {
+        display: flex;
+    }
+
+    .entry-header-actions .btn {
+        justify-content: flex-start;
+        min-height: 2rem;
+        padding: 0.3125rem 0.75rem;
+        font-size: 0.875rem;
+        color: var(--text-primary);
+        text-align: left;
+        background: transparent;
+        border-color: transparent;
+    }
+
+    .entry-header-actions .btn:hover:not(:disabled),
+    .entry-header-actions .btn:focus-visible {
+        background: var(--bg-tertiary);
+    }
+
+    .entry-more-status {
+        display: block;
+        margin: 0.25rem 0 0;
+        padding: 0.375rem 0.75rem 0.125rem;
+        border-top: 1px solid var(--border-light);
+        font-size: 0.8125rem;
+        color: var(--text-secondary);
+    }
+
+    /* The icon alone is painted. The words stay in the accessibility tree:
+       clipped, never display:none (#127). */
+    .auto-save-indicator {
+        padding: 0.25rem 0.375rem;
+    }
+
+    .auto-save-indicator .auto-save-text,
+    .draft-indicator .draft-text-full {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+    }
+
+    /* One slim row: the notice shortened to an icon and "Draft", the two
+       buttons side by side at normal size, Save & Next the prominent one. */
+    .entry-footer {
+        gap: 0.5rem;
+        padding: 0.375rem 0.75rem;
+    }
+
+    .entry-footer-right {
+        gap: 0.5rem;
+    }
+
+    .entry-footer-right .btn-lg {
+        padding: var(--space-xs) var(--space-md);
+        font-size: var(--font-size-md);
+    }
+
+    .entry-footer-right #btn-save-next {
+        font-weight: var(--font-weight-semibold);
+    }
+
+    .draft-indicator {
+        position: relative;
+        gap: 0.25rem;
+        padding: 0.25rem 0.5rem;
+    }
+
+    .draft-indicator .draft-text-short {
+        display: inline;
+    }
+}
+
+@media (max-width: 768px) {
     .entry-nav {
         flex-wrap: wrap;
         gap: 0.5rem;
@@ -1803,30 +2005,15 @@
     .entry-nav-dots {
         order: 3;
         width: 100%;
-        justify-content: center;
+        /* `safe`: centred while the dots fit; once they overflow they start
+           at the left edge. Plain `center` spilled the first dots past the
+           start of this scroll box, where no scrolling reaches them (owner,
+           2026-11-21: a 40-question block with the assistant panel open). */
+        justify-content: safe center;
     }
 
     .entry-content {
         padding: 1rem;
-    }
-
-
-    .entry-footer {
-        flex-direction: column;
-        gap: 0.75rem;
-    }
-    
-    .entry-footer-left,
-    .entry-footer-right {
-        width: 100%;
-    }
-    
-    .entry-footer-right {
-        justify-content: stretch;
-    }
-    
-    .entry-footer-right .btn {
-        flex: 1;
     }
 }
 
@@ -2320,6 +2507,19 @@ button.subject-create-option:focus-visible {
     font-weight: 500;
 }
 
+/* #1131: the subject's axis, so two axes' matches can be told apart. Like
+   the alias indicator it never shrinks; the path text takes the hit. */
+.subject-option .subject-option-dimension {
+    flex-shrink: 0;
+    margin-left: var(--space-sm, 8px);
+    padding: 0 var(--space-xs, 4px);
+    font-size: var(--font-size-xs, 0.75rem);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    white-space: nowrap;
+}
+
 .subject-option .alias-match::before {
     content: '(';
 }
@@ -2664,6 +2864,49 @@ button.subject-create-option:focus-visible {
     white-space: nowrap;
 }
 
+/* #1142: Rename, and the name turned into a text box in place. */
+.manage-tag-rename {
+    white-space: nowrap;
+}
+
+.manage-tag-actions[hidden],
+.manage-tag-usage[hidden],
+.manage-tag-name[hidden],
+.manage-tag-group-name[hidden] {
+    display: none;
+}
+
+.manage-tag-rename-form {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+/* Two classes: styles.css's input[type="text"] is (0,1,1). */
+.manage-tag-rename-form .manage-tag-rename-input {
+    flex: 1 1 12rem;
+    min-width: 0;
+    width: auto;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
+.manage-tag-rename-note {
+    flex: 1 1 100%;
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+/* A refusal is said in the text token, never the bright fill (#325). */
+.manage-tag-rename-note.is-error {
+    color: var(--color-error-text);
+}
+
 .manage-tag-shared {
     font-size: 0.75rem;
     font-weight: 500;
@@ -2760,168 +3003,221 @@ button.subject-create-option:focus-visible {
     margin-bottom: 0.5rem;
 }
 
+/* Dictation's rules moved to dictation.css (#1092), which this page and the
+   WIMI panel both link: the panel's message box has the same microphone. */
+
+/* Missing / over-tagged dimension notice (#442). Sits under the primary
+   subject row; a report, never a gate (#209), so it is styled as a note and
+   not as a field error. Ships `hidden`, and the attribute must win over the
+   display below -- a class rule outranks the UA's [hidden] otherwise. */
+.dimension-notice {
+    display: block;
+    margin: 0 0.75rem 0.5rem calc(9.25rem + 1.5rem);
+    padding: 0.5rem 0.75rem;
+    border-left: 3px solid var(--color-warning);
+    background: var(--color-warning-bg);
+    color: var(--color-warning-text);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    border-radius: var(--radius-sm);
+}
+
+.dimension-notice[hidden] {
+    display: none;
+}
+
+.dimension-notice p {
+    margin: 0;
+}
+
+.dimension-notice p + p {
+    margin-top: 0.25rem;
+}
+
+@media (max-width: 768px) {
+    .dimension-notice {
+        margin-left: 0.75rem;
+    }
+}
+
+/* The notice's voice (#442): a body-level role="status" outside the gated
+   .entry-page. Clipped, never display:none / visibility:hidden, both of
+   which take it out of the accessibility tree (#127). Its own class rather
+   than toast.js's .wimi-toast-announcer, which names the toast regions. */
+.dimension-notice-announcer {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
 /* =========================================================================
-   Dictation — the microphone beside each writing field (#59)
-
-   Rendered by dictation.js into .dictation-mount, which sits under each
-   editor inside .write-block. The control is deliberately quiet: the two
-   fields are what the page is for, and the microphone is an affordance on
-   top of them. It never disables a field, and it never takes the eye away
-   from one.
-
-   No `:empty` anywhere here. The meter is exactly the shape that regression
-   bites -- a container that starts with no children and gains one -- so it
-   always owns its fill element and visibility is the `hidden` attribute
-   (#134, #136, #141; scripts/check_css_empty_selector.py).
+   New sessions and correct answers (#831 Wave 2)
    ========================================================================= */
 
-.dictation-mount {
-    margin-top: 0.5rem;
-}
-
-.dictation-row {
+/* The Result choice sits in the Question ID row, so the form is no taller
+   than before (#752's tour order is sorted by position). It wraps under the
+   input when the row is narrow (the question bank pane open). */
+.fact-value--with-result {
     display: flex;
-    align-items: center;
-    gap: 0.625rem;
     flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs) var(--space-md);
 }
 
-.dictation-btn {
+.fact-value--with-result #question-id {
+    flex: 1 1 8rem;
+    width: auto;
+    min-width: 0;
+}
+
+.result-choice {
     display: inline-flex;
     align-items: center;
-    gap: 0.4375rem;
-    padding: 0.3125rem 0.75rem;
-    font-family: inherit;
+    gap: var(--space-xs);
+    flex-shrink: 0;
+}
+
+.result-choice[hidden] {
+    display: none;
+}
+
+.result-choice-label {
     font-size: 0.8125rem;
     font-weight: 500;
     color: var(--text-secondary);
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-medium);
-    border-radius: var(--radius-full);
-    cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease,
-                border-color 0.15s ease;
+    margin-right: var(--space-xs);
 }
 
-.dictation-btn:hover:not(:disabled) {
+/* (0,2,0), against styles.css's bare `label` (0,0,1). A segmented pair:
+   the radio stays a real radio, painted, so the state is not colour alone. */
+.result-choice .result-choice-option {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    margin-bottom: 0;
+    min-height: 24px;
+    padding: 0.125rem 0.625rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    font-size: 0.8125rem;
+    font-weight: var(--font-weight-normal);
     color: var(--text-primary);
-    background: var(--bg-tertiary);
-    border-color: var(--border-dark);
+    cursor: pointer;
 }
 
-.dictation-btn:focus-visible {
+.result-choice .result-choice-option:has(input:checked) {
+    border-color: var(--color-primary);
+    background-color: var(--color-primary-bg);
+    color: var(--color-primary-text);
+}
+
+.result-choice .result-choice-option:has(input:focus-visible) {
     outline: 2px solid var(--focus-ring-color);
     outline-offset: 2px;
 }
 
-.dictation-btn:disabled {
-    opacity: 0.55;
-    cursor: default;
-}
-
-.dictation-icon {
-    font-size: 0.625rem;  /* #308: a glyph, not text -- exempt from the 12px floor */
-    line-height: 1;
-    color: var(--text-muted);
-}
-
-/* Recording is the one state that earns a colour. The dot pulses because a
-   still red dot reads as "armed" and a moving one reads as "running", and
-   the difference matters when the whole point is knowing WHILE you speak
-   that something is being captured. */
-.dictation-btn.is-recording {
-    color: var(--color-error-dark, var(--color-error));
-    background: var(--color-error-bg);
-    border-color: var(--color-error);
-}
-
-.dictation-btn.is-recording .dictation-icon {
-    color: var(--color-error-text);
-    animation: dictation-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes dictation-pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.25; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .dictation-btn.is-recording .dictation-icon { animation: none; }
-}
-
-/* The level meter, which is not decoration: it is the only thing that tells
-   a student their microphone is muted while they are still speaking, rather
-   than ninety seconds later (plan section 7). */
-.dictation-meter {
-    flex: 0 1 8rem;
-    height: 0.375rem;
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-full);
-    overflow: hidden;
-}
-
-.dictation-meter[hidden] {
+/* The asterisks a correct answer does not need. */
+.required[hidden] {
     display: none;
 }
 
-.dictation-meter-fill {
-    display: block;
-    width: 0;
-    height: 100%;
-    background: var(--color-success);
-    border-radius: var(--radius-full);
-    transition: width 0.1s linear;
+/* `.btn` sets display, which beats the UA's [hidden]. */
+.entry-footer-right .btn[hidden] {
+    display: none;
 }
 
-.dictation-action {
-    padding: 0.25rem 0.625rem;
-    font-family: inherit;
-    font-size: 0.75rem;
-    font-weight: 500;
-    color: var(--color-primary-text);
-    background: transparent;
-    border: 1px solid var(--border-medium);
-    border-radius: var(--radius-md);
-    cursor: pointer;
+.got-it-right-btn {
+    border-color: var(--color-success);
+    color: var(--color-success-text);
 }
 
-.dictation-action:hover:not(:disabled) {
-    background: var(--color-primary-bg);
+.got-it-right-btn[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.got-it-right-short {
+    display: none;
+}
+
+/* A correct answer's dot: a ring with a check, so it is not told from a
+   finished mistake (filled green) by colour alone. */
+.entry-dot.correct {
+    position: relative;
+    background: var(--bg-primary);
+    border-color: var(--color-success);
+}
+
+.entry-dot.correct::after {
+    content: '\2713';
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* #308: a glyph inside the 12px dot, not text; the dot's name says it. */
+    font-size: 0.5625rem;
+    line-height: 1;
+    color: var(--color-success-text);
+}
+
+.entry-dot.correct.current {
     border-color: var(--color-primary);
 }
 
-.dictation-action:focus-visible {
-    outline: 2px solid var(--focus-ring-color);
-    outline-offset: 2px;
+/* A correct entry that is still a draft (no primary subject): the check
+   stays, the ring turns amber like a mistake draft's fill (2026-11-27). */
+.entry-dot.correct.draft {
+    border-color: var(--color-warning);
 }
 
-.dictation-action[hidden] {
+.entry-dot.correct.draft::after {
+    color: var(--color-warning-text);
+}
+
+/* The header counter in a new session: the long form everywhere but the
+   compact header, which paints only the short one. */
+.counter-text-short {
     display: none;
 }
 
-.dictation-action:disabled {
-    opacity: 0.55;
-    cursor: default;
-}
+@media (max-width: 1279px), (max-height: 800px) {
+    .entry-counter,
+    .result-choice,
+    .got-it-right-btn {
+        position: relative;
+    }
 
-/* Every message names its remediation, so this line carries real sentences
-   and has to be readable rather than a caption. */
-.dictation-status {
-    margin: 0.375rem 0 0;
-    font-size: 0.75rem;
-    line-height: 1.45;
-    color: var(--text-muted);
-}
+    /* Clipped, never display:none: the long form is what a reader hears.
+       The Result label is clipped too, so the choice fits beside Question ID
+       at the ~600px the form has with the question bank pane open; wrapped,
+       the row grew 31px and moved the reflection below Save & Next, which
+       the tour's screen-order sort (#752) follows. Measured at 600x700. */
+    .result-choice-label,
+    .entry-counter .counter-text-full,
+    .entry-footer-right .got-it-right-full {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+    }
 
-.dictation-status--busy {
-    color: var(--text-secondary);
-}
+    .entry-counter .counter-text-short {
+        display: inline;
+    }
 
-.dictation-status--warn {
-    color: var(--color-warning-dark, var(--color-warning));
-}
-
-.dictation-status--error {
-    color: var(--color-error-dark, var(--color-error));
+    .entry-footer-right .got-it-right-short {
+        display: inline;
+    }
 }

@@ -26,7 +26,7 @@ Why ``el.click()`` is not used anywhere here
 --------------------------------------------
 It would have passed against the unfixed page: a click handler on an
 unfocusable div fires perfectly well. Reachability is a real
-``Input.dispatchKeyEvent`` Tab walk and activation is a real Enter, with
+``Input.dispatchKeyEvent`` Tab walk and activation is a real key (End, since #1030), with
 the assertion on the **entry that got loaded** rather than on the handler.
 """
 from __future__ import annotations
@@ -90,7 +90,12 @@ def test_an_entry_dot_is_reachable_pressable_and_big_enough(
         f"it is the pressable box that has to be 24 px."
     )
 
-    # ---- Assert 2: reachable by Tab, and Enter navigates --------------
+    # ---- Assert 2: reachable by Tab, and the keyboard navigates -------
+    #
+    # Since #1030 the row is ONE Tab stop (roving tabindex): Tab lands on
+    # the current dot and End moves to the last. Before that every dot was
+    # its own stop and this pressed Enter on the third;
+    # test_entry_dots_arrow_keys.py covers the arrows in full.
     #
     # Activation is tested FIRST, and that ordering is load-bearing. The
     # dots sit early in the tab order, before the form's fields; walking
@@ -98,7 +103,7 @@ def test_an_entry_dot_is_reachable_pressable_and_big_enough(
     # goes true during a 40-press walk), and `navigateToEntry` then opens
     # the unsaved-changes modal and awaits it instead of navigating --
     # `currentEntryIndex` is assigned *after* that check. The test would
-    # then fail with "Enter did not navigate" while Enter had worked
+    # then fail with "End did not navigate" while End had worked
     # perfectly, which is a diagnosis nobody would get right from the
     # message. So: activate while the form is still clean, assert that it
     # IS clean, and do the read-only assertions afterwards.
@@ -108,11 +113,11 @@ def test_an_entry_dot_is_reachable_pressable_and_big_enough(
     a11y.start_tab_walk(wimi_page)
     third = a11y.walk_to(
         wimi_page,
-        lambda s: s.get("testid") == "entry-form-nav-dot-2",
+        lambda s: s.get("testid") == "entry-form-nav-dot-0",
         presses=40,
     )
     assert third is not None, (
-        "#304: no Tab press landed on the third navigation dot. Note "
+        "#304: no Tab press landed on the current navigation dot. Note "
         "`el.click()` on a dot would still have worked -- that is exactly "
         "why this uses real keys."
     )
@@ -121,16 +126,16 @@ def test_an_entry_dot_is_reachable_pressable_and_big_enough(
         f"{third['outlineStyle']} {third['outlineWidth']})."
     )
     assert wimi_page.eval_js("EntryState.isDirty") is False, (
-        "the Tab walk dirtied the form before Enter was pressed, so "
+        "the Tab walk dirtied the form before End was pressed, so "
         "`navigateToEntry` will stop at the unsaved-changes modal and the "
         "assertion below would blame the dot. Reach the dot in fewer "
         "presses, or clear the flag deliberately and say so -- do not "
         "weaken the assertion."
     )
-    a11y.real_key(wimi_page, "Enter", settle_ms=1500)
+    a11y.real_key(wimi_page, "End", settle_ms=1500)
 
     assert wimi_page.eval_js("EntryState.currentEntryIndex") == 2, (
-        "#304: Enter on the third dot did not move the form to the third "
+        "#304/#1030: End on the dot row did not move the form to the third "
         "entry")
     loaded = wimi_page.eval_js(
         "(() => { const t = document.getElementById('user-answer');"

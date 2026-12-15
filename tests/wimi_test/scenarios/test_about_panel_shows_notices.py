@@ -51,6 +51,10 @@ REQUIRED_COMPONENTS = [
     "TinyMCE",
     "whisper.cpp",
     "Microsoft Visual C++ Runtime",
+    # #1193 Wave 5: the plan engines' packages.
+    "Claude Agent SDK",
+    "sniffio",
+    "pywinpty",
 ]
 
 
@@ -210,3 +214,20 @@ def test_the_self_assessment_items_are_credited(about):
         "the Learning Goal Orientation items are an adaptation (decision 8) "
         "and the credit has to say so"
     )
+
+
+@pytest.mark.slow
+@pytest.mark.regression
+def test_the_claude_agent_sdk_notice_is_shown_and_the_engines_are_not_claimed(about):
+    """#1193 Wave 5: the SDK's MIT notice is in the panel, and the panel says
+    the Claude Code and Codex programs are not part of WIMI. The notice's
+    exact text is compared with the wheel's in
+    tests/test_about_engine_notices_markup.py; this reads it rendered, so a
+    hidden or unparsed block fails."""
+    text = _panel_text(about)
+    assert "Copyright (c) 2025 Anthropic, PBC" in text
+    assert "Permission is hereby granted, free of charge" in text
+    assert "not part of WIMI and are not distributed with it" in text
+    # Owner's answer (a): pywinpty's console programs' texts, Windows only.
+    assert "licenses/Windows-Terminal-MIT.txt" in text
+    assert "licenses/winpty-MIT.txt" in text

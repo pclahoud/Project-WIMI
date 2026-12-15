@@ -51,6 +51,83 @@ from ..models import DeviceSettings
 #: decision 4). m021's default is ``'localhost'``.
 _ANKICONNECT_HOSTS = ("localhost", "127.0.0.1")
 
+#: The assistant panel's provider kinds (#984 Wave 6, m043): a hosted
+#: Anthropic account, a hosted OpenAI-compatible service, or an
+#: OpenAI-compatible server on this computer; and since #1193 Wave 2 the
+#: student's own Claude or ChatGPT plan. m043 declares no CHECK, so adding a
+#: kind needs no migration.
+ASSISTANT_PROVIDERS = ("anthropic", "openai", "local", "claude_plan", "chatgpt_plan")
+
+#: The reasoning levels Settings -> Assistant offers (#1020, m045). NULL is
+#: "Model's default" and sends nothing. ``none`` exists only for
+#: OpenAI-compatible servers: current Claude models cannot stop thinking, and
+#: Anthropic's ``output_config.effort`` has no such value. A test ties this to
+#: ``app.assistant.providers.REASONING_LEVELS``.
+ASSISTANT_REASONING_LEVELS = ("none", "low", "medium", "high")
+
+ANTHROPIC_NO_REASONING_OFF = (
+    "Claude models cannot turn reasoning off. Choose Low, or Model's default.")
+
+#: Longest model id or endpoint stored. Generous; it exists so a pasted
+#: paragraph is refused rather than kept.
+_ASSISTANT_TEXT_MAX = 300
+
+#: Settings copy promises that "A local model sends nothing off this
+#: computer" (#984 Wave 6, plan design item 4: v1 talks to an endpoint on
+#: localhost), so the 'local' kind takes only a loopback address -- the
+#: ankiconnect_host precedent. A server elsewhere is an "OpenAI-compatible
+#: service", which shows the disclosure.
+LOCAL_ENDPOINT_MESSAGE = (
+    "A model on this computer must be at an address on this computer "
+    "(localhost, 127.0.0.1 or ::1). For a server on another computer, choose "
+    "\"An OpenAI-compatible service\" instead.")
+
+
+#: The most folders a student may trust for an assistant's image reads
+#: (#1153, m061). Trust is given one ask at a time, so a long list means a
+#: list nobody reads any more.
+TRUSTED_IMAGE_FOLDERS_MAX = 50
+
+
+def _folder_list(value: Any) -> List[str]:
+    """m061's JSON list as a list of strings; anything else is no folders."""
+    import json
+    try:
+        parsed = json.loads(value) if value else []
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [f for f in parsed if isinstance(f, str) and f]
+
+
+def _is_within(path: str, folder: str) -> bool:
+    """Whether the resolved ``path`` is ``folder`` or inside it."""
+    import os
+    path, folder = os.path.normcase(path), os.path.normcase(folder)
+    try:
+        return os.path.commonpath([path, folder]) == folder
+    except ValueError:  # different drives on Windows
+        return False
+
+
+def is_loopback_endpoint(endpoint: str) -> bool:
+    """True when ``endpoint``'s host is this computer."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    try:
+        host = urlsplit(endpoint).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
 
 class DeviceSettingsMixin:
     """Mixin for device-local settings + profile identity. Composed into UserDatabase."""
@@ -169,6 +246,158 @@ class DeviceSettingsMixin:
             return DeviceSettings.from_db_row(row)
         return self.create_default_device_settings()
 
+    def ankiconnect_port_of_device(self) -> int:
+        """This computer's AnkiConnect port, read without creating its row,
+        so an MCP server can ask on a read-only connection (#1203). No row,
+        or no port, means AnkiConnect's default, 8765."""
+        row = self.fetchone(
+            "SELECT ankiconnect_port FROM device_settings WHERE device_id = ?",
+            (self.device_id(),),
+        )
+        return int(row['ankiconnect_port']) if row and row['ankiconnect_port'] else 8765
+
+    def is_mcp_write_enabled(self) -> bool:
+        """Whether this computer lets MCP clients file proposals (#984).
+
+        Reads the column and nothing else -- never creates this machine's
+        row, unlike :meth:`get_device_settings` -- so the MCP server can ask
+        on a read-only connection, fresh on every call. No row means the
+        default: off.
+        """
+        row = self.fetchone(
+            "SELECT mcp_write_enabled FROM device_settings WHERE device_id = ?",
+            (self.device_id(),),
+        )
+        return bool(row and row['mcp_write_enabled'])
+
+    def is_bank_page_read_enabled(self) -> bool:
+        """Whether this computer lets the in-app assistant read the question
+        bank pane's page (#1078). Like :meth:`is_mcp_write_enabled`: reads
+        the column and nothing else, never creates the row, so the MCP
+        server asks on a read-only connection, fresh on every call. No row
+        means the default: off."""
+        row = self.fetchone(
+            "SELECT bank_page_read_enabled FROM device_settings WHERE device_id = ?",
+            (self.device_id(),),
+        )
+        return bool(row and row['bank_page_read_enabled'])
+
+    def is_browser_control_enabled(self) -> bool:
+        """Whether this computer lets the in-app assistant act in the
+        question bank pane (#1079): navigate, click, type, press keys. Reads
+        the column and nothing else, never creates the row, like
+        :meth:`is_bank_page_read_enabled`. No row means the default: off."""
+        row = self.fetchone(
+            "SELECT browser_control_enabled FROM device_settings WHERE device_id = ?",
+            (self.device_id(),),
+        )
+        return bool(row and row['browser_control_enabled'])
+
+    def is_assistant_anki_read_enabled(self) -> bool:
+        """Whether this computer lets an assistant read the student's Anki
+        (#1203, m062). Reads the column and nothing else, never creates the
+        row, like :meth:`is_browser_control_enabled`, so the MCP server asks
+        on a read-only connection, fresh on every call. No row means off.
+        Neither ``anki_integration_enabled`` nor ``mcp_write_enabled`` is
+        consulted (owner, Q8 on #1203: "No existing switch")."""
+        row = self.fetchone(
+            "SELECT assistant_anki_read_enabled FROM device_settings WHERE device_id = ?",
+            (self.device_id(),),
+        )
+        return bool(row and row['assistant_anki_read_enabled'])
+
+    def is_assistant_anki_change_enabled(self) -> bool:
+        """Whether this computer lets an assistant change the student's Anki
+        (#1203, m062): the change switch's own column only. A change also
+        needs :meth:`is_assistant_anki_read_enabled` (it starts with a
+        read); the tools ask both. Never creates the row; no row means off."""
+        row = self.fetchone(
+            "SELECT assistant_anki_change_enabled FROM device_settings WHERE device_id = ?",
+            (self.device_id(),),
+        )
+        return bool(row and row['assistant_anki_change_enabled'])
+
+    # ------------------------------------------------------------------
+    # Folders an assistant may read images from without asking (#1153, m061)
+    # ------------------------------------------------------------------
+
+    def get_trusted_image_folders(self) -> List[str]:
+        """The folders on this computer the student trusted, from an
+        assistant's ask to read an image file (#1153, owner: "ask each time,
+        with a trust this directory"). Reads the column and nothing else,
+        never creates the row, like :meth:`is_browser_control_enabled`, so
+        the MCP server asks on a read-only connection. No row, or a value
+        that is not a JSON list, means none."""
+        row = self.fetchone(
+            "SELECT assistant_image_folders FROM device_settings WHERE device_id = ?",
+            (self.device_id(),),
+        )
+        return _folder_list(row['assistant_image_folders'] if row else None)
+
+    def add_trusted_image_folder(self, folder: str, *,
+                                 app_data_dir: Any = None) -> List[str]:
+        """Trust ``folder`` on this computer and return the list.
+
+        Called only from the student's own press on *Allow, and trust this
+        folder* (#1153 Wave 4), with the folder of the file that was asked
+        about. The folder is stored resolved (``os.path.realpath``). Refused
+        with a sentence: a path that is not an existing absolute folder, a
+        filesystem root, the home folder itself, anything inside
+        ``app_data_dir`` (WIMI's own data, when the caller names it), and a
+        51st folder. Trusting a folder already trusted changes nothing.
+        """
+        import json
+        import os
+        if not isinstance(folder, str) or not folder.strip():
+            raise ValidationError("Name a folder to trust.")
+        raw = os.path.expanduser(folder.strip())
+        if not os.path.isabs(raw):
+            raise ValidationError(
+                f"A trusted folder must be a full path, not {folder!r}.")
+        real = os.path.realpath(raw)
+        if not os.path.isdir(real):
+            raise ValidationError(f"There is no folder at {real}.")
+        if os.path.dirname(real) == real:
+            raise ValidationError(
+                "WIMI does not trust a whole drive. Trust the folder the images are in.")
+        home = os.path.realpath(os.path.expanduser("~"))
+        if os.path.normcase(real) == os.path.normcase(home):
+            raise ValidationError(
+                "WIMI does not trust your whole home folder. Trust the folder "
+                "the images are in.")
+        if app_data_dir is not None and _is_within(real, os.path.realpath(str(app_data_dir))):
+            raise ValidationError(
+                "That folder is part of WIMI's own data, so WIMI does not read "
+                "images from it.")
+        folders = self.get_trusted_image_folders()
+        if any(os.path.normcase(f) == os.path.normcase(real) for f in folders):
+            return folders
+        if len(folders) >= TRUSTED_IMAGE_FOLDERS_MAX:
+            raise ValidationError(
+                f"WIMI trusts at most {TRUSTED_IMAGE_FOLDERS_MAX} folders. Remove "
+                f"one in Settings, Assistant, first.")
+        folders.append(real)
+        self._write_trusted_image_folders(json.dumps(folders))
+        return folders
+
+    def remove_trusted_image_folder(self, folder: str) -> List[str]:
+        """Stop trusting ``folder`` (as the list names it) on this computer,
+        and return the list. A folder not in the list changes nothing."""
+        import json
+        folders = self.get_trusted_image_folders()
+        kept = [f for f in folders if f != folder]
+        if len(kept) != len(folders):
+            self._write_trusted_image_folders(json.dumps(kept))
+        return kept
+
+    def _write_trusted_image_folders(self, value: str) -> None:
+        self.get_device_settings()  # this machine's row, made on first use
+        with self.transaction():
+            self.execute(
+                "UPDATE device_settings SET assistant_image_folders = ?,"
+                " updated_at = CURRENT_TIMESTAMP WHERE device_id = ?",
+                (value, self.device_id()))
+
     def create_default_device_settings(self) -> DeviceSettings:
         """Insert this machine's row with the schema defaults."""
         with self.transaction():
@@ -202,6 +431,7 @@ class DeviceSettingsMixin:
 
         updates: List[str] = []
         params: List[Any] = []
+        assistant_new: Dict[str, Any] = {}
         for field, value in kwargs.items():
             if field not in DEVICE_LOCAL_SETTING_FIELDS:
                 raise ValidationError(
@@ -220,6 +450,30 @@ class DeviceSettingsMixin:
                     "('localhost' or '127.0.0.1'); WIMI talks to Anki only "
                     "on this machine."
                 )
+            if field == "assistant_provider" and value is not None \
+                    and value not in ASSISTANT_PROVIDERS:
+                raise ValidationError(
+                    "assistant_provider must be one of "
+                    + ", ".join(ASSISTANT_PROVIDERS))
+            if field in ("assistant_model", "assistant_endpoint"):
+                if value is not None and not isinstance(value, str):
+                    raise ValidationError(f"{field} must be text")
+                if value is not None:
+                    value = value.strip() or None
+                if value is not None and len(value) > _ASSISTANT_TEXT_MAX:
+                    raise ValidationError(f"{field} is too long")
+            if field == "assistant_endpoint" and value is not None \
+                    and not value.lower().startswith(("http://", "https://")):
+                raise ValidationError(
+                    "The address must start with http:// or https://")
+            if field == "assistant_reasoning_effort" and value is not None \
+                    and value not in ASSISTANT_REASONING_LEVELS:
+                raise ValidationError(
+                    "assistant_reasoning_effort must be one of "
+                    + ", ".join(ASSISTANT_REASONING_LEVELS))
+            if field in ("assistant_provider", "assistant_endpoint",
+                         "assistant_reasoning_effort"):
+                assistant_new[field] = value
             constraint = validated_fields.get(field)
             if constraint is not None and value is not None:
                 low, high = constraint
@@ -229,6 +483,19 @@ class DeviceSettingsMixin:
                     )
             updates.append(f"{field} = ?")
             params.append(value)
+
+        if assistant_new:
+            provider = assistant_new.get("assistant_provider",
+                                         settings.assistant_provider)
+            endpoint = assistant_new.get("assistant_endpoint",
+                                         settings.assistant_endpoint)
+            if provider == "local" and endpoint is not None \
+                    and not is_loopback_endpoint(endpoint):
+                raise ValidationError(LOCAL_ENDPOINT_MESSAGE)
+            reasoning = assistant_new.get("assistant_reasoning_effort",
+                                          settings.assistant_reasoning_effort)
+            if provider == "anthropic" and reasoning == "none":
+                raise ValidationError(ANTHROPIC_NO_REASONING_OFF)
 
         if not updates:
             return settings

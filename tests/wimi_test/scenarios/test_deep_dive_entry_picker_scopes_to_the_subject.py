@@ -8,7 +8,7 @@ happened (#12), so a draft entry is offered, marked *Draft*.
 
 Three entries make the cases: one on this subject, one draft on this subject,
 one in the same exam on another subject. The other-subject entry is the one
-that must be absent until the box is ticked; it appearing afterwards is the
+that must be absent until the box is checked; it appearing afterwards is the
 positive control that it was seeded where the picker could see it. The
 mutant that drops the subject filter fails the first assertion.
 """
@@ -81,7 +81,7 @@ def test_the_picker_offers_the_subjects_entries_and_drafts_until_widened(
     wimi_page.locator(testid="quick-note-picker-widen").click()
     ids = wait_cards(wimi_page, lambda got: len(got) == 3)
     assert sorted(ids) == sorted([tagged, draft, elsewhere]), (
-        f"ticking Show every entry in this exam should offer all three: {ids!r}")
+        f"checking Show every entry in this exam should offer all three: {ids!r}")
     assert "Every entry in this exam" in (text_of(wimi_page, "quick-note-picker-lede") or "")
     assert text_of(wimi_page, f"quick-note-picker-session-{other_session}") is not None, (
         "widened, the other subject's session is in the column too")

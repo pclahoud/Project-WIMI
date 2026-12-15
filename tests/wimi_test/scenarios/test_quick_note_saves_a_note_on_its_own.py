@@ -26,6 +26,7 @@ from _helpers.quick_note import (
     wait_dialog_closed, wait_dialog_open, wait_editor_ready, focus_state,
 )
 from _helpers.w114_form_ready import poll
+from _helpers.entry_header import press_header_action
 
 TEXT = "QNS tension pneumothorax is a clinical diagnosis"
 
@@ -62,7 +63,7 @@ def test_the_quick_note_button_saves_a_tagged_note_on_no_entry(
         f"+ Add existing already offers something before the save: {before}")
 
     # ---- Act: open, write, tag, save ----------------------------------
-    wimi_page.locator(testid="entry-form-quick-note-button").click()
+    press_header_action(wimi_page, "entry-form-quick-note-button")
     wait_dialog_open(wimi_page)
     heading = wimi_page.eval_js(
         "(() => { const h = document.getElementById('quick-note-title');"

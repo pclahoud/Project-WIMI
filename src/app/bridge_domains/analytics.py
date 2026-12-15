@@ -6,7 +6,7 @@ from PyQt6.QtCore import pyqtSlot
 from app.bridge_test_instrumentation import instrumented_slot
 from database.exceptions import ValidationError
 
-from ..bridge_helpers import serialize_response
+from ..bridge_helpers import include_correct_param, serialize_response
 
 
 class AnalyticsBridgeMixin:
@@ -19,7 +19,7 @@ class AnalyticsBridgeMixin:
         Get high-level analytics overview.
 
         Args:
-            params_json: JSON with optional exam_context_id
+            params_json: JSON with optional exam_context_id; optional session_kind (#998)
 
         Returns:
             JSON response with overview statistics
@@ -31,7 +31,9 @@ class AnalyticsBridgeMixin:
             params = json.loads(params_json)
             exam_context_id = params.get('exam_context_id')
 
-            overview = self.user_db.get_analytics_overview(exam_context_id)
+            overview = self.user_db.get_analytics_overview(
+                exam_context_id, session_kind=params.get('session_kind'),
+                include_correct=include_correct_param(params))
             return serialize_response(True, data=overview)
 
         except Exception as e:
@@ -48,7 +50,7 @@ class AnalyticsBridgeMixin:
         Get subject analytics with mistake distribution.
 
         Args:
-            params_json: JSON with optional exam_context_id, limit, include_children
+            params_json: JSON with optional exam_context_id, limit, include_children; optional session_kind (#998)
 
         Returns:
             JSON response with subject analytics
@@ -65,7 +67,9 @@ class AnalyticsBridgeMixin:
             analytics = self.user_db.get_subject_analytics(
                 exam_context_id=exam_context_id,
                 limit=limit,
-                include_children=include_children
+                include_children=include_children,
+                session_kind=params.get('session_kind'),
+                include_correct=include_correct_param(params),
             )
             return serialize_response(True, data=analytics)
 
@@ -82,12 +86,45 @@ class AnalyticsBridgeMixin:
 
     @pyqtSlot(str, result=str)
     @instrumented_slot
+    def getTopSystemAndTopic(self, params_json: str) -> str:
+        """The dashboard's Top system and Top topic (#709).
+
+        Args:
+            params_json: JSON with optional exam_context_id (null = All Exams)
+
+        Returns:
+            JSON response whose data is ``{'top_system', 'top_topic'}``, each
+            ``{'subject_id', 'subject_name', 'entry_count'}`` or null.
+        """
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+
+        exam_context_id = None
+        try:
+            params = json.loads(params_json or '{}')
+            exam_context_id = params.get('exam_context_id')
+            tops = self.user_db.get_top_system_and_topic(
+                exam_context_id=exam_context_id,
+                include_correct=include_correct_param(params),
+            )
+            return serialize_response(True, data=tops)
+        except Exception as e:
+            self._log_error(
+                f'Error getting top system and topic: {e}',
+                {'exam_context_id': exam_context_id},
+            )
+            return serialize_response(
+                False, error=f'Failed to get top system and topic: {e}'
+            )
+
+    @pyqtSlot(str, result=str)
+    @instrumented_slot
     def getTagAnalytics(self, params_json: str) -> str:
         """
         Get tag analytics with grouping.
 
         Args:
-            params_json: JSON with optional exam_context_id, group_by_parent
+            params_json: JSON with optional exam_context_id, group_by_parent; optional session_kind (#998)
 
         Returns:
             JSON response with tag analytics
@@ -104,7 +141,9 @@ class AnalyticsBridgeMixin:
             analytics = self.user_db.get_tag_analytics(
                 exam_context_id=exam_context_id,
                 group_by_parent=group_by_parent,
-                dimension_id=dimension_id
+                dimension_id=dimension_id,
+                session_kind=params.get('session_kind'),
+                include_correct=include_correct_param(params),
             )
             return serialize_response(True, data=analytics)
 
@@ -196,7 +235,8 @@ class AnalyticsBridgeMixin:
             params = json.loads(params_json)
             exam_context_id = params.get('exam_context_id')
 
-            distribution = self.user_db.get_difficulty_distribution(exam_context_id)
+            distribution = self.user_db.get_difficulty_distribution(
+                exam_context_id, include_correct=include_correct_param(params))
             return serialize_response(True, data=distribution)
 
         except Exception as e:
@@ -239,6 +279,7 @@ class AnalyticsBridgeMixin:
                 tag_ids=params.get('tag_ids') or [],
                 untagged=bool(params.get('untagged', False)),
                 match=params.get('match') or 'any',
+                include_correct=include_correct_param(params),
             )
             return serialize_response(True, data=payload)
         except ValidationError as e:
@@ -341,7 +382,8 @@ class AnalyticsBridgeMixin:
 
             insights = self.user_db.get_patterns_and_insights(
                 exam_context_id=exam_context_id,
-                limit=limit
+                limit=limit,
+                include_correct=include_correct_param(params),
             )
             return serialize_response(True, data=insights)
 
@@ -382,7 +424,8 @@ class AnalyticsBridgeMixin:
             subject_data = self.user_db.get_subject_deep_dive(
                 subject_id=subject_id,
                 exam_context_id=exam_context_id,
-                primary_parent_id=primary_parent_id
+                primary_parent_id=primary_parent_id,
+                include_correct=include_correct_param(params),
             )
 
             if not subject_data:
@@ -408,7 +451,7 @@ class AnalyticsBridgeMixin:
         Get full subject hierarchy with mistake counts for sunburst visualization.
 
         Args:
-            params_json: JSON with exam_context_id (required)
+            params_json: JSON with exam_context_id (required); optional session_kind (#998)
 
         Returns:
             JSON response with hierarchical subject data including mistake counts
@@ -435,7 +478,13 @@ class AnalyticsBridgeMixin:
             # chose. A subject with several parents is drawn at several
             # positions in this tree, and the split is what lets each
             # position take only the entries that belong to it.
-            mistake_buckets = self._get_subject_mistake_buckets(exam_context_id)
+            # #998: the dashboard's Session kind filter, None for none.
+            session_kind = params.get('session_kind')
+            # #831: the By Subject card's switch, arcs and centre alike.
+            include_correct = include_correct_param(params)
+            mistake_buckets = self._get_subject_mistake_buckets(
+                exam_context_id, session_kind=session_kind,
+                include_correct=include_correct)
 
             def node_to_dict_with_mistakes(node, depth=0, parent_id=None):
                 node_id = node.id
@@ -495,7 +544,9 @@ class AnalyticsBridgeMixin:
             # sitting inches above the chart, so the pair cannot drift
             # apart, and the chart inherits rather than re-decides the
             # card's draft policy (issue #12).
-            overview = self.user_db.get_analytics_overview(exam_context_id)
+            overview = self.user_db.get_analytics_overview(
+                exam_context_id, session_kind=session_kind,
+                include_correct=include_correct)
             hierarchy_data['distinct_entries'] = overview.get('total_entries', 0)
 
             return serialize_response(True, data=hierarchy_data)
@@ -598,7 +649,8 @@ class AnalyticsBridgeMixin:
 
             data = self.user_db.get_source_comparison(
                 exam_context_id=exam_context_id,
-                months=months
+                months=months,
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=data)

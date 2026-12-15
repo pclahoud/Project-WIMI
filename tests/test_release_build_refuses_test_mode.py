@@ -48,3 +48,37 @@ def test_a_release_build_still_parses_its_command_line():
     result = _run("--help")
     assert result.returncode == 0, result.stderr
     assert "--app-data-dir" in result.stdout
+
+
+@pytest.mark.parametrize("env", [
+    {"QTWEBENGINE_REMOTE_DEBUGGING": "12051"},
+    {"QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu --remote-debugging-port=12051"},
+])
+def test_the_environment_opens_no_debugger(env, tmp_path):
+    """#1080: Qt WebEngine reads these itself, so the flag refusal above never
+    sees them. The release build's runtime hook removes them. Starts the
+    build on scratch data, waits, and asserts nothing answers on the port."""
+    import socket
+    import time
+    full = {**os.environ, **env}
+    proc = subprocess.Popen([RELEASE, "--app-data-dir", str(tmp_path / "data")],
+                            env=full, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 20
+        opened = False
+        while time.monotonic() < deadline and proc.poll() is None:
+            with socket.socket() as s:
+                s.settimeout(0.5)
+                if s.connect_ex(("127.0.0.1", 12051)) == 0:
+                    opened = True
+                    break
+            time.sleep(0.5)
+        assert not opened, f"a release build opened a remote debugger from {env}"
+        # A build that died at startup would also open nothing; this check is
+        # only evidence while the build is still running (machine B review).
+        assert proc.poll() is None, (
+            f"the release build exited ({proc.returncode}) before the wait ended")
+    finally:
+        proc.kill()
+        proc.wait(10)

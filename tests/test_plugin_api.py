@@ -280,3 +280,23 @@ class TestFileStorageSecurity:
         storage_api.write_file("test.txt", "content")
         assert (plugin_dir / "data" / "test.txt").exists()
         assert not (plugin_dir / "test.txt").exists()
+
+
+class TestCreateSessionIsANewSession:
+    """#831 Wave 2 (owner): a plugin's session is a new one, counted from its
+    entries, like Session setup's; totals passed in are ignored."""
+
+    def test_no_totals_makes_a_logged_session(self, db, write_api):
+        exam = db.create_exam_context(exam_name="Plugin W2", exam_description="")
+        made = write_api.create_session({"exam_context_id": exam.id, "session_name": "P"})
+        session = db.get_review_session(made["id"])
+        assert session.totals_source == "logged"
+        assert (session.total_questions, session.total_incorrect) == (0, 0)
+
+    def test_totals_passed_in_are_ignored(self, db, write_api):
+        exam = db.create_exam_context(exam_name="Plugin W2 totals", exam_description="")
+        made = write_api.create_session({"exam_context_id": exam.id, "total_questions": 40,
+                                         "total_incorrect": 12, "totals_source": "typed"})
+        session = db.get_review_session(made["id"])
+        assert session.totals_source == "logged"
+        assert (session.total_questions, session.total_incorrect) == (0, 0)

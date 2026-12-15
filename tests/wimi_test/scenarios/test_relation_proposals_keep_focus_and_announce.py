@@ -19,8 +19,8 @@ pass are replaced **from the page** with fakes that answer the way the real
 bridge does (status ``ready``, a started job, one ``running`` poll, then a
 result), and ``refresh()`` is called to pick up the ``ready``. The cards,
 the database writes and the real model are
-``test_relation_proposals_press_and_confirm.py``'s business, and it skips
-here.
+``test_relations_through_the_assistant.py``'s business (#1007 Wave 2: the
+assistant, played by a fake OpenAI-compatible server).
 
 How each assertion is made
 --------------------------
@@ -97,8 +97,13 @@ FOUND = {
     ],
 }
 
-FAILED = {'state': 'failed', 'wedged': False,
-          'error': {'kind': 'extraction_timeout', 'retryable': True}}
+#: The shape a failed poll has had since #1007 Wave 2: the bridge sends the
+#: sentence (``app/assistant/relations.py``) and whether a retry can help.
+FAILED = {'state': 'failed',
+          'error': {'kind': 'timeout', 'retryable': True,
+                    'message': 'Your assistant took too long to answer, so '
+                               'WIMI stopped waiting. Press Find related '
+                               'topics again in a little while.'}}
 
 
 def _open(wimi_session: WimiTestSession, page: WimiPage, outcome: dict) -> None:

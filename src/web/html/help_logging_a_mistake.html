@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -68,22 +69,22 @@ The entry form is one long page with twelve things on it, five of which it refus
 
 ## What this screen is
 
-<!-- tour
-page: session-setup
-anchor: session-questions-incorrect
-text: This decides how many entry slots the next screen gives you, and the
-  form counts "Entry 3 of 12" against it. If you miscounted, + Add Entries in
-  the form's header asks for more.
--->
+One entry is one question. **A session you start now logs every question you
+answered, right or wrong**, and counts its totals from what you log: session
+setup no longer asks how many questions there were or how many you got wrong.
+The form opens on the next empty slot, and the header counts as you go —
+**Entry 13 · 9 right, 3 wrong**. There is always one more empty slot after the
+last entry, so you never run out, and the session is finished when you say so
+(see *Finishing a session* below).
 
-One entry is one question you got wrong. The form opens on the first slot of your
-session and the header counts your way through it — **Entry 3 of 12** — where the
-twelve came from the *Questions Incorrect* you entered at session setup. If you
-miscounted, or decide to log a question you had marked right, **+ Add Entries**
-in the header asks *"How many entries to add?"* and gives you that many more
-slots, up to fifty at a time.
+A session started before this change is an **older session** and is left as it
+was: it records only the questions you got wrong, against the *Questions
+Incorrect* you typed when you set it up. Its header reads **Entry 3 of 12**, it
+has no Result control and no **Got it right**, and **+ Add Entries** in its
+header asks *"How many entries to add?"* and gives you that many more slots, up
+to fifty at a time.
 
-Five things are required, and they are marked with a red asterisk:
+A question you got wrong has five required things, marked with a red asterisk:
 
 - **Your Answer**
 - **Correct Answer**
@@ -93,9 +94,86 @@ Five things are required, and they are marked with a red asterisk:
 
 Everything else on the page is optional. That is not an oversight: the point of
 the screen is the two written fields, and a form that insisted on nine facts
-before letting you write would get the writing skipped.
+before letting you write would get the writing skipped. A question you got
+**right** needs only its primary subject; see the next section.
 
-### Adding entries
+## A question you got right
+
+<!-- tour
+page: entry-form
+anchor: entry-form-result
+text: Result says whether you got this question right. Correct makes the
+  primary subject the only required field, and the answers and written fields
+  become optional. A new question starts as Incorrect.
+-->
+
+<!-- tour
+page: entry-form
+anchor: entry-form-got-it-right-button
+text: Got it right saves this question as one you got right, with the subject
+  you picked and any Question ID, difficulty or time, and opens the next empty
+  slot. Ctrl+Shift+G does the same from anywhere, the written fields included.
+-->
+
+In a session that logs every question there are two ways to log one you got
+right:
+
+- **Result**, beside the **Question ID / Reference**, is a choice of *Incorrect* or *Correct*. Tab reaches it and the arrow keys choose. A new question starts as *Incorrect*. Choose *Correct* and only the primary subject is still required: the asterisks go from the answers and the two written fields, the first written field asks *Anything worth noting? (optional)*, and **Save as Draft** goes, because a correct answer is never kept as a draft.
+- **Got it right**, in the footer, is the quick way. Type the subject, pick it, and press **Got it right** or **Ctrl+Shift+G**. WIMI saves the question as one you got right, with the subject and any **Question ID**, difficulty or time you gave it, and opens the next empty slot with the cursor back in the primary subject box, ready for the next one. **Ctrl+Shift+G** works from anywhere on the page, inside either written field included. If you have set it as a timer hotkey in Settings, the timer keeps it.
+
+**Got it right** needs a primary subject, and it refuses a form that already holds
+a mistake's details: an answer, a written field or an error type. Those belong to
+a mistake, so set **Result** to *Correct* instead if that is what you meant.
+Pointing at the button says which is holding it back. It is not shown while
+**Result** already reads *Correct*, because **Save & Next** then does the same
+thing.
+
+For a whole block at once there is a third way: send the question bank's
+results table to the assistant, which logs every question in it, right and
+wrong, as one change, each entry a draft for you to go through
+([Logging a block of results](help_the_assistant.html#logging-a-block-of-results)).
+
+## Finishing a session
+
+<!-- tour
+page: entry-form
+anchor: entry-form-finish-session-button
+text: A session that logs every question is finished only here. It is refused
+  while any entry is still a draft, and opens the first one. If every question
+  you logged is a mistake, WIMI asks whether you got the rest right first.
+-->
+
+A session that logs every question has no number of questions to reach, so it is
+never completed for you. **Finish session**, in the header (under **More** in a
+narrow or short window), is the one way to finish it:
+
+- **While nothing is logged, it is refused.** WIMI says *Nothing is logged in this session yet* and leaves the session as it is: an empty session is not a sitting of no questions.
+- **While any entry is still a draft, it is refused.** WIMI names the first draft and what it still needs, for example *Entry 39 (Q39) needs a primary subject*, says how many more there are, and opens it. A question you marked right with no primary subject is a draft too, which is the one that is easy to miss. To find them all, **Edit Session** marks each draft and says what it needs.
+- **If every question you logged is a mistake**, it asks *"You logged only wrong answers. Did you get the rest right?"* first. **Add the ones I got right** takes you to the next empty slot to log them with **Got it right**; **Finish anyway** finishes the session as it is; **Cancel** does neither.
+- Otherwise the session is finished and the *Session Complete* dialog says what you logged — *You logged 12 questions: 9 right, 3 wrong.*
+
+An older session has no **Finish session**: it completes itself once every mistake
+it records is logged, as it always has.
+
+### A narrow or short window
+
+When the form is narrow, which it is whenever the question bank pane is open
+beside it, or the window is short, the header and the footer each shrink to one
+slim row so the writing gets the height. The header keeps **Back**, the session
+name, the entry counter (just *Entry 13* in a session that logs every question)
+and the timer, and puts **+ Add Entries** or **Finish session**, **Quick note**
+and **Open question bank** under a **More** button, with the save status in
+words at the bottom of that menu; the status itself shows as a 💾 icon, and
+pointing at it shows the words too. The footer shortens its draft notice to
+**📝 Draft** and **Got it right** to **✓ Right**, and keeps the buttons side by
+side.
+
+**More** works from the keyboard: Enter, Space or the down arrow opens it, the
+up and down arrows move through it, Escape closes it and puts you back on
+**More**, and **Ctrl+Shift+N** still opens Quick note without it. On a wide
+window everything is in the header as before.
+
+### Adding entries to an older session
 
 <!-- tour
 page: entry-form
@@ -106,7 +184,10 @@ text: + Add Entries raises this session's Questions Incorrect by the number you
   Edit on the session card lowers it.
 -->
 
-**+ Add Entries** changes the session, not just the form. It raises the
+**+ Add Entries** belongs to older sessions only; a session that logs every
+question always has an empty slot after its last entry, so it has nothing to add.
+In an older session (under **More** in a narrow or short window) it changes the
+session, not just the form. It raises the
 session's *Questions Incorrect* itself, which is the figure **Logged** on the session's
 card counts against, and it reopens a session you had finished, so a block you
 pad by three and never write up reads as three short. If you overshot, **Edit**
@@ -122,8 +203,9 @@ worth having.
 - **Question ID / Reference** is whatever lets you find the question again — `Q15`, a page number, a block name. It is free text; WIMI never parses it. It has one other use, described under *Answering the same question twice* below.
 - **Perceived Difficulty** is five dots, 1 to 5, hovering as Very Easy through Very Hard. It is *perceived* on purpose: it records how hard the question felt to you, not how hard the question bank says it was. The pair of "felt easy" and "got it wrong" is one of the more useful things you can record about yourself.
 - **Your Answer** and **Correct Answer** sit on one row because they are only ever read as a pair. Both are free text and both grow as you type, so a full option sentence is fine — you do not have to reduce them to letters.
-- **Time Spent** is a number plus a *minutes* or *seconds* picker. It is stored in seconds, so a round number of minutes reads back as minutes when you reopen the entry and anything else reads back as seconds. Do not agonise over it; it exists so that "I spent four minutes and still got it wrong" is distinguishable from "I spent twenty seconds".
-- **Primary Subject(s)** and **Secondary Subject(s)** are what the question was about. Type to search; the chips you pick are what every analytics screen later groups your mistakes by. The difference between the two, and why it matters a great deal, is the subject of [Why two screens can disagree about one subject](help_two_screens_one_subject.html) — in one line, primary is what the question *tests* and secondary is what it also *touches*. If the subject you need does not exist yet, either search box offers to create it without leaving the page — see the next section.
+- **Time Spent** is a number plus a *minutes* or *seconds* picker. It is stored in seconds, so a round number of minutes reads back as minutes when you reopen the entry and anything else reads back as seconds. Do not agonize over it; it exists so that "I spent four minutes and still got it wrong" is distinguishable from "I spent twenty seconds".
+- **Primary Subject(s)** and **Secondary Subject(s)** are what the question was about. Type to search; two or more words find the subjects containing all of them, in any order (*colon carcinoma* finds *colon, rectum, anus carcinoma*). The chips you pick are what every analytics screen later groups your mistakes by. The difference between the two, and why it matters a great deal, is the subject of [Why two screens can disagree about one subject](help_two_screens_one_subject.html) — in one line, primary is what the question *tests* and secondary is what it also *touches*. If the subject you need does not exist yet, either search box offers to create it without leaving the page — see the next section.
+- On an exam with dimensions, a notice under the Primary Subject(s) row names any **required** axis your primary subjects leave empty, and any axis that expects one subject and has more. It never stops a save; [Dimensions, and questions with several axes](help_dimensions.html) says what it checks.
 - **Tags** is the error-type field. It has its own chapter, [Error types: naming the mistake](help_error_types.html), because it is the field most worth getting right and the one most easily filled in badly.
 
 ### A subject that does not exist yet
@@ -183,7 +265,7 @@ written and will teach you nothing, because the work is the rewriting.
 Each of the two also carries a microphone button for dictating instead of
 typing. That has its own chapter and is not covered here.
 
-## Formatting, tables and maths
+## Formatting, tables and math
 
 Both written fields, and every note, use the same editor with the same toolbar.
 What you actually get:
@@ -191,19 +273,19 @@ What you actually get:
 - Undo and redo.
 - A **Paragraph / Heading 1–6** dropdown.
 - **Bold**, *italic*, underline, strikethrough.
-- Text colour and highlight colour.
+- Text color and highlight color.
 - Bulleted and numbered lists.
 - Block quote.
 - Insert link.
 - **Insert table.** Click inside a table afterwards and a second small toolbar appears beside it, with table properties, delete table, insert row above or below, delete row, insert column before or after, and delete column. Tables come out with visible borders at full width, which is usually what you want for a two-column comparison of the answer you picked against the one that was right.
-- **Insert maths** — see below.
+- **Insert math** — see below.
 - Clear formatting, and a source-code view for the stubborn cases.
 
 There is no menu bar and no word count, and there is no button for inserting an
 image — see *Attaching an image* below for why that is a different thing.
 
-**Maths is a toolbar button, not a syntax.** The button's tooltip reads *Insert
-Math Equation (LaTeX)* and it opens a small dialog: one field labelled **LaTeX
+**Math is a toolbar button, not a syntax.** The button's tooltip reads *Insert
+Math Equation (LaTeX)* and it opens a small dialog: one field labeled **LaTeX
 Expression**, a live **Preview** underneath that redraws as you type, and six
 one-click examples — `E = mc^2`, Fraction, Square Root, Power, Sum, Integral.
 Press **Insert** and the rendered equation lands inline in your sentence. Click
@@ -211,7 +293,7 @@ it again later and the same dialog reopens on it, with a **Delete** button.
 
 Two things about that worth knowing before you fight it. **There are no
 delimiters**: typing `$x^2$` into the editor stores and shows you literal dollar
-signs, because nothing scans your prose for maths. And the dialog's preview is
+signs, because nothing scans your prose for math. And the dialog's preview is
 drawn in display size while the inserted result is inline size, so the equation
 in your sentence will look smaller than the preview did. Nothing has gone wrong.
 
@@ -252,14 +334,39 @@ button is blocked with the label *Assign subjects to images*. That is the one
 optional field on the page that can hold that button back, and it is deliberate: an
 unlabelled diagram is a file you will never find again.
 
+### Captioning an image
+
+**An image can carry a caption: a line of your own words about what it
+shows.** The caption button on a thumbnail (the lines with an arrow, beside
+the pencil that renames it) opens a dialog headed **Edit caption**, and so
+does **Edit caption** under the picture in the full-size viewer. Type the
+caption and press **Save**, or Enter; Shift+Enter starts a new line. Saving an
+empty box removes the caption. A caption can be up to 1,000 characters; longer
+words belong in a note.
+
+**The caption belongs to the image, not to this entry.** An image you reuse
+on several entries has one caption, and changing it on one entry changes it on
+all of them. When that is more than one entry, the dialog says so before you
+save: *This caption shows on 3 entries.*
+
+**Where it shows.** Under the thumbnail here, under the picture in the
+full-size viewer, under the attachment on the entry's detail page, and in both
+image pickers below. It is also the image's description for a screen reader;
+an image with no caption is described by its file name, as before.
+
+**Search finds it.** A plain search in the entry browser looks in the
+captions of an entry's images, and finds the entries the image is on now: an
+entry you removed the image from is not found by its caption. **🔍 Browse
+Existing Images** searches captions as well as file names.
+
 ### Reusing an image
 
 **One image can serve several entries.** Images are stored separately from
 entries and linked to them, so the same diagram can sit on five questions
 without five copies. Two buttons reach that:
 
-- **🔍 Browse Existing Images**, inside the drop zone, opens a picker titled *Select Image* over everything you have ever uploaded, in any exam, searchable by filename and showing at most fifty matches. It is the way to an image from another exam, or to one whose subjects do not match this entry's.
-- **+ Add existing**, in the Media Attachments header, offers only images whose own subjects include one of this entry's **primary** subjects — that subject itself, not its parent or its child, and secondary subjects are not consulted. On an exam with dimensions it also keeps to images set to the dimension of your first primary subject. It is the useful one once you have a few hundred, and is why giving an image its subjects pays off. It stays greyed with *No primary subjects yet — tag one to see matches* until you have tagged something.
+- **🔍 Browse Existing Images**, inside the drop zone, opens a picker titled *Select Image* over everything you have ever uploaded, in any exam, searchable by file name or caption and showing at most fifty matches. It is the way to an image from another exam, or to one whose subjects do not match this entry's.
+- **+ Add existing**, in the Media Attachments header, offers only images whose own subjects include one of this entry's **primary** subjects — that subject itself, not its parent or its child, and secondary subjects are not consulted. On an exam with dimensions it also keeps to images set to the dimension of your first primary subject. It is the useful one once you have a few hundred, and is why giving an image its subjects pays off. It stays grayed with *No primary subjects yet — tag one to see matches* until you have tagged something.
 
 <!-- tour
 page: entry-form
@@ -267,7 +374,7 @@ anchor: entry-form-media-attach-existing-button
 text: + Add existing lists only images whose own subjects include one of this
   entry's primary subjects: secondary subjects, parents and children do not
   count. For any other image, including one from another exam, use Browse
-  Existing Images, which searches all your images by file name.
+  Existing Images, which searches all your images by file name or caption.
 -->
 
 ### Removing an image
@@ -307,7 +414,9 @@ text: WIMI writes the form to the database every thirty seconds while there
 
 WIMI writes the form to the database **every thirty seconds, whenever there is
 something unsaved.** The indicator in the header is the whole of what it tells
-you, and it says exactly one of three things:
+you (in a narrow or short window it is the 💾 icon, and its words are at the
+bottom of the **More** menu and in its tooltip; a screen reader hears each
+change either way), and it says exactly one of three things:
 
 - **Unsaved changes** — you have typed since the last write.
 - **Saving...** — a save is in flight. You will only ever see this after pressing *Save as Draft*; a background save does not announce itself.
@@ -317,7 +426,7 @@ The first background save of a new entry is what creates the entry, which is
 also what unlocks image attachment.
 
 Two honest limits. **A failed background save is silent** — no message, no
-change of colour; the indicator simply stays on *Unsaved changes*. If it has
+change of color; the indicator simply stays on *Unsaved changes*. If it has
 been reading that for a long while, press **Save as Draft**, which does report
 failures. And if you type *while* a save is in flight, WIMI deliberately leaves
 the indicator reading *Unsaved changes* rather than a time that describes text
@@ -325,6 +434,38 @@ you can no longer see; the next save picks the newer version up.
 
 Closing the page with unsaved changes raises the browser's own
 are-you-sure prompt.
+
+## An entry the assistant made
+
+An assistant you have connected (see [The assistant](help_the_assistant.html))
+can log entries for you, one at a time or a whole block of 40. WIMI saves each
+one straight away, **as a draft for you to go through**, even when every field
+is filled: it counts as a mistake on every analytics screen from the moment it
+is made, like any other draft. The assistant can open the entry form on the
+entry it just made, so you see it at once.
+
+Every field the assistant filled carries a small bubble under it, ***Entered
+by the AI assistant***. The bubble stays until you edit that field yourself:
+type in it, dictate into it, change its chips or its rating. Only reading the
+entry leaves every bubble where it is.
+
+- **Undo** on a bubble takes back that change of the assistant's, while
+  nobody has changed it since. If you have edited the entry since, Undo is
+  gone from the bubble, or says why it cannot work. For an entry the
+  assistant made, Undo removes the whole entry, so it asks once more in the
+  bubble first (**Remove the entry** or **Keep it**).
+- **The autosave works as it always does.** Your typing is saved, and the
+  entry stays a draft to go through.
+- **Your own Save finishes it.** Save & Next, Save as Draft or Got it right
+  takes the entry off the assistant's list. It is then a draft only if it is
+  missing something, as any entry would be.
+- To work through a batch, the dashboard's ***N entries from the assistant to
+  review*** link opens the entry browser on **From the assistant, to review**,
+  in the order the assistant made them. **Go through them in the entry form**
+  opens the first; Save & Next goes on to the next.
+- If the assistant changes the entry you have open while you have unsaved
+  changes, WIMI keeps yours and says so; it shows the assistant's change only
+  on a form with nothing unsaved.
 
 ## What a draft is
 
@@ -360,14 +501,24 @@ This has a consequence that surprises people, and it is the right way round:
 The two buttons differ in what they check and where they send you, not in what
 kind of entry they make.
 
-While something is missing, the footer shows **📝 Draft - missing required
-fields** and the **Save & Next** button is disabled and relabelled to say why —
+While something is missing from an entry you have started or saved, the footer
+shows **📝 Draft - missing required fields** (an empty slot you have not touched
+is not a draft, and shows no badge) and the **Save & Next** button is disabled and relabelled to say why —
 *Assign subjects to images* whenever an attached image has no subject, even if
 a required field is empty too, and *Complete required fields* otherwise. On the
-last slot of the session it reads **Complete Review** instead. Pressing it
+last slot of an older session it reads **Complete Review** instead. Pressing it
 completes the session only when no other entry is still a draft. If one is, WIMI
 says how many entries are not finished yet, opens the first of them, and leaves
-the session in progress.
+the session in progress. In a session that logs every question **Save & Next**
+always moves on to the next slot, and **Finish session** is what finishes it.
+
+A question you got right is held to one required thing, its primary subject, so
+it is a draft only while it has none.
+
+There is one more kind of draft: **an entry an assistant made**, which stays a
+draft until you have gone through it and pressed a Save button yourself, even
+with nothing missing (*An entry the assistant made*, above). That is the one
+case where your Save changes what is stored rather than only what is checked.
 
 **A draft still counts as a mistake everywhere in the analytics.** You got the
 question wrong; an unfinished reflection does not un-happen that. The single
@@ -399,9 +550,32 @@ footer still shows its Draft line.
 ## Moving around inside a session
 
 The row of dots under the header is one dot per slot, filled for a complete
-entry and marked for a draft, and clicking one jumps to it. **Previous** and
+entry, marked for a draft and drawn as a ring with a check for a question you got
+right, and clicking one jumps to it. A question you got right that is still a
+draft keeps its check and its ring turns amber. Each dot's name says which it is — *Go to
+entry 3 of 13, correct* or *correct, draft* — so the state is not told by color alone. In a session
+that logs every question the last dot is the empty slot for the next question. **Previous** and
 **Next** step through them. If you have unsaved changes when you jump, WIMI
 asks before leaving rather than choosing for you.
+
+From the keyboard, the row is a single Tab stop: Tab reaches the dot of the
+entry you are on, the left and right arrow keys move to the entry either side,
+and **Home** and **End** jump to the first and the last. Each of those opens
+the entry, exactly as clicking its dot would.
+
+Anywhere else on the page, the **left and right arrow keys** do the same: →
+opens the next entry and ← the previous one. They do this whenever you are not
+typing. With the cursor in a box, in either written field, or in a list such
+as the subject search or **Result**, the arrows move inside it as usual, so
+click an empty part of the page first.
+
+**Alt+Page Down** and **Alt+Page Up** move to the next and the previous entry
+from anywhere on the page, inside either written field included. They stop at
+the first and the last entry rather than wrapping round. On a Mac Alt is
+Option, and a MacBook keyboard has no Page Up or Page Down key: hold **Fn**
+with the up or down arrow for them, so the keys are **Option+Fn+↓** and
+**Option+Fn+↑**. If you have set one of these as a timer hotkey in Settings,
+the timer keeps it and this shortcut steps aside.
 
 **Back**, at the top left, returns you to where you came from.
 
@@ -411,7 +585,7 @@ Question banks repeat questions, and you will sometimes log one you have logged
 before. If you type a **Question ID / Reference** you have used before in the
 same exam and then click out of the field, a small panel appears reading
 **Auto-fill available** with the number of previous entries it found, and a
-button labelled **Apply All Data**.
+button labeled **Apply All Data**.
 
 <!-- tour
 page: entry-form
@@ -444,12 +618,68 @@ question a second time is finding out whether you missed it the same way twice.
 
 ## Your sessions, afterwards
 
-Every session you have started for an exam is a card under **Previous Sessions**
-on the session setup screen, below the form. A card shows the session's
-**Total**, **Incorrect** and **Logged** counts, a progress bar, and four buttons:
-**Continue** (or **Review**), **Edit**, **Export IDs** and **Delete**.
+Every session you have started for an exam is a card under **Previous Sessions**,
+the column to the right of the form on the session setup screen. The number
+beside the heading is how many sessions the exam has. A card for a session that
+logs every question shows its **Questions**, **Right** and **Wrong**, counted
+from its entries, with no progress bar, because there is no number to reach. A
+card for an older session shows its **Total**, **Incorrect** and **Logged**
+counts and a progress bar. Every card has four buttons:
+**Continue** (or **Review**), **Edit**, **Export IDs** and **Delete**. Two badges
+sit beside the name: its status, and its kind, **Practice** or **Practice exam**.
+A session started before WIMI asked for the kind reads **Unspecified**. WIMI does
+not guess one for it from the question bank, because one bank can serve both;
+**Edit** sets it.
 
-### What Logged counts
+The column shows ten sessions at a time, the most recently worked on first. With
+more than ten, a row of dots under the heading picks a page, and *Page 1 of 3*
+beside it says where you are. Once a dot has focus, the left and right arrow keys
+move a page at a time, and Home and End go to the first and last page; the arrow
+keys do nothing to the list while you are typing in a field. Past ten pages the
+dots give way to two arrow buttons. On a narrow window the column moves below the
+form.
+
+Above the cards, under the heading, five controls change which sessions you see
+and in what order:
+
+- **Search by name** keeps the sessions whose name contains what you type,
+  ignoring capitals.
+- **Sort** is **Recent activity** to begin with, the session you last worked on
+  first. **Date, newest first** and **Date, oldest first** go by the session's
+  date, **Name, A to Z** by its name, and **Most mistakes** puts the session with
+  the most incorrect questions first.
+- **Status** shows only sessions **In progress** or only **Complete** ones, by the
+  same rule as the badge on each card: a session that logs every question is
+  complete once you finish it, and an older session once it is marked complete
+  or every incorrect question in it is logged.
+- **Kind** shows only **Practice** sessions, only **Practice exam** ones, or only
+  the **Unspecified** ones that have no kind yet.
+- **Source** shows only the sessions from one question source. It lists the
+  sources your sessions in this exam actually use, including one you have since
+  removed, under its own name, and **No source** when some sessions
+  have none. Names with numbers sort as numbers, so *Block 2* comes before
+  *Block 10*, in this list and under **Name, A to Z**.
+
+Changing any of them goes back to the first page. While a filter is narrowing the
+list, the number beside the heading reads *6 of 25*, and if nothing matches the
+column says so, with a **Clear filters** button that brings every session back.
+These choices last until you leave the screen; the next time you open it the list
+starts again from Recent activity with nothing filtered.
+
+Saving an edit to a session counts as working on it, so under **Recent activity**
+the session moves to the top and the column follows it to the first page. Under
+any other order it keeps its place, unless the edit changed the very thing it is
+sorted by: its name, its date or its number of incorrect questions.
+
+### What a card counts
+
+<!-- tour
+page: session-setup
+anchor: session-card-counted
+text: A session that logs every question counts these from its entries, right
+  and wrong, drafts included, so they change as you log and as you delete an
+  entry. Nothing here was typed; Edit has no numbers to change.
+-->
 
 <!-- tour
 page: session-setup
@@ -460,7 +690,11 @@ text: Logged counts an entry once it is finished, not when its slot is first
   Complete straight away.
 -->
 
-**Logged** reads like *7/10*: finished entries against the session's
+A session that logs every question counts its **Questions**, **Right** and
+**Wrong** from the entries in it, drafts included, every time the card is drawn.
+Nothing is typed and nothing is stored, so deleting an entry changes them at once.
+
+On an older session's card, **Logged** reads like *7/10*: finished entries against the session's
 *Questions Incorrect*. An entry is counted at the moment it stops being a draft,
 when its five required fields are all filled in, and taken off again if you
 later empty one of them; a finished session that gains a draft that way is in
@@ -490,39 +724,52 @@ session's first entry, and **Continue** its first unfinished one. Stepping throu
 <!-- tour
 page: session-setup
 anchor: session-card-export-ids
-text: Export IDs collects the Question ID / Reference you typed on each of
-  this session's entries, so you can paste them into a question bank to redo
-  them. An entry with none is skipped, and WIMI tells you how many were.
+text: Export IDs collects the Question ID / Reference you typed on this
+  session's entries, so you can paste them into a question bank to redo them.
+  It starts on Mistakes only; All questions adds the ones you got right. An
+  entry with none is skipped, and WIMI tells you how many were.
 -->
 
-**Export IDs** gathers the **Question ID / Reference** from every entry in the
-session, drafts included, into a box you can copy from, which is how you build a
-set of just the questions you got wrong. An entry with no reference has nothing
-to give and is skipped; the box says how many were, and if none of the entries
-has a reference you are told so instead. The entry browser has the same button
-for entries across sessions.
+**Export IDs** gathers the **Question ID / Reference** from the session's
+entries, drafts included, into a box you can copy from, which is how you build a
+set of just the questions you got wrong. **Which questions**, at the top of the
+box, is **Mistakes only** or **All questions**, each with its count. It starts on
+**Mistakes only** every time; **All questions** adds the questions you got right.
+An entry with no reference has nothing to give and is skipped; the box says how
+many were, and if none of the entries has a reference you are told so instead.
+The entry browser has the same button for entries across sessions.
 
-### Changing a session's numbers
+### Editing a session, and deleting an entry
 
 <!-- tour
 page: session-setup
-anchor: session-edit-incorrect
-text: Lowering this below the number of entries already logged does not hide
-  the extra ones. WIMI asks you to tick that many, and Confirm Removal deletes
-  them for good before the session is saved.
+anchor: session-edit-entries
+text: Delete on a row asks once, in the row, and then removes that entry for
+  good. This list is the only way to delete an entry from a session: no number
+  in Edit ever deletes one.
 -->
 
-**Edit** changes a session's name, source, date and both counts. Raising
-*Questions Incorrect* above the Logged count reopens a finished session, and an
-Incorrect figure above *Total Questions* is cut down to it when you save.
+**Edit** changes a session's name, kind, source and date. An **Unspecified**
+session opens on Unspecified and stays that way unless you pick **Practice** or
+**Practice exam**; once a session has a kind, Edit offers only the two kinds.
 
-Lowering *Questions Incorrect* below the number already logged is different. The
-extra entries are not hidden: a list of the session's entries appears with the
-message *"You need to remove N entries. Select which to delete"*, **Save
-Changes** refuses until you have dealt with it, and **Confirm Removal**, which
-unlocks once exactly that many are ticked, deletes the ticked entries
-permanently and then saves the session. Cancel before pressing it and nothing
-is deleted.
+Below the fields is the session's **Entries** list: each row says *✓ Right* or
+*✗ Wrong*, the **Question ID** (or *No ID*), the primary subjects, a **Draft**
+badge where there is one, and **Delete**. Delete asks *Delete this entry?* in the
+row; **Delete** again removes it for good, and **Cancel** leaves it. The card and
+the counts follow at once.
+
+**A session that logs every question has no numbers to change.** Edit shows its
+counts as text — *12 questions · 9 right · 3 wrong (counted from entries)* — and
+deleting an entry from the list is how they go down.
+
+**An older session's two counts stay editable**, because they record a sitting
+that its entries do not cover. Raising *Questions Incorrect* above the Logged
+count reopens a finished session, an Incorrect figure above *Total Questions* is
+cut down to it when you save, and 0 incorrect is accepted. Lowering it below the
+number of entries already logged is refused — *"12 entries are logged. Delete
+entries from the list below to go lower."* — and nothing is deleted by it: delete
+the entries you mean from the list first, then save the lower number.
 
 ### Deleting a session
 
@@ -530,15 +777,16 @@ is deleted.
 page: session-setup
 anchor: session-card-delete
 text: Delete removes the session and every entry in it, drafts included, and
-  there is no undo. A note or image first added on one of those entries goes
-  too, from every other entry that reuses it.
+  there is no undo. A note another entry also uses stays on that entry; an
+  image first added on one of these entries goes from every entry using it.
 -->
 
 **Delete** asks once and then removes the session together with every entry in
 it, finished or draft. There is no archive and no undo, and the entries leave
-every analytics screen with it. Because a note belongs to the entry it was first
-created on, as [Notes](help_notes.html) explains, a note or image first added on
-one of these entries is deleted from every other entry that reuses it too.
+every analytics screen with it. A note that is also on an entry outside the
+session stays there, and a note on none of your other entries is deleted with
+it, as [Notes](help_notes.html) explains. An image is different: one first added
+on an entry in this session is removed from every other entry that reuses it.
 
 ## If you remember three things
 

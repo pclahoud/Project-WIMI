@@ -61,8 +61,11 @@ def _titles_through_the_tour(page: WimiPage) -> list[str]:
 # machine B's real window; WIDE is a width at which the filter row does not
 # wrap. The tour sorts its stops by getBoundingClientRect (#682), so the row's
 # wrapping decides the order and an inherited viewport decides the test.
+# WIDE was 1400 until #998 added the Kind select to the row, which made it
+# wrap there too (Drafts only moved after Search syntax help), and 1600
+# until #831 Wave 2 added the Result select, which did the same at 1600.
 CLAMPED = (1130, 689)
-WIDE = (1400, 900)
+WIDE = (1800, 900)
 
 # The eight steps whose titles are fixed strings. The other two are written
 # from data -- the header's entry count and the first card's date -- so they
@@ -71,6 +74,7 @@ STABLE_TITLES = [
     "About: Export IDs",
     "About: Search entries",
     "About: Date (Newest) ▾",
+    "About: Result",
     "About: Drafts only",
     "About: Search syntax help",
 ]
@@ -122,7 +126,8 @@ def test_load_then_a_filter_panel_each_show_their_steps_naming_their_controls(
     # a step going missing at the reference viewport is a defect either way.
     assert wimi_page.eval_js(PANEL)["count"] == "Tip 1"
     clamped = _titles_through_the_tour(wimi_page)
-    assert len(clamped) == 10, clamped
+    # 11 since #831 Wave 2 added the Result filter's step.
+    assert len(clamped) == 11, clamped
     assert set(STABLE_TITLES) <= set(clamped), (STABLE_TITLES, clamped)
     for prefix in ("About: Subject", "About: Tags", "About: Date All Time"):
         assert any(t.startswith(prefix) for t in clamped), (prefix, clamped)
@@ -148,8 +153,8 @@ def test_load_then_a_filter_panel_each_show_their_steps_naming_their_controls(
     # In screen order (#682): the header's count and Export IDs, the filter row
     # left to right, the search help at the row's end, then the first card's date.
     titles = _titles_through_the_tour(wimi_page)
-    assert len(titles) == 10, titles
-    (count, export_ids, search, subject, tags, date, sort, drafts, search_help,
+    assert len(titles) == 11, titles
+    (count, export_ids, search, subject, tags, date, sort, result, drafts, search_help,
      card_date) = titles
     assert count.startswith("About: ") and "entries" in count, count
     assert export_ids == "About: Export IDs", export_ids
@@ -158,6 +163,7 @@ def test_load_then_a_filter_panel_each_show_their_steps_naming_their_controls(
     assert tags.startswith("About: Tags"), tags
     assert date.startswith("About: Date All Time"), date
     assert sort == "About: Date (Newest) ▾", sort
+    assert result == "About: Result", result
     assert drafts == "About: Drafts only", drafts
     assert search_help == "About: Search syntax help", search_help
     # The card's date, written by formatDate: "Oct 10, 2026".

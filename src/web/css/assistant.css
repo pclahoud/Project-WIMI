@@ -1,0 +1,1033 @@
+/* The assistant panel (#984 Wave 6). Its own view in the right-hand slot,
+   so it is laid out for a column 300-600 px wide. Theme tokens only.
+
+   #1077 (owner, 2026-11-21, machine B at 1130x689, a panel of about 450 px):
+   "tighten the layout". The conversation is the content and everything else
+   is chrome, so the chrome gave the room back: one header row at the body
+   size, buttons that read as tools rather than as actions, the model named
+   in the form's own row, a message box that starts at two lines and grows,
+   and messages one step smaller with a normal line height. Boxes encode who
+   is speaking: the student's messages are tinted, the assistant's sit on
+   the secondary surface, and WIMI's own notes are a ruled aside, not a
+   third kind of card. */
+
+/* The page is exactly its view: html and body take the view's height and
+   never scroll themselves, so the conversation list is the one scroll box.
+   Machine B (2026-11-21) showed two vertical scrollbars, and the panel
+   filling only the top part of its slot. 100% follows the view's own size
+   where a vh resolved at another moment need not. */
+html:has(> .assistant-body) {
+    height: 100%;
+}
+
+.assistant-body {
+    height: 100%;
+    overflow: hidden;
+    margin: 0;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-family);
+}
+
+.assistant-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    box-sizing: border-box;
+    padding: var(--space-sm) var(--space-md) var(--space-sm);
+    gap: var(--space-sm);
+}
+
+.assistant-header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding-bottom: var(--space-xs);
+    border-bottom: 1px solid var(--border-light);
+}
+
+.assistant-title {
+    margin: 0;
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-semibold);
+    line-height: var(--line-height-tight);
+}
+
+/* #1090: a still WIMI beside the title. */
+.assistant-title-fox {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+}
+
+.assistant-title-fox .wimi-fox {
+    display: block;
+}
+
+.assistant-header-actions {
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-xs);
+}
+
+/* (0,2,0) over styles.css's .btn-sm (0,1,0): the header's tools are
+   compact, and stay at least 24 px tall (WCAG 2.2 AA target size). */
+.assistant-header-actions .assistant-header-btn {
+    padding: var(--space-xs) var(--space-sm);
+    min-height: 24px;
+}
+
+.assistant-header-btn[aria-expanded="true"] {
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+/* -- past conversations (#1077 change 2) -------------------------------- */
+
+.assistant-history {
+    flex: 0 1 auto;
+    max-height: 40vh;
+    overflow-y: auto;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    padding: var(--space-xs) var(--space-sm);
+}
+
+.assistant-history-title {
+    margin: 0 0 var(--space-xs);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+}
+
+.assistant-history-empty {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.assistant-history-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.assistant-history-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    border-top: 1px solid var(--border-light);
+}
+
+.assistant-history-item:first-child {
+    border-top: none;
+}
+
+.assistant-history-open {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    padding: var(--space-xs) 0;
+    border: none;
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    min-height: 24px;
+}
+
+.assistant-history-open:hover .assistant-history-name {
+    text-decoration: underline;
+}
+
+.assistant-history-open:focus-visible,
+.assistant-history-delete:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+}
+
+.assistant-history-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-size-sm);
+}
+
+.assistant-history-item[aria-current="true"] .assistant-history-name {
+    font-weight: var(--font-weight-semibold);
+}
+
+.assistant-history-meta {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.assistant-history-delete {
+    flex: 0 0 auto;
+    min-height: 24px;
+    padding: 0 var(--space-xs);
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--font-size-xs);
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* -- notices ------------------------------------------------------------- */
+
+.assistant-problem-settings {
+    margin: var(--space-xs) 0 0;
+}
+
+.assistant-notice {
+    margin: 0;
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-md);
+    background: var(--color-info-bg);
+    color: var(--color-info-text);
+    font-size: var(--font-size-sm);
+}
+
+.assistant-notice-text {
+    margin: 0;
+}
+
+/* #1266: the switch follows the sentence on its last line rather than
+   taking a line of its own (82 px to 53 at the panel's 449 px). */
+.assistant-writes-off .assistant-notice-text {
+    display: inline;
+}
+
+.assistant-writes-off .assistant-switch {
+    margin: 0 0 0 var(--space-xs);
+    vertical-align: middle;
+}
+
+/* #1193 N3: the two answers under the long-conversation question. */
+.assistant-long-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    margin: var(--space-xs) 0 0;
+}
+
+.assistant-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    min-height: 24px;
+    margin-top: var(--space-xs);
+    font-weight: var(--font-weight-medium);
+    cursor: pointer;
+}
+
+.assistant-switch input {
+    margin: 0;
+    width: 16px;
+    height: 16px;
+}
+
+/* -- the conversation ---------------------------------------------------- */
+
+.assistant-transcript {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+}
+
+.assistant-item {
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+}
+
+.assistant-item--student {
+    background: var(--color-primary-bg);
+}
+
+.assistant-item--tool,
+.assistant-item--notice {
+    background: transparent;
+    border-radius: 0;
+    border-left: 2px solid var(--border-medium);
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+}
+
+.assistant-who {
+    display: block;
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-secondary);
+}
+
+.assistant-text {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: var(--line-height-normal);
+}
+
+.assistant-item--tool .assistant-text,
+.assistant-item--notice .assistant-text {
+    font-size: var(--font-size-xs);
+}
+
+/* -- the form ------------------------------------------------------------ */
+
+.btn-link {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: var(--color-primary-text);
+    text-decoration: underline;
+    cursor: pointer;
+    min-height: 24px;
+}
+
+.btn-link:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+}
+
+.assistant-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+/* The textarea's name for assistive tech; the placeholder says the same to
+   the eye, so the label does not take a row. */
+.assistant-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.assistant-form textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    /* styles.css gives every textarea 6.25rem; this one starts at its two
+       rows and assistant.js grows it with what is typed. */
+    min-height: 0;
+    max-height: 40vh;
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-md);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--font-size-sm);
+    line-height: var(--line-height-normal);
+}
+
+.assistant-form-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    /* #1266: the controls' row is counted to the pixel (see the switch and
+       the microphone below), so the gap between them is the small one. */
+    gap: var(--space-xs);
+}
+
+/* #1266: Send, Stop and Continue at the bar's size. .btn-sm's 16 px sides
+   made Send 67 px. */
+.assistant-form-actions .btn-sm {
+    padding: var(--space-xs) var(--space-sm);
+}
+
+/* styles.css's .btn is display: inline-flex at (0,1,0), the same as the
+   [hidden] attribute's own rule, and later, so Stop stayed drawn while
+   nothing was running. (0,2,0) here wins. */
+.assistant-form-actions .btn[hidden] {
+    display: none;
+}
+
+/* The model in use, and in its place while something is happening the
+   status line (assistant.js hides the model while the status has words).
+
+   #1266: a line of its own, above the controls. #1180 gave it a basis of 0
+   so the bar kept one line, and with `min-width: 0` nothing stopped it
+   shrinking to what the controls left over: measured offscreen with the
+   speech engine and no speech model ("Download and speak", "Download
+   only"), it was 36 px wide in a 509 px panel and 9 px in a 557 px one,
+   the model line one word per row and the bar 147 and 450 px tall, which
+   is the column the MacBook's release build showed at about 25 px. At
+   449 px the controls had already wrapped Send under them (the bar 67 px,
+   the conversation 253 of 619, machine B's and the MacBook's failure).
+   Its own row costs one short line and never squeezes. */
+.assistant-form-info {
+    flex: 1 1 100%;
+    min-width: 0;
+}
+
+.assistant-model,
+.assistant-status {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.assistant-review {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+/* #1266: on a short panel (machine B's 1130x689 window gives it 619-639 px)
+   the sentence before the two links gives its line back to the
+   conversation, and the two links keep the line. The sentence stays in the
+   accessibility tree. */
+@media (max-height: 700px) {
+    .assistant-review-text {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+    }
+}
+
+/* -- dictation in the message box (#1092) --------------------------------- */
+
+/* The entry form's microphone (dictation.css), in the message bar beside
+   Send, on the controls' one row (the model line has its own row above
+   them since #1266); the status line under the bar is hidden while it has
+   nothing to say, so a ready microphone adds no row. The bar still wraps
+   if its controls alone are wider than the panel (Stop or Continue beside
+   a microphone offering its download). */
+.assistant-form-actions {
+    flex-wrap: wrap;
+}
+
+.assistant-dictation {
+    flex: 0 0 auto;
+}
+
+.assistant-dictation .dictation-row {
+    flex-wrap: nowrap;
+    gap: var(--space-xs);
+}
+
+/* #1266: the message bar's microphone at the bar's own size. The entry
+   form's padding made "Download and speak" and "Download only" 280 px
+   together; with the switch and Send that was 509 px of controls in a
+   417 px bar, so they took two rows. Now about 255 + 88 + 51 + gaps. */
+.assistant-dictation .dictation-btn {
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    font-size: var(--font-size-xs);
+}
+
+.assistant-dictation .dictation-action {
+    padding: var(--space-xs) var(--space-sm);
+}
+
+.assistant-dictation .dictation-meter {
+    flex: 0 0 3rem;
+}
+
+.assistant-dictation-status .dictation-status {
+    margin: 0;
+    /* #1266: the download's two lines at the panel's own line height. */
+    line-height: var(--line-height-tight);
+}
+
+.assistant-dictation-status .dictation-status[hidden] {
+    display: none;
+}
+
+/* -- the question bank pane's control (#1079) ----------------------------- */
+
+/* The message bar's switch, beside Send (owner: "for quick toggling"). It
+   keeps the 24px target the notice's switch has, without its top margin. */
+.assistant-browser-switch {
+    margin-top: 0;
+    flex: 0 0 auto;
+    font-size: var(--font-size-xs);
+    /* #1266: two short lines rather than one long one (146 px on one), so
+       the switch, the microphone and Send share one row at the panel's
+       449 px even while the microphone offers its download. */
+    max-width: 5.5rem;
+    line-height: var(--line-height-tight);
+}
+
+.assistant-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* A click that looks irreversible, waiting for the student's answer. Drawn
+   like a tool line, with its two buttons under the question. */
+.assistant-item--confirm {
+    border-left: 3px solid var(--color-warning);
+    background: var(--bg-secondary);
+}
+
+.assistant-confirm-actions {
+    display: flex;
+    gap: var(--space-sm);
+    margin-top: var(--space-xs);
+}
+
+.assistant-confirm-actions .btn[hidden] {
+    display: none;
+}
+
+/* -- the assistant's actions, as Claude Code draws them (#1079) ------------ */
+
+/* A run of actions: one item, a button that says how many and collapses
+   them, then the rows. Monospace, as an action line is. */
+.assistant-actions {
+    background: transparent;
+    padding-left: 0;
+    padding-right: 0;
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.assistant-actions-toggle {
+    background: none;
+    border: none;
+    padding: 0;
+    min-height: 24px;
+    font: inherit;
+    color: var(--text-secondary);
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.assistant-actions-toggle::before {
+    content: "\25BE  ";
+}
+
+.assistant-actions-toggle[aria-expanded="false"]::before {
+    content: "\25B8  ";
+}
+
+.assistant-actions-list {
+    list-style: none;
+    margin: var(--space-xs) 0 0;
+    padding: 0;
+}
+
+.assistant-actions-list[hidden] {
+    display: none;
+}
+
+.assistant-action + .assistant-action {
+    margin-top: var(--space-xs);
+}
+
+.assistant-action-head,
+.assistant-action-result {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.assistant-action-verb {
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
+}
+
+.assistant-action-result {
+    padding-left: 1.5em;
+}
+
+/* WIMI the Fox in each row (#1090), where #1079 had a status dot. The fox
+   takes the pose of the action (wimi_fox.js) and moves while it runs; it is
+   still when the action is done; a refused or failed action keeps its still
+   pose and gains a small mark in the theme's error colour. The state is also
+   in text (.assistant-sr-only), never in the picture alone. */
+.assistant-action {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    column-gap: var(--space-xs);
+    align-items: start;
+}
+
+.assistant-action-fox {
+    grid-row: 1 / span 2;
+    width: 24px;
+    height: 24px;
+}
+
+.assistant-action-fox .wimi-fox {
+    display: block;
+}
+
+.assistant-action-head {
+    min-height: 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 0.5em;
+}
+
+.assistant-action-result {
+    grid-column: 2;
+    padding-left: 0;
+}
+
+/* The running words are WIMI's voice, so they read as speech, not as a
+   command: regular weight, the primary text colour. */
+.assistant-action-playful {
+    color: var(--text-primary);
+    font-family: var(--font-family);
+}
+
+.assistant-action[data-state="error"] .assistant-action-result {
+    color: var(--color-error-text);
+}
+
+.wimi-fox .wf-mark-disc {
+    fill: var(--color-error);
+    stroke: var(--bg-primary);
+    stroke-width: 1.2;
+}
+
+.wimi-fox .wf-mark-glyph {
+    stroke: var(--bg-primary);
+}
+
+/* The ripple of a paw tap exists only in motion. */
+.wimi-fox .wf-ripple {
+    opacity: 0;
+}
+
+.wimi-fox .wf-body,
+.wimi-fox .wf-head,
+.wimi-fox .wf-sweep,
+.wimi-fox .wf-tap,
+.wimi-fox .wf-ripple,
+.wimi-fox .wf-scribble,
+.wimi-fox .wf-print,
+.wimi-fox .wf-lines,
+.wimi-fox .wf-chevron,
+.wimi-fox .wf-wonder {
+    transform-box: fill-box;
+    transform-origin: center;
+}
+
+.wimi-fox .wf-head {
+    transform-origin: 50% 100%;
+}
+
+.wimi-fox--live.wimi-fox--magnify .wf-sweep {
+    animation: wf-sweep 1.6s ease-in-out infinite alternate;
+}
+
+.wimi-fox--live.wimi-fox--paw .wf-tap {
+    animation: wf-tap 0.9s ease-in-out infinite;
+}
+
+.wimi-fox--live.wimi-fox--paw .wf-ripple {
+    animation: wf-ripple 0.9s ease-out infinite;
+}
+
+.wimi-fox--live.wimi-fox--pencil .wf-scribble {
+    animation: wf-scribble 0.5s ease-in-out infinite alternate;
+}
+
+.wimi-fox--live.wimi-fox--trot .wf-body {
+    animation: wf-trot 0.45s ease-in-out infinite alternate;
+}
+
+.wimi-fox--live.wimi-fox--trot .wf-print {
+    animation: wf-print 1.35s linear infinite;
+}
+
+.wimi-fox--live.wimi-fox--trot .wf-print-2 { animation-delay: 0.45s; }
+.wimi-fox--live.wimi-fox--trot .wf-print-3 { animation-delay: 0.9s; }
+
+.wimi-fox--live.wimi-fox--scroll .wf-lines {
+    animation: wf-lines 1.2s ease-in-out infinite;
+}
+
+.wimi-fox--live.wimi-fox--scroll .wf-chevron {
+    animation: wf-chevron 1.2s ease-in-out infinite;
+}
+
+.wimi-fox--live.wimi-fox--think .wf-head {
+    animation: wf-tilt 2.4s ease-in-out infinite;
+}
+
+.wimi-fox--live.wimi-fox--think .wf-wonder {
+    animation: wf-wonder 2.4s ease-in-out infinite;
+}
+
+@keyframes wf-sweep {
+    from { transform: translate(-2.5px, 0.5px) rotate(-6deg); }
+    to { transform: translate(1px, -0.5px) rotate(4deg); }
+}
+
+@keyframes wf-tap {
+    0%, 100% { transform: translateY(0); }
+    45% { transform: translateY(2px); }
+}
+
+@keyframes wf-ripple {
+    0%, 40% { opacity: 0; transform: scale(0.5); }
+    50% { opacity: 1; transform: scale(0.6); }
+    100% { opacity: 0; transform: scale(1.6); }
+}
+
+@keyframes wf-scribble {
+    from { transform: translate(-1.2px, 0.4px) rotate(-5deg); }
+    to { transform: translate(0.8px, -0.4px) rotate(5deg); }
+}
+
+@keyframes wf-trot {
+    from { transform: translateY(0); }
+    to { transform: translateY(-1px); }
+}
+
+@keyframes wf-print {
+    0% { opacity: 0.15; }
+    20%, 60% { opacity: 1; }
+    100% { opacity: 0.15; }
+}
+
+@keyframes wf-lines {
+    from { transform: translateY(1px); }
+    to { transform: translateY(-1.5px); }
+}
+
+@keyframes wf-chevron {
+    0%, 100% { transform: translateY(-0.5px); }
+    50% { transform: translateY(1px); }
+}
+
+@keyframes wf-tilt {
+    0%, 100% { transform: rotate(0); }
+    30%, 60% { transform: rotate(-8deg); }
+}
+
+@keyframes wf-wonder {
+    0%, 100% { transform: translateY(0); opacity: 0.6; }
+    40% { transform: translateY(-1px); opacity: 1; }
+}
+
+/* No motion: every pose is still. The words still say "running".
+   (0,3,0), later in the file, to beat the (0,3,0) pose rules above; a
+   (0,2,0) selector here lost and left them moving. */
+@media (prefers-reduced-motion: reduce) {
+    .wimi-fox.wimi-fox--live .wf-body,
+    .wimi-fox.wimi-fox--live .wf-head,
+    .wimi-fox.wimi-fox--live .wf-sweep,
+    .wimi-fox.wimi-fox--live .wf-tap,
+    .wimi-fox.wimi-fox--live .wf-ripple,
+    .wimi-fox.wimi-fox--live .wf-scribble,
+    .wimi-fox.wimi-fox--live .wf-print,
+    .wimi-fox.wimi-fox--live .wf-lines,
+    .wimi-fox.wimi-fox--live .wf-chevron,
+    .wimi-fox.wimi-fox--live .wf-wonder {
+        animation: none;
+    }
+}
+
+/* -- WIMI's voice outside the rows (#1090) --------------------------------- */
+
+/* The status line's fox: thinking while WIMI waits on the model. */
+.assistant-status-line {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+.assistant-status-fox {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+}
+
+.assistant-status-fox[hidden] {
+    display: none;
+}
+
+.assistant-status-fox .wimi-fox {
+    display: block;
+    width: 20px;
+    height: 20px;
+}
+
+/* The empty conversation: WIMI says hello. Hidden by assistant.js once the
+   conversation has anything in it. */
+.assistant-empty {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-xs);
+}
+
+.assistant-empty[hidden] {
+    display: none;
+}
+
+.assistant-empty-fox {
+    flex: 0 0 auto;
+    width: 56px;
+    height: 56px;
+}
+
+.assistant-empty-fox .wimi-fox {
+    display: block;
+    width: 56px;
+    height: 56px;
+}
+
+.assistant-empty-text {
+    margin: 0;
+    max-width: 38ch;
+    font-size: var(--font-size-sm);
+    line-height: var(--line-height-normal);
+    color: var(--text-secondary);
+}
+
+.assistant-empty-hello {
+    display: block;
+    margin-bottom: var(--space-xs);
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
+}
+
+/* "Jump to latest", under the conversation while the student reads back. */
+.assistant-jump {
+    flex: 0 0 auto;
+    align-self: center;
+    min-height: 24px;
+    padding: var(--space-xs) var(--space-md);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-full);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--font-size-sm);
+    cursor: pointer;
+}
+
+.assistant-jump[hidden] {
+    display: none;
+}
+
+.assistant-jump:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+}
+
+/* #1095: the dialog a turn that reached its step limit ends with. The
+ * panel shares no .modal-backdrop rule with the main pages, so it carries
+ * its own, like bank_format_offer.css. The [hidden] rule is load-bearing:
+ * without it the class rule's display: flex beats the attribute and the
+ * dialog paints at load (the calendar dialogs' measured lesson, #778). */
+.assistant-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal-backdrop);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-md);
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.assistant-modal-backdrop[hidden] {
+    display: none;
+}
+
+.assistant-modal {
+    width: min(26rem, 100%);
+    max-height: calc(100vh - 2 * var(--space-md));
+    overflow: auto;
+    padding: var(--space-lg);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+}
+
+.assistant-modal-title {
+    margin: 0 0 var(--space-sm);
+    font-size: var(--font-size-lg);
+    color: var(--text-primary);
+}
+
+.assistant-modal-text {
+    margin: 0 0 var(--space-sm);
+    color: var(--text-secondary);
+}
+
+.assistant-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+    margin-top: var(--space-md);
+}
+
+/* -- a run over a session (#1102 Wave 3) ---------------------------------- */
+
+/* The strip above the message form: the run going now and the paused ones.
+ * Not drawn while nothing is listed (#1180). */
+.assistant-run {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    padding: 0 var(--space-md);
+    font-size: var(--font-size-xs);
+}
+
+.assistant-run-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+.assistant-run-list:not(:has(*)) {
+    display: none;
+}
+
+/* #1180: with no run listed the strip is not drawn at all, so the page's
+   flex gap is not spent on it either. `:has`, never `:empty` (#134). */
+.assistant-run:not(:has(.assistant-run-item)) {
+    display: none;
+}
+
+.assistant-run-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs) var(--space-sm);
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+}
+
+.assistant-run-item[data-status="running"] {
+    border-color: var(--color-warning);
+}
+
+.assistant-run-progress {
+    flex: 1 1 12rem;
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.assistant-run-what {
+    display: block;
+    color: var(--text-secondary);
+}
+
+.assistant-run-open {
+    margin-left: var(--space-sm);
+    font-size: var(--font-size-xs);
+}
+
+.assistant-run-warning {
+    margin: 0 0 var(--space-sm);
+    padding: var(--space-sm);
+    border-left: 3px solid var(--color-warning);
+    background: var(--color-warning-bg);
+    color: var(--text-primary);
+}
+
+.assistant-run-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+}
+
+.assistant-run-label {
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+}
+
+.assistant-run-form textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+}
+
+.assistant-run-numbers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+}
+
+.assistant-run-numbers input {
+    display: block;
+    width: 6rem;
+    margin-top: var(--space-xs);
+}
+
+.assistant-run-collect {
+    margin: 0;
+    padding: var(--space-sm);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+}
+
+.assistant-run-choice {
+    display: block;
+    margin: var(--space-xs) 0;
+    font-size: var(--font-size-sm);
+}
+
+.assistant-run-text-warning {
+    margin: 0 0 0 var(--space-lg);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.assistant-run-error {
+    margin: 0;
+    color: var(--color-warning-dark);
+    font-size: var(--font-size-sm);
+}
+
+.assistant-run-error[hidden] {
+    display: none;
+}

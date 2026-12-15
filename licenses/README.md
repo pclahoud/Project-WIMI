@@ -11,6 +11,8 @@ and `scripts/check_bundled_licenses.py` is the CI gate that stops them drifting.
 |---|---|---|
 | `../LICENSE` | GNU GPL v3 — **WIMI's own licence** | the FSF text, added by `58e5964` (#195 (d)) |
 | `LGPL-3.0.txt` | GNU LGPL v3 — Qt 6 and QtWebEngine | the `PyQt6-Qt6` wheel's own `LICENSE` |
+| `Windows-Terminal-MIT.txt` | MIT — Microsoft's `conpty.dll` and `OpenConsole.exe`, carried by pywinpty. **Windows builds only** | `microsoft/terminal` `LICENSE` at `dc8ae365847d41f62d1ebca93815bb00959bc12f` (tag v1.25.2733.0), CRLF as published; the binaries are the NuGet package Microsoft.Windows.Console.ConPTY 1.25.260930003 (#1193 Wave 5) |
+| `winpty-MIT.txt` | MIT — winpty 0.4.3's `winpty.dll` and `winpty-agent.exe`, carried by pywinpty. **Windows builds only** | `rprichard/winpty` `LICENSE` at `3e1ab962d5262dd76159870c6dc0724927ca6a9d` (tag 0.4.3) (#1193 Wave 5) |
 
 ## Why the LGPL text is taken from the wheel rather than fetched
 
@@ -45,3 +47,8 @@ checks for both.
   §5(d) (#195, owner's decision (a)); TinyMCE additionally ships its own
   `notices.txt` beside its licence. Only the two texts a *copyleft* obligation
   requires in full are conveyed as files.
+  The exception is pywinpty's four console programs on Windows (#1193 Wave 5,
+  owner's answer (a)): the wheel conveys only pywinpty's own text, so the
+  upstream MIT texts of Windows Terminal and winpty are staged here, Windows only.
+  The source URL and commit of each are beside `WINDOWS_ONLY_LICENSE_FILES` in
+  `scripts/stage_license_files.py`.

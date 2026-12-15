@@ -590,6 +590,14 @@
     flex: 1;
     min-height: 12.5rem;
     max-height: 25rem;
+    /* Rows are as tall as their cards, never shared out. Without this, once
+       the dialog reaches its 85vh cap the grid's height becomes definite and
+       its auto rows are stretched to share it: a card clips (overflow:
+       hidden), so its automatic minimum is 0, and 50 images on a 689 px
+       viewport drew as 26 px strips with no file name. Measured; see
+       test_image_browser_cards_are_not_squashed.py. */
+    grid-auto-rows: max-content;
+    align-content: start;
 }
 
 .image-browser-card {

@@ -3,6 +3,9 @@
  * Phase 6 Stage 2 - Overview Section
  */
 
+// Toasts are toast.js's (#417), in toast.css's pill look.
+WimiToast.configure({ look: 'pill' });
+
 // Size preset definitions for resizable charts
 /**
  * "+10" / "−8": the week-on-week change as a signed number (#470).
@@ -43,7 +46,7 @@ const CHART_SIZE_PRESETS = {
 };
 
 // Where each chart lives on the page. One map, read by both the per-exam
-// Chart Visibility ticks and the student-wide settings below.
+// Chart Visibility checkboxes and the student-wide settings below.
 const CHART_SELECTORS = {
     'subject_sunburst': '#subjectBreakdownCard',
     'tag_chart': '#tagBreakdownCard',
@@ -63,7 +66,7 @@ const CHART_SELECTORS = {
 
 // Settings -> Dashboard & Analytics (#504). These were stored and read by
 // nothing. Each switch hides a fixed group of charts for every exam; the
-// per-exam ticks can hide a chart as well, and neither can show what the
+// per-exam checkboxes can hide a chart as well, and neither can show what the
 // other hides. settings.html names the same groups to the student, so the
 // two must change together.
 const PREFERENCE_CHART_GROUPS = {
@@ -83,6 +86,77 @@ const DETAIL_LEVEL_HIDES = {
     advanced: []
 };
 
+// The three sections that compare two axes (#473, #722). The dimension gate
+// (showMultiDimensionalSections) decides whether they can show at all.
+const DIMENSION_ONLY_CHARTS = new Set([
+    'cross_dimension_heatmap', 'study_recommendations', 'interaction_effects'
+]);
+
+// Which charts each loader in loadAllData draws (#204). A loader runs when
+// at least one of its charts will be shown, and is skipped otherwise: a
+// chart the student switched off is not fetched, computed or built.
+// loadActivityHeatmap draws the streak cards too, from the same response;
+// loadCrossDimensionHeatmap also feeds Study Recommendations, which ranks the
+// heatmap's own cells (#824), so it runs while either is shown.
+// loadOverviewStats is not a chart and always runs.
+const CHART_LOADERS = [
+    [['subject_sunburst'], 'loadSubjectChart'],
+    [['tag_chart'], 'loadTagChart'],
+    [['activity_chart'], 'loadActivityChart'],
+    [['activity_heatmap', 'streak_stats'], 'loadActivityHeatmap'],
+    [['weekly_goal'], 'loadGoalWidget'],
+    [['difficulty_distribution'], 'loadDifficultyDistribution'],
+    [['difficulty_time'], 'loadDifficultyTime'],
+    [['patterns_insights'], 'loadInsights'],
+    [['weight_analysis'], 'loadWeightAnalysis'],
+    [['source_comparison'], 'loadSourceComparison']
+];
+// The loaders whose cards honour the Session kind filter (#998). The
+// overview stats always do. Every other card counts every session, and
+// renderSessionKindNote() says so while a kind is chosen.
+const SESSION_KIND_LOADERS = new Set(['loadSubjectChart', 'loadTagChart', 'loadWeightAnalysis']);
+const SESSION_KIND_FILTER_LABELS = {
+    all: 'All sessions',
+    practice: 'practice sessions',
+    practice_exam: 'practice exams',
+    unspecified: 'sessions with no kind recorded'
+};
+// #831: each mistake card's "Include correct answers" switch. The view key
+// the switch is remembered under, where it is drawn, and what it reloads.
+// The overview stat grid follows By Subject (owner's default), so that
+// switch reloads both. The activity cards (Activity Over Time, Study
+// Activity, the goal) count correct answers too and carry no switch.
+const INCLUDE_CORRECT_SWITCHES = [
+    ['analytics.by_subject', '#subjectBreakdownCard > .card-header',
+        ['loadOverviewStats', 'loadSubjectChart']],
+    ['analytics.by_mistake_type', '#tagBreakdownCard > .card-header', ['loadTagChart']],
+    ['analytics.cross_dimension', '.cross-dimension-card > .card-header',
+        ['loadCrossDimensionHeatmap']],
+    ['analytics.recommendations', '#recommendationsSection > .section-title-row',
+        ['reloadStudyRecommendations']],
+    ['analytics.difficulty_distribution', '.difficulty-section > .section-title-row',
+        ['loadDifficultyDistribution']],
+    ['analytics.difficulty_time', '#difficultyTimeSection > .section-title-row',
+        ['loadDifficultyTime']],
+    ['analytics.patterns', '.insights-section > .section-title-row',
+        ['loadInsights', 'loadInteractionEffects']],
+    ['analytics.source_comparison', '.source-section > .section-title-row',
+        ['loadSourceComparison']],
+    ['analytics.weight', '.weight-analysis-section > .section-title-row',
+        ['loadWeightAnalysis']],
+];
+
+/** Whether a view's switch is on (#831); off when the module is absent. */
+function includeCorrect(viewKey) {
+    return typeof IncludeCorrectSwitch !== 'undefined'
+        && IncludeCorrectSwitch.isOn(viewKey);
+}
+
+const DIMENSION_CHART_LOADERS = [
+    [['cross_dimension_heatmap', 'study_recommendations'], 'loadCrossDimensionHeatmap'],
+    [['interaction_effects'], 'loadInteractionEffects']
+];
+
 /** Chart keys the student's own settings hide, whatever the exam says. */
 function chartsHiddenByPreferences(prefs) {
     const hidden = new Set();
@@ -100,6 +174,10 @@ class AnalyticsDashboard {
         // moment the tour starts, and what a scenario waits on.
         this.isReady = false;
         this.currentExamFilter = null;
+        // #998: the Session kind filter. 'all' is every session, and the
+        // cards that honour it (SESSION_KIND_CARDS) then read exactly as
+        // they did before the filter existed.
+        this.currentSessionKind = 'all';
         this.currentPeriod = '7d';
         this.charts = {
             subject: null,
@@ -159,6 +237,11 @@ class AnalyticsDashboard {
         // The student-wide Dashboard & Analytics settings (#504)
         await this.loadUserPreferences();
 
+        // #831: every card's Include correct answers switch, read once.
+        if (typeof IncludeCorrectSwitch !== 'undefined') {
+            await IncludeCorrectSwitch.load();
+        }
+
         // Initialize dimension analytics
         await this.initializeDimensionAnalytics();
 
@@ -168,6 +251,10 @@ class AnalyticsDashboard {
         // Load all analytics data
         await this.loadAllData();
 
+        // #831: after the first load, because the difficulty and time card
+        // draws its own heading row there.
+        this.mountIncludeCorrectSwitches();
+
         // Apply chart visibility after data is loaded
         this.applyChartVisibility();
         this.applyPreferenceVisibility();
@@ -176,6 +263,9 @@ class AnalyticsDashboard {
         this.applyChartSizes();
 
         this.startAutoRefresh();
+
+        // #1193 Wave 11: an assistant's change redraws the figures.
+        this.listenForAssistantChanges();
 
         this.isReady = true;
 
@@ -190,6 +280,26 @@ class AnalyticsDashboard {
         } catch (e) {
             console.error('Tour failed to start:', e);
         }
+    }
+
+    /**
+     * Draw each mistake card's Include correct answers switch (#831). A
+     * change reloads only that card; the module saves the choice behind it
+     * and puts the box back if the save fails.
+     */
+    mountIncludeCorrectSwitches() {
+        if (typeof IncludeCorrectSwitch === 'undefined') return;
+        for (const [viewKey, selector, loaders] of INCLUDE_CORRECT_SWITCHES) {
+            const host = document.querySelector(selector);
+            if (!host) continue;
+            IncludeCorrectSwitch.mount(host, viewKey,
+                () => Promise.all(loaders.map(name => this[name]())));
+        }
+    }
+
+    /** Study Recommendations again, with the heatmap's last scope (#824). */
+    reloadStudyRecommendations() {
+        return this.loadStudyRecommendations(this.lastRecommendationScope || {});
     }
 
     async loadUserPreferences() {
@@ -241,6 +351,75 @@ class AnalyticsDashboard {
     }
 
     /**
+     * Redraw when an assistant's change lands (#1193 Wave 11). The kinds are
+     * the data the cards count: entries, the subjects, weights, axes and
+     * levels they roll up through, error types, sessions, banks, exams and
+     * goals. A note, a relation, a plan or a setting changes no figure here.
+     * A burst is one redraw (assistant_redraw.js).
+     */
+    listenForAssistantChanges() {
+        if (typeof AssistantRedraw === 'undefined') return;
+        this.assistantRedraw = AssistantRedraw.watch({
+            name: 'analytics',
+            kinds: ['entry', 'subject', 'subject_edge', 'dimension', 'hierarchy_level',
+                'error_type', 'review_session', 'session', 'question_source', 'bank',
+                'exam', 'goal'],
+            redraw: () => this.redrawForAssistant()
+        });
+    }
+
+    /** What the overview cards say now, keyed by card. */
+    overviewSnapshot() {
+        const out = new Map();
+        document.querySelectorAll('.stat-card[data-testid]').forEach(card => {
+            const value = card.querySelector('.stat-value');
+            out.set(card.getAttribute('data-testid'), value ? value.textContent.trim() : '');
+        });
+        return out;
+    }
+
+    /**
+     * Load every shown card again, as autoRefresh does, and highlight the
+     * overview cards whose figure changed. Never alongside another load of
+     * the whole page (autoRefresh's own flag; busy means later). A load the
+     * student starts while this one runs is issued after it, and the bridge
+     * answers in order, so theirs draws last; the two loaders with more
+     * than one step (the heatmap and Study Recommendations) keep their own
+     * newest-request guard (#799). If the scope moved meanwhile, nothing is
+     * highlighted: the figures differ because of the student, not the
+     * assistant.
+     */
+    async redrawForAssistant() {
+        if (!this.isReady || this._refreshing) return false;
+        this._refreshing = true;
+        const scope = () => [this.currentExamFilter, this.currentSessionKind,
+            this.currentDimensionFilter].join('|');
+        const scopeBefore = scope();
+        const before = this.overviewSnapshot();
+        try {
+            await AssistantRedraw.keepFocus(async () => {
+                await this.loadAllData();
+                this.applyChartVisibility();
+                this.applyPreferenceVisibility();
+            });
+        } finally {
+            this._refreshing = false;
+        }
+        if (scope() !== scopeBefore) return true;
+        const after = this.overviewSnapshot();
+        const changed = [];
+        after.forEach((text, testid) => {
+            if (before.has(testid) && before.get(testid) !== text) {
+                const card = document.querySelector(`.stat-card[data-testid="${testid}"]`);
+                if (card) changed.push(card);
+            }
+        });
+        if (changed.length) AssistantRedraw.highlight(changed);
+        AssistantRedraw.announce('The assistant changed your data. The figures are up to date.');
+        return true;
+    }
+
+    /**
      * Initialize dimension analytics if exam uses dimensions
      */
     async initializeDimensionAnalytics() {
@@ -253,8 +432,17 @@ class AnalyticsDashboard {
             );
 
             const hasDimensions = await this.dimensionAnalytics.loadDimensions();
+            // The three sections compare two axes, so one dimension is not
+            // enough: the heatmap's pickers cannot hold two different axes
+            // and loadInteractionEffects returns before drawing anything,
+            // which left a heading over an empty box (#722). The gate is
+            // the same `< 2` those two already apply, made here once so the
+            // sections are never shown where they cannot work. The
+            // dimension filter is not gated: one axis is still an axis.
+            const canCompareAxes = hasDimensions
+                && this.dimensionAnalytics.getDimensions().length >= 2;
 
-            if (hasDimensions) {
+            if (canCompareAxes) {
                 // Show multi-dimensional sections
                 this.showMultiDimensionalSections(true);
 
@@ -275,6 +463,11 @@ class AnalyticsDashboard {
                 // Populate dimension pickers for heatmap
                 this.populateHeatmapDimensionPickers();
             } else {
+                // A switch from a multi-dimensional exam would otherwise keep
+                // its heatmap and insights, and loadAllData would query this
+                // exam with the last exam's axes into a hidden section.
+                this.dimensionHeatmap = null;
+                this.dimensionInsights = null;
                 this.showMultiDimensionalSections(false);
             }
         } catch (error) {
@@ -307,8 +500,6 @@ class AnalyticsDashboard {
     applyChartVisibility() {
         if (!this.analyticsConfig || !this.analyticsConfig.chart_visibility) return;
 
-        const vis = this.analyticsConfig.chart_visibility;
-
         // These three need two dimensions. The dimension gate
         // (showMultiDimensionalSections) is a capability test and this config
         // is a preference: a preference cannot switch on a section the exam
@@ -316,10 +507,6 @@ class AnalyticsDashboard {
         // This runs AFTER the gate in init() and on an exam switch, and its
         // `display = ''` used to clear both the gate's hide and the markup's
         // own display:none on a single-dimension exam (#473).
-        const dimensionOnly = new Set([
-            'cross_dimension_heatmap', 'study_recommendations', 'interaction_effects'
-        ]);
-
         // One shared CHART_SELECTORS serves this per-exam pass, the student's
         // master switches in applyPreferenceVisibility and the detail-level
         // tiers (#504). Two maps would drift, and a chart missing from one of
@@ -330,18 +517,56 @@ class AnalyticsDashboard {
         // toggles a `pref-hidden` class carrying !important. So neither can
         // reveal what the other hid, and a chart shows only if neither hid it.
         // Keep them on different mechanisms.
+        const hidden = this.chartsHiddenByExam();
         for (const [key, selector] of Object.entries(CHART_SELECTORS)) {
             const el = document.querySelector(selector);
             if (!el) continue;
-            if (dimensionOnly.has(key) && this.multiDimensionalSectionsShown !== true) {
-                el.style.display = 'none';
-            } else if (vis[key] === false) {
-                el.style.display = 'none';
-            } else {
-                // Restore visibility (clear any previous override)
-                el.style.display = '';
+            // Hide, or restore visibility (clear any previous override)
+            el.style.display = hidden.has(key) ? 'none' : '';
+        }
+    }
+
+    /**
+     * Chart keys this exam hides: the dimension gate, then the per-exam
+     * Chart Visibility checkboxes. applyChartVisibility draws this set and
+     * chartIsShown reads it, so what is hidden and what is skipped are one
+     * answer (#204).
+     */
+    chartsHiddenByExam() {
+        const hidden = new Set();
+        if (this.multiDimensionalSectionsShown !== true) {
+            DIMENSION_ONLY_CHARTS.forEach(k => hidden.add(k));
+        }
+        const vis = this.analyticsConfig && this.analyticsConfig.chart_visibility;
+        if (vis) {
+            for (const key of Object.keys(CHART_SELECTORS)) {
+                if (vis[key] === false) hidden.add(key);
             }
         }
+        return hidden;
+    }
+
+    /**
+     * Will this chart be shown once the visibility passes have run (#204)?
+     * Not if the exam hides it (chartsHiddenByExam), nor the student's own
+     * settings (chartsHiddenByPreferences), nor if it sits inside another
+     * chart's hidden section: the streak cards are inside Study Activity and
+     * Interaction Effects inside Patterns & Insights. The nesting is read
+     * from the page rather than listed, so it cannot drift from the markup.
+     */
+    chartIsShown(key) {
+        const hidden = new Set([
+            ...this.chartsHiddenByExam(),
+            ...chartsHiddenByPreferences(this.userPreferences)
+        ]);
+        if (hidden.has(key)) return false;
+        const el = document.querySelector(CHART_SELECTORS[key]);
+        if (!el) return true;
+        for (const other of hidden) {
+            const outer = document.querySelector(CHART_SELECTORS[other]);
+            if (outer && outer !== el && outer.contains(el)) return false;
+        }
+        return true;
     }
 
     /**
@@ -356,8 +581,10 @@ class AnalyticsDashboard {
             group.querySelectorAll('.size-preset-btn').forEach(btn => {
                 btn.classList.toggle('active', btn.dataset.size === savedSize);
             });
-            // Apply the size
-            if (savedSize !== 'M') {
+            // Apply the size. Several sizes redraw by reloading, so a hidden
+            // chart is left alone (#204); a load that shows it later reads
+            // its size from this.chartSizes.
+            if (savedSize !== 'M' && this.chartIsShown(chartKey)) {
                 this.applyChartSize(chartKey, savedSize);
             }
         });
@@ -472,8 +699,8 @@ class AnalyticsDashboard {
      */
     onDimensionChange(dimensionId) {
         this.currentDimensionFilter = dimensionId;
-        this.loadSubjectChart();
-        this.loadTagChart();
+        if (this.chartIsShown('subject_sunburst')) this.loadSubjectChart();
+        if (this.chartIsShown('tag_chart')) this.loadTagChart();
     }
 
     /**
@@ -1075,6 +1302,15 @@ class AnalyticsDashboard {
             this.applyChartSizes();
         });
 
+        // Session kind filter (#998). Reloads only the cards that honour it;
+        // the others do not change with it, and the note says which.
+        const kindFilter = document.getElementById('sessionKindFilter');
+        kindFilter?.addEventListener('change', async () => {
+            this.currentSessionKind = kindFilter.value || 'all';
+            this.renderSessionKindNote();
+            await this.loadSessionKindCards();
+        });
+
         // Size preset buttons
         document.querySelectorAll('.size-preset-group').forEach(group => {
             group.addEventListener('click', (e) => {
@@ -1106,33 +1342,57 @@ class AnalyticsDashboard {
     }
 
     /**
+     * Say which cards the Session kind filter reaches (#998), only while a
+     * kind is chosen. Unfiltered, the page says nothing new.
+     */
+    renderSessionKindNote() {
+        const note = document.getElementById('sessionKindNote');
+        if (!note) return;
+        const label = SESSION_KIND_FILTER_LABELS[this.currentSessionKind];
+        if (!label || this.currentSessionKind === 'all') {
+            note.textContent = '';
+            note.hidden = true;
+            return;
+        }
+        note.textContent = `Showing ${label} only in the Overview cards, By Subject, `
+            + 'By Mistake Type and Subject vs Exam Weight Analysis. '
+            + 'The other cards count every session.';
+        note.hidden = false;
+    }
+
+    /** Reload the cards that honour the Session kind filter (#998). */
+    async loadSessionKindCards() {
+        const shown = keys => keys.some(k => this.chartIsShown(k));
+        const promises = [this.loadOverviewStats()];
+        for (const [keys, loader] of CHART_LOADERS) {
+            if (SESSION_KIND_LOADERS.has(loader) && shown(keys)) promises.push(this[loader]());
+        }
+        await Promise.all(promises);
+    }
+
+    /**
      * Load all analytics data
      */
     async loadAllData() {
         console.log('Loading analytics data...');
 
-        const promises = [
-            this.loadOverviewStats(),
-            this.loadSubjectChart(),
-            this.loadTagChart(),
-            this.loadActivityChart(),
-            this.loadActivityHeatmap(),
-            this.loadGoalWidget(),
-            this.loadDifficultyDistribution(),
-            this.loadDifficultyTime(),
-            this.loadInsights(),
-            this.loadWeightAnalysis(),
-            this.loadSourceComparison()
-        ];
+        // A loader whose charts are all hidden is skipped (#204). Every path
+        // that can reveal a chart (init, the exam filter, autoRefresh) calls
+        // this first and the visibility passes after, and both read the same
+        // answer, so a chart that comes back on is loaded before it shows.
+        const shown = keys => keys.some(k => this.chartIsShown(k));
+        const promises = [this.loadOverviewStats()];
+        for (const [keys, loader] of CHART_LOADERS) {
+            if (shown(keys)) promises.push(this[loader]());
+        }
 
         // Add multi-dimensional analytics if available
         if (this.dimensionAnalytics && this.dimensionAnalytics.examUsesDimensions()) {
             // Study Recommendations is loaded by the heatmap, with the
             // heatmap's scope, every time it draws (#824).
-            promises.push(
-                this.loadCrossDimensionHeatmap(),
-                this.loadInteractionEffects()
-            );
+            for (const [keys, loader] of DIMENSION_CHART_LOADERS) {
+                if (shown(keys)) promises.push(this[loader]());
+            }
         }
 
         await Promise.all(promises);
@@ -1143,7 +1403,8 @@ class AnalyticsDashboard {
      */
     async loadOverviewStats() {
         try {
-            const data = await api.getAnalyticsOverview(this.currentExamFilter);
+            const data = await api.getAnalyticsOverview(this.currentExamFilter, this.currentSessionKind,
+                includeCorrect('analytics.by_subject'));
 
             console.log('Analytics overview response:', data);
 
@@ -1178,8 +1439,14 @@ class AnalyticsDashboard {
                     `${data.completed_sessions || 0} completed`;
 
                 // Average difficulty
+                // `null` when no entry is rated (#659). A rating runs 1-5, so
+                // there is no number to show: the value stays empty and "out
+                // of 5", which ships hidden, stays hidden (#289's rule).
                 const diffValue = document.querySelector('#avgDifficulty .value');
-                diffValue.textContent = data.avg_difficulty?.toFixed(1) || '0.0';
+                const diffLabel = document.querySelector('#avgDifficulty .difficulty-label');
+                const rated = typeof data.avg_difficulty === 'number';
+                diffValue.textContent = rated ? data.avg_difficulty.toFixed(1) : '';
+                diffLabel.classList.toggle('hidden', !rated);
             }
         } catch (error) {
             console.error('Error loading overview stats:', error);
@@ -1205,12 +1472,16 @@ class AnalyticsDashboard {
                     // would state an equality that isn't true here.
                     hierarchyData = await api.getSubjectHierarchyWithMistakesByDimension({
                         examContextId: this.currentExamFilter,
-                        dimensionId: this.currentDimensionFilter
+                        dimensionId: this.currentDimensionFilter,
+                        sessionKind: this.currentSessionKind,
+                        includeCorrect: includeCorrect('analytics.by_subject')
                     });
                 } else {
                     // Load standard hierarchy
                     hierarchyData = await api.getSubjectHierarchyWithMistakes({
-                        examContextId: this.currentExamFilter
+                        examContextId: this.currentExamFilter,
+                        sessionKind: this.currentSessionKind,
+                        includeCorrect: includeCorrect('analytics.by_subject')
                     });
                 }
 
@@ -1271,7 +1542,9 @@ class AnalyticsDashboard {
                 // No exam selected - fall back to flat subject analytics
                 const data = await api.getSubjectAnalytics({
                     examContextId: null,
-                    limit: 5
+                    limit: 5,
+                    sessionKind: this.currentSessionKind,
+                    includeCorrect: includeCorrect('analytics.by_subject')
                 });
 
                 console.log('Subject analytics response (no exam filter):', data);
@@ -1469,7 +1742,9 @@ class AnalyticsDashboard {
 
             const data = await api.getTagAnalytics({
                 examContextId: this.currentExamFilter,
-                dimensionId: this.currentDimensionFilter
+                dimensionId: this.currentDimensionFilter,
+                sessionKind: this.currentSessionKind,
+                includeCorrect: includeCorrect('analytics.by_mistake_type')
             });
 
             console.log('Tag analytics response:', data);
@@ -1912,7 +2187,8 @@ class AnalyticsDashboard {
      */
     async loadDifficultyDistribution() {
         try {
-            const data = await api.getDifficultyDistribution(this.currentExamFilter);
+            const data = await api.getDifficultyDistribution(this.currentExamFilter,
+                includeCorrect('analytics.difficulty_distribution'));
 
             if (data) {
                 this.renderDifficultyBars(data);
@@ -1933,7 +2209,10 @@ class AnalyticsDashboard {
         if (!this.difficultyTimeCard) {
             this.difficultyTimeCard = new DifficultyTimeCard({ mount, scope: {} });
         }
-        await this.difficultyTimeCard.load({ examContextId: this.currentExamFilter });
+        await this.difficultyTimeCard.load({
+            examContextId: this.currentExamFilter,
+            includeCorrect: includeCorrect('analytics.difficulty_time')
+        });
     }
 
     /**
@@ -1985,7 +2264,8 @@ class AnalyticsDashboard {
         try {
             const data = await api.getPatternsAndInsights({
                 examContextId: this.currentExamFilter,
-                limit: 5
+                limit: 5,
+                includeCorrect: includeCorrect('analytics.patterns')
             });
 
             if (data) {
@@ -2056,7 +2336,8 @@ class AnalyticsDashboard {
         const section = document.querySelector('.source-section');
         try {
             const data = await api.getSourceComparison({
-                examContextId: this.currentExamFilter || null
+                examContextId: this.currentExamFilter || null,
+                includeCorrect: includeCorrect('analytics.source_comparison')
             });
 
             // No question bank has entries yet: say nothing rather than
@@ -2167,7 +2448,7 @@ class AnalyticsDashboard {
                     container.innerHTML = `
                         <div class="empty-state">
                             <p>Please select an exam to view weight analysis.</p>
-                            <p class="empty-hint">This analysis compares your mistakes with exam subject weights.</p>
+                            <p class="empty-hint">This analysis compares your study with the exam's subject weights.</p>
                         </div>
                     `;
                 }
@@ -2193,7 +2474,9 @@ class AnalyticsDashboard {
                     'Choose a dimension to compare its subjects with their exam weights.',
                     'Each dimension covers the whole exam on its own, so they are compared one at a time.');
             } else {
-                await this.weightAnalysis.load(this.currentExamFilter, scope);
+                await this.weightAnalysis.load(this.currentExamFilter,
+                    { ...scope, sessionKind: this.currentSessionKind,
+                      includeCorrect: includeCorrect('analytics.weight') });
             }
 
             // Stage 9: render the confidence breakdown card. We do
@@ -2348,11 +2631,13 @@ class AnalyticsDashboard {
             const data = await api.getCrossDimensionPerformance({
                 examContextId: this.currentExamFilter,
                 minEntries: 1,
+                includeCorrect: includeCorrect('analytics.cross_dimension'),
                 ...scope
             });
             if (ticket !== this.heatmapRequest) return null;
             // Recommendations rank exactly these cells (#824). Not awaited:
             // the heatmap's own result must not wait on a second query.
+            this.lastRecommendationScope = scope;
             this.loadStudyRecommendations(scope);
 
             if (!data || !data.matrix || data.matrix.length === 0) {
@@ -2401,6 +2686,7 @@ class AnalyticsDashboard {
             const data = await api.getWeightedStudyRecommendations({
                 examContextId: this.currentExamFilter,
                 limit: 5,
+                includeCorrect: includeCorrect('analytics.recommendations'),
                 ...scope
             });
             if (seq !== this.recommendationsRequest) return;
@@ -2452,7 +2738,8 @@ class AnalyticsDashboard {
                 examContextId: this.currentExamFilter,
                 dimensionAId: dimensions[0].id,
                 dimensionBId: dimensions[1].id,
-                threshold: 0.10
+                threshold: 0.10,
+                includeCorrect: includeCorrect('analytics.patterns')
             });
 
             this.dimensionInsights.renderInteractionEffects(data);
@@ -2484,6 +2771,9 @@ class AnalyticsDashboard {
             params.set('subjects', `${data.dimA.id},${data.dimB.id}`);
             params.set('subject_mode', 'and');
             params.set('include_children', 'true');
+            // #831 Wave 2: land on what the cell counted, mistakes unless the
+            // card's Include correct answers switch is on.
+            params.set('is_correct', includeCorrect('analytics.cross_dimension') ? 'all' : '0');
             window.location.href = `entry_browser.html?${params.toString()}`;
             return;
         }
@@ -2523,4 +2813,23 @@ const WEIGHT_SOURCES_TIP = "Where your subjects' weights came from. It describes
 // Initialize dashboard when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
     window.dashboard = new AnalyticsDashboard();
+    // #984 Wave 5: an assistant may point at one card (highlight_card). The
+    // card names are CHART_SELECTORS' keys, mirrored by ANALYTICS_CARDS in
+    // app/screen_routes.py; a hidden card answers card_hidden.
+    if (typeof AiScreen !== 'undefined') {
+        AiScreen.register({
+            route: 'analytics',
+            isReady: () => !!(window.dashboard && window.dashboard.isReady),
+            handlers: {
+                highlight: (card) => {
+                    const selector = CHART_SELECTORS[card];
+                    if (!selector) {
+                        return { ok: false, code: 'unknown_card',
+                                 message: 'Analytics has no card called ' + card + '.' };
+                    }
+                    return AiScreen.highlightElement(document.querySelector(selector));
+                }
+            }
+        });
+    }
 });

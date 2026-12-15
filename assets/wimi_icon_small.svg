@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>WIMI</title>
+  <rect width="256" height="256" rx="56" fill="#12495a"/>
+  <path d="M50 110 L34 30 L110 92 Z" fill="#f47b26"/>
+  <path d="M206 110 L222 30 L146 92 Z" fill="#f47b26"/>
+  <path d="M40 104 L216 104 L224 144 L128 226 L32 144 Z" fill="#f47b26"/>
+  <path d="M38 150 L128 182 L218 150 L128 226 Z" fill="#fdf6ec"/>
+  <path d="M64 112 C64 40 192 40 192 112 Z" fill="#9a6440"/>
+  <rect x="50" y="98" width="156" height="24" rx="12" fill="#6b4228"/>
+  <path d="M70 146 Q90 130 110 146" stroke="#1b2a2f" stroke-width="14" stroke-linecap="round" fill="none"/>
+  <line x1="190" y1="168" x2="222" y2="204" stroke="#0d3743" stroke-width="20" stroke-linecap="round"/>
+  <circle cx="166" cy="146" r="32" fill="#cfe9ef" stroke="#0d3743" stroke-width="16"/>
+  <circle cx="166" cy="146" r="13" fill="#1b2a2f"/>
+</svg>

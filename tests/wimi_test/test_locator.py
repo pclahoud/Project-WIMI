@@ -362,6 +362,10 @@ def test_attribute_returns_none_when_value_is_none() -> None:
 # was that: WIMI's Add Subject modal animates its Save button 41.8 px
 # over ~200 ms, and 4 of 20 clicks into that window never reached the
 # bridge.
+#
+# #1230: two equal rects can be two reads of one frame, so the scriptlet
+# also reports ``moving`` from a running geometry animation on the target
+# or an ancestor; see ``_wait_clickable`` for the measurement.
 
 
 def _moving_sample(y: float) -> dict:
@@ -497,15 +501,94 @@ def test_the_readiness_scriptlet_sends_the_rect_back() -> None:
     assert "rect: [rect.left, rect.top, rect.width, rect.height]" in expression
 
 
-def test_the_stability_wait_does_not_use_getanimations() -> None:
-    """``document.getAnimations()`` was measured and rejected (#117).
+def test_equal_rects_while_an_animation_runs_are_not_rest() -> None:
+    """#1230: two reads inside one frame see the same mid-transition rect.
 
-    It blocked 150 ms on every ``.dictation-btn`` press for three colour
-    transitions that cannot move the button, which pushed
-    ``test_a_dictated_answer_survives_the_autosave`` across its own
-    1200 ms autosave boundary -- 8 failures in 8 runs. Re-adding it would
-    be a silent retiming of every scenario that clicks a button with a
-    ``transition`` on it, which is most of them.
+    Measured: all 40 Save presses on the Add Child modal were dispatched
+    while the button was still scaled, because two samples 16 ms apart
+    fell in one frame and read the same transform; 17 of 40 lost the
+    press to the ``.modal`` behind it. ``moving`` comes from the
+    animation's own play state, so equal rects must not settle while it
+    is true.
+    """
+    tab = _make_tab()
+    still_scaled = {"ready": True, "x": 10.0, "y": 50.0,
+                    "rect": [0.0, 45.0, 20.0, 10.0], "moving": True}
+    at_rest = {"ready": True, "x": 10.0, "y": 60.0,
+               "rect": [0.0, 55.0, 20.0, 10.0], "moving": False}
+    tab.Runtime.evaluate.side_effect = [
+        _eval_value(still_scaled), _eval_value(still_scaled),
+        _eval_value(still_scaled), _eval_value(at_rest), _eval_value(at_rest),
+    ]
+    wl = WimiLocator(tab, LocatorStrategy.TESTID, "document.querySelector('#x')")
+
+    wl.click()
+
+    assert tab.Runtime.evaluate.call_count == 5
+    for call in tab.Input.dispatchMouseEvent.call_args_list:
+        assert call.kwargs["y"] == 60.0, (
+            "click dispatched at a point read while an animation was still "
+            "moving the target -- that is #1230"
+        )
+
+
+def test_a_target_that_keeps_animating_is_still_clicked() -> None:
+    """The #1230 signal is under the same ceiling as the rect (#117).
+
+    A perpetual geometry animation on an ancestor must delay a click by
+    at most the budget, never refuse it.
+    """
+    tab = _make_tab()
+    tab.Runtime.evaluate.return_value = _eval_value(
+        {"ready": True, "x": 1.0, "y": 2.0,
+         "rect": [0.0, 0.0, 5.0, 5.0], "moving": True}
+    )
+    wl = WimiLocator(tab, LocatorStrategy.TESTID, "document.querySelector('#x')")
+
+    wl.click(timeout_ms=200)
+
+    assert tab.Input.dispatchMouseEvent.call_count == 3
+
+
+def _geometry_predicate() -> "re.Pattern[str]":
+    """The JS geometry regex, compiled in Python (same syntax here)."""
+    import re
+
+    from wimi_test.locator import _GEOMETRY_PROPERTY_JS
+
+    body = re.search(r"/(\^.*\$)/", _GEOMETRY_PROPERTY_JS)
+    assert body, _GEOMETRY_PROPERTY_JS
+    return re.compile(body.group(1))
+
+
+@pytest.mark.parametrize("prop", [
+    "transform", "translate", "top", "width", "height", "marginTop",
+    "max-height", "padding-left", "border-top-width",
+])
+def test_a_geometry_property_counts_as_motion(prop: str) -> None:
+    assert _geometry_predicate().match(prop.replace("-", "").lower())
+
+
+@pytest.mark.parametrize("prop", [
+    # The #117 rejection: three colour transitions on .dictation-btn
+    # blocked every press and retimed the autosave scenario 8 runs in 8.
+    "background-color", "color", "border-color", "box-shadow",
+    # The Add Child modal's own non-moving transitions.
+    "opacity", "visibility",
+    # getKeyframes() metadata keys, present on every keyframe.
+    "offset", "computedOffset", "easing", "composite",
+])
+def test_a_property_that_cannot_move_a_box_is_ignored(prop: str) -> None:
+    """Narrowing ``getAnimations`` is what makes it usable at all (#117)."""
+    assert not _geometry_predicate().match(prop.replace("-", "").lower())
+
+
+def test_the_readiness_scriptlet_reports_animated_motion() -> None:
+    """The JS half must send ``moving`` and scope it to the target's chain.
+
+    A missing field means "stationary", so a refactor dropping it would
+    leave the tests above passing against a locator that no longer sees
+    an animation.
     """
     tab = _make_tab()
     tab.Runtime.evaluate.return_value = _eval_value(
@@ -516,7 +599,10 @@ def test_the_stability_wait_does_not_use_getanimations() -> None:
     wl.click()
 
     expression = tab.Runtime.evaluate.call_args.kwargs["expression"]
-    assert "getAnimations" not in expression
+    assert "moving: moving" in expression
+    assert "a.playState !== 'running'" in expression
+    assert "host === el || host.contains(el)" in expression
+    assert "fx.pseudoElement" in expression
 
 
 # ---------------------------------------------------------------- fill

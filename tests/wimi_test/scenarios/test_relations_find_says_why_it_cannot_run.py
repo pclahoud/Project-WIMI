@@ -18,7 +18,8 @@ engine** — recorded here because the issue flagged it as the one claim wanting
 confirmation in the app, and because a wrong mechanism in a fix's comments is
 how the fix gets undone later. The issue said Chromium dispatches no mouse
 events to a disabled form control, so the tooltip could never open for anybody.
-Measured on QtWebEngine 6.9.2 / Chromium 130, offscreen, with a disabled
+Measured on QtWebEngine 6.9.2 / Chromium 130 (WIMI moved to 140 in #993,
+2026-11-12; not re-measured there), offscreen, with a disabled
 ``<button>`` and a disabled ``<input>`` inserted on this very page:
 
     disabled <button>   pointerover, mouseover, mouseenter, mousemove; :hover matches

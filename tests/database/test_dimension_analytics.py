@@ -1698,20 +1698,14 @@ class TestIntersectionEntriesScoping:
 class TestIntersectionEntriesIgnoresGraph:
     """Separate defect: the graph-first read, not §5.4.
 
-    ``get_intersection_entries`` used to call
-    ``_graph_get_intersection_entries`` and return its answer whenever it
-    was non-empty. The graph's hierarchy comes from
-    ``GraphMixin._etl_subjects``, built from the legacy
-    ``subject_nodes.parent_id`` column, and ``EdgesMixin`` does no graph
-    dual-write -- so a parent added via ``add_parent``/``add_edge`` never
-    reaches it. A *partial* graph answer is truthy and was trusted, which
-    silently bypassed every fix on the SQLite branch of the same
-    function. The graph also has no ``mapping_type`` and no
-    ``primary_parent_id`` on ``TAGGED_TO``, so §5.4 is unrepresentable
-    there.
+    ``get_intersection_entries`` used to ask the graph first and return
+    its answer whenever it was non-empty, and a *partial* graph answer was
+    truthy and trusted. The graph layer was removed in #1007 Wave 0, so
+    the stub that stood in for it here is gone; what is left is the live
+    half: the SQLite answer carries both entries at the intersection.
     """
 
-    def test_a_partial_graph_answer_is_not_trusted(
+    def test_both_entries_at_the_intersection_are_returned(
         self, db_with_hierarchical_dim_exam,
     ):
         d = db_with_hierarchical_dim_exam
@@ -1727,33 +1721,11 @@ class TestIntersectionEntriesIgnoresGraph:
                             [(arrhythmia.id, 'primary', None),
                              (mgmt.id, 'primary', None)])
 
-        # Stand in for the real failure mode: the graph knows one of the
-        # two entries (the one reachable through the legacy column) and
-        # nothing about the other.
-        calls = []
+        got = {e['id'] for e in db.get_intersection_entries(
+            exam.id, cardio.id, dim1, mgmt.id, dim2)}
 
-        def partial(*args, **kwargs):
-            calls.append(args)
-            return [first]
-
-        db._graph_get_intersection_entries = partial
-
-        # _graph_read_ready is a read-only property, and it is True on a
-        # real profile. Force it so this test does not silently pass just
-        # because the graph happened to be unavailable in the fixture.
-        from unittest import mock
-        with mock.patch.object(type(db), '_graph_read_ready',
-                               property(lambda self: True)):
-            got = {e['id'] for e in db.get_intersection_entries(
-                exam.id, cardio.id, dim1, mgmt.id, dim2)}
-
-        assert calls == [], (
-            "The graph was consulted. SQLite is authoritative here; see "
-            "the docstring on get_intersection_entries."
-        )
         assert {first, second} <= got, (
-            f"A partial graph answer was trusted and truncated the "
-            f"result to {got}."
+            f"The intersection lost an entry: {got}."
         )
 
 

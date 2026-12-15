@@ -51,13 +51,19 @@ EXPECTED = {
         "GNU LGPL v3 (Qt 6 and QtWebEngine)",
         "GNU LESSER GENERAL PUBLIC LICENSE",
     ),
-    # apache.org's LICENSE-2.0.txt, byte for byte (checked against the site
-    # when added, #336). Conveyed for a relations-runtime component whose wheel
-    # declares Apache but ships no text -- see scripts/relations_third_party.py.
-    Path("licenses/Apache-2.0.txt"): (
-        "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-        "Apache License 2.0 (relations-runtime components that ship no text)",
-        "Apache License",
+    # Windows builds only (#1193 Wave 5): pywinpty's console programs. Source
+    # URL and commit for each are in stage_license_files.py beside
+    # WINDOWS_ONLY_LICENSE_FILES. The Windows Terminal text is CRLF as
+    # published, so its digest is of the CRLF bytes.
+    Path("licenses/Windows-Terminal-MIT.txt"): (
+        "5d177f23ecfeb0ea8e050b6a5a16355e1ae9a0b286436ca8f83ed08b3795be6b",
+        "MIT (Microsoft: conpty.dll, OpenConsole.exe; Windows builds)",
+        "Copyright (c) Microsoft Corporation.",
+    ),
+    Path("licenses/winpty-MIT.txt"): (
+        "c39e428064b4f3e4fe81a975bf0fd3b845922b431bc4d9a7ffc8bfb091981836",
+        "MIT (winpty 0.4.3: winpty.dll, winpty-agent.exe; Windows builds)",
+        "The MIT License (MIT)",
     ),
 }
 
@@ -140,6 +146,25 @@ def main() -> int:
                 f"{script}: does not call {STAGER}, so a build on that platform\n"
                 f"    would ship without its licence texts or source notice (#272)."
             )
+
+    # 2b. Every pinned text is one the stager actually stages, on some
+    #     platform. A pinned file nothing ships is a promise nobody keeps.
+    staged = set()
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "_wimi_stager", REPO_ROOT / "scripts" / STAGER)
+        stager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stager)
+        for platform in ("win32", "darwin"):
+            staged |= {src for src, _ in stager.licence_files_for(platform)}
+    except Exception as exc:  # noqa: BLE001 - reported as a problem
+        problems.append(f"{STAGER}: could not be read for its file list ({exc})")
+    else:
+        for rel in EXPECTED:
+            if rel not in staged:
+                problems.append(
+                    f"{rel}: pinned here but {STAGER} stages it on no platform.")
 
     # 3. The LGPL pin still matches what the installed Qt wheels declare.
     #    Informational when the wheels are absent -- CI need not install Qt.

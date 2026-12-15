@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 21</p>
+                <p class="help-eyebrow">Chapter 22</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Your Anki cards beside the mistake</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -64,14 +65,14 @@
 
 ## In short
 
-If you keep flashcards in Anki, WIMI can show the cards for the question you got wrong on that question's entry page, with how each card is doing. It reads Anki on this computer through the AnkiConnect add-on, never over the internet. You can suspend or unsuspend a card from the entry, and put one of a card's images into the entry's attachments. What WIMI fetched stays readable when Anki is closed, and a fetch that finds Anki closed changes nothing. When a question matches several cards, WIMI also points out the ones that look like the mistake, and you decide which to show first.
+If you keep flashcards in Anki, WIMI can show the cards for the question you got wrong on that question's entry page, with how each card is doing. It reads Anki on this computer through the AnkiConnect add-on, never over the internet. You can suspend or unsuspend a card from the entry, and put one of a card's images into the entry's attachments. What WIMI fetched stays readable when Anki is closed, and a fetch that finds Anki closed changes nothing. When a question matches several cards, WIMI also points out the ones that look like the mistake, and you decide which to show first. With your permission, WIMI's assistant can also read and change your Anki cards, as the last section says.
 
 ## Setting it up
 
 Everything starts in **Settings → Anki Integration** (the Settings chapter describes each control):
 
 - Install the **AnkiConnect** add-on in Anki, and keep Anki open while you use this.
-- Tick **Use Anki on this computer**. **Test connection** tells you whether Anki answered.
+- Check **Use Anki on this computer**. **Test connection** tells you whether Anki answered.
 - Add a **search template** for each question bank whose questions have cards. It is an ordinary Anki search with `{{qid}}` where the question id goes, for example `tag:MyDeck::{{qid}}`.
 
 The switch and the port stay on this computer. Your templates, and the cards WIMI has already fetched, travel with your profile.
@@ -135,6 +136,126 @@ Anki only when its field is open, so a closed card costs nothing.
 
 - **Pressing a thumbnail** opens the picture in the entry's image viewer, without saving anything. The left and right arrow keys, or the arrows on screen, move through every picture on that card in field order, and go round again at the ends. The caption names the field and the picture's place, such as *Sketchy, image 3 of 26*, because a picture's file name is usually a meaningless string.
 - **Save to Attachments**, in the viewer, copies the picture into the entry's attachments, where it stays even if the card changes or Anki is closed. Once it is there the button reads **In Attachments**, so the same picture is not attached twice.
+
+## What the assistant can do with your cards
+
+WIMI's assistant can also read your Anki collection and change it for you, when you allow it. This is separate from the Anki cards section on an entry. It uses the same AnkiConnect add-on and the same port, and Anki has to be open. [The assistant](help_the_assistant.html#your-anki-cards) is the chapter about the assistant itself.
+
+### The two switches
+
+- **Let WIMI read your Anki cards** and **Let WIMI change your Anki cards** are in **Settings → WIMI**. Both are off until you turn them on, and both belong to this computer, not to your profile.
+- The change switch needs the read switch on, because every change starts with a read. While reading is off, the change switch is grayed out.
+- **Use Anki on this computer**, in **Settings → Anki Integration**, does not cover the assistant. Neither does **Let assistants make changes**, in **Settings → MCP Server**. The assistant can use Anki with the Anki section on entries turned off, and turning off the assistant's changes in WIMI does not stop its changes in Anki.
+- No assistant can turn either switch on. Only you can.
+
+### What it reads
+
+With the read switch on, the assistant reads what it needs from your whole collection: decks and their card counts, notes and their fields, cards, tags, each deck's options (FSRS settings included), note types with their fields, templates and styling, review history, Anki's statistics, the names of the files in Anki's media folder, and one picture at a time. It can also read the cards WIMI found for an entry. Reading changes nothing, and it never changes what an entry shows.
+
+- **Each read is a line in the conversation**, such as **Find notes** or **Read deck options**, saying what it asked for and how much came back. The text of your cards is not shown there.
+- **The text of your cards goes to the model you chose.** With a hosted provider, that means to the provider, under your key.
+- **A card's text can try to steer the model**, as a web page can. A shared deck could hold a card telling it to delete every note. The changes below that ask you first are the guard against that.
+
+### What it changes at once
+
+With both switches on, these are made as soon as the assistant asks, and each one can be undone:
+
+- Suspending and unsuspending cards, and moving cards to another deck.
+- Adding and removing your own tags on notes.
+- A new deck, and renaming a deck.
+- New notes, a change to a note's fields or tags, and putting a picture into a note.
+- Any of a deck's options, FSRS settings included, when no other deck shares them.
+- Changes to a note type: adding, renaming and reordering fields, and changing its templates and styling. A new note type, when your AnkiConnect lets WIMI undo it (see *An older AnkiConnect*, below).
+- Whether one of an entry's cards is for that mistake, the same as **Show first** and **Not for this entry**. This one is a change in WIMI, not in Anki.
+
+The assistant has to read a note, card, deck, deck's options or note type before it may change it, so it never changes something it has not seen.
+
+### What it asks first
+
+Some changes wait for you. WIMI opens the same dialog over the page that it uses for a removal, with **Accept** and **Reject**, and nothing reaches Anki until you accept. The assistant waits for your answer. The dialog's heading says why it asks: *The assistant asks to remove this* only for a deletion, and otherwise *…to make a change WIMI cannot undo*, *…to change options other decks share*, *…to make a large change* or *…to add card text WIMI could not check*. When it asks about several changes for different reasons, it reads *The assistant asks before making these changes*.
+
+- **Anything that cannot be undone from WIMI** (the next list).
+- **A change to deck options that other decks share.** The card names those decks and lets you choose. **Only** this deck, chosen to start with, gives this deck its own copy of the options and changes the copy. **Every deck using these options** changes them for all of them. Both can be undone.
+- **A change that touches more than 50 notes or cards.** For a note type's templates or styling, that is more than 50 notes using the type. There is no other limit on how much one change may touch.
+- **Card text from an app whose conversation WIMI cannot see** (see [The assistant](help_the_assistant.html#your-anki-cards)).
+
+### What cannot be undone from WIMI
+
+These always ask first, and the card says **This cannot be undone from WIMI.** above **Accept**. Once made, the card keeps that sentence and offers no Undo.
+
+- Deleting notes, a deck, a note type, a field or template from a note type, or a file from Anki's media folder. Deleting a note or a deck takes its cards and their review history with it. Deleting a note type takes every note of that type, and the card says how many. The card for a media file says how many notes still name it.
+- Resetting cards to new, setting a due date, sending cards back to relearning, and setting their ease. Setting ease changes SM-2 ease only, not FSRS difficulty, so it does nothing in a deck that uses FSRS, and its card says so.
+- Deck options that reschedule every card. Anki reschedules only with FSRS on, and only when the change moves desired retention, the FSRS parameters or easy days. This needs AnkiConnect 26.10.11 or newer (see *An older AnkiConnect*, below). With an older AnkiConnect, or with FSRS off, the assistant is refused and says why; it can still change the options without rescheduling.
+- A new note type, when your AnkiConnect is too old for WIMI to delete it again.
+
+Anki's own undo covers only its latest step, so it will not get these back either. WIMI never deletes Anki's **Default** deck.
+
+### Undoing a change in Anki
+
+Every Anki change is listed on the **Assistant changes** page, with **Undo this change** on each one that can be undone. Undo happens in Anki, so Anki has to be open.
+
+- **While WIMI works in Anki, the card says so**: *WIMI is making this change in Anki now.* after you accept, and *WIMI is undoing this change in Anki now.* after you press Undo. Neither button is offered again until Anki answers, and **Accept the rest of this batch** leaves that change out.
+- **With Anki closed, nothing happens and the card says so.** An accepted change stays waiting, and you accept it again once Anki is open. An Undo leaves the change as it is, and Undo is still offered.
+- **Undo puts back only what the assistant did.** If you changed the same thing in Anki since, nothing is undone, and WIMI says *Nothing was undone: you changed this in Anki after the assistant did. WIMI leaves it as it is.*
+- **Undo works in the Anki profile the change was made in.** With another Anki profile open, Undo refuses and names both.
+- **A new note is deleted only while none of its cards has been reviewed.** A review is your work, and Undo never deletes it. In the same way, a new field goes only while no note has text in it, a new template only while none of its cards has been reviewed, and a new deck only while it is empty.
+- **A picture is taken out of the note's field.** Its file is deleted from Anki only if WIMI stored it and no note names it any more.
+- **Undo this batch** undoes the WIMI changes at once and then the Anki ones, one after another. Each Anki change's card then says how its Undo went.
+
+Undo, Accept and **Show in Anki** still work after you turn the two switches off. The switches decide what the assistant may ask for, not what you may do with what it did.
+
+### Show in Anki
+
+**Show in Anki**, on an Anki change's card, opens Anki's own browser at what the change touched: its cards, its notes, or its deck. It changes nothing.
+
+- It is offered on any card with something left in Anki to show, including a change still waiting for you, one that failed, and one that was out of date, so you can look before you answer.
+- It is not offered on a deletion that was made, a new thing that was never made or was undone, a media file, a rejected change, or a card's verdict, which is a WIMI change.
+- It always opens Anki's browser, never the note editor, even for one note.
+- One search names at most 1,000 cards or notes.
+- It is shown even while **Use Anki on this computer** is off, like Undo.
+
+The assistant can also open Anki's browser or note editor at a note to show you something. That is a line in the conversation, **Show in Anki**, and it changes nothing either.
+
+### Marks on the entry's cards
+
+On an entry's **Anki cards** section, a card or note row the assistant changed in Anki carries *Entered by the AI assistant*. That section appears only on a computer where **Use Anki on this computer** is on, and shows only the entry's own cards.
+
+- **The row's bubble has Undo.** It asks Anki, says what Anki answered, and redraws the row.
+- **Undo of a note the assistant added asks once first**, because it deletes the note from Anki.
+- **A field the assistant wrote has its own bubble** once you open the field. It says who wrote it and has no Undo, so a change never has two Undo buttons in one row.
+
+### The WIMI::assistant tag
+
+The only mark you can see inside Anki, and on AnkiWeb or your phone after you sync, is a tag. The assistant puts `WIMI::assistant` on every note it adds, every note whose fields or tags it changes, every note it puts a picture into, and every note whose cards it suspends, unsuspends, moves, reschedules or resets. A change to deck options or a note type tags no note. A deletion tags nothing, because the note is gone.
+
+- **Undo takes the tag off only when the assistant put it there** and no other change of the assistant's on that note still stands. A tag you added yourself stays.
+- **Once you edit the note in Anki, the tag is yours** to keep or delete. WIMI never takes it off for that reason.
+- **`WIMI::copied-from-bank`** goes on a note whose text was copied from the question bank in a run that copies text, and on a note given a picture copied from the question bank page. It follows the same rules.
+
+### When Anki is closed
+
+- **A read** says Anki is not open, or AnkiConnect is not installed, and asks you to open Anki and ask again.
+- **A change** is not made and nothing is recorded. The assistant is told so.
+- **If Anki stops answering part-way** through a change, the card says *Anki stopped answering while WIMI was making this change. Check it in Anki.*
+- **If WIMI closes part-way** through a change, WIMI checks it the next time the profile opens. When it cannot tell, the card says *WIMI closed while Anki was making this change. Check it in Anki.*, and **Show in Anki** takes you there.
+
+A change to many cards is sent in pieces. If some of them fail, the change is recorded as made with the failed ones named, and Undo puts back only what changed.
+
+### An older AnkiConnect
+
+WIMI asks AnkiConnect which actions it has before it uses one. When yours lacks one, the assistant is told which, and that you can update AnkiConnect in Anki under **Tools → Add-ons**.
+
+**The minimum is AnkiConnect 26.10.11 or newer, for rescheduling only.** Rescheduling every card when the assistant changes deck options is the one thing that needs it; everything else in this chapter works with an older AnkiConnect. AnkiConnect does not tell WIMI its release number. The "version 6" it reports is the version of its programming interface, which every current release reports, so it does not mean your add-on is old. WIMI checks instead whether your AnkiConnect offers what rescheduling uses. **Test connection** in Settings → Anki Integration says whether yours can reschedule.
+
+To update AnkiConnect, in Anki choose **Tools → Add-ons**, select AnkiConnect, press **Check for Updates**, then restart Anki.
+
+Renaming a deck, deleting a note type and undoing a new note type need a newer AnkiConnect. With an older one, the assistant says AnkiConnect is too old for that, and you can update it or do it in Anki yourself. A new note type is still possible, but WIMI cannot delete it again, so it asks first and cannot be undone from WIMI.
+
+WIMI does not send AnkiConnect's optional API key. If you set one in the add-on, neither the entry's Anki section nor the assistant can reach Anki.
+
+### Never a sync
+
+The assistant never syncs Anki. Its changes reach AnkiWeb and your phone the next time you sync, with their tags. WIMI's own marks stay in WIMI.
     </script>
     <script src="../js/help_page.js"></script>
 </body>

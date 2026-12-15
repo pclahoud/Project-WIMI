@@ -79,7 +79,18 @@
      * @returns {Promise<*>} the job's result.
      */
     api.runAnkiJob = async function(kind, params, onProgress) {
-        var started = await api.startAnkiJob(kind, params);
+        var started;
+        try {
+            started = await api.startAnkiJob(kind, params);
+        } catch (e) {
+            // #951: startAnkiJob never contacts Anki -- the work runs on a
+            // worker only after a job starts -- so an error here is always
+            // WIMI refusing (no template, an unsearchable id, cards that are
+            // not this entry's, Anki switched off). Mark it, so the page does
+            // not word it as a failure to reach Anki.
+            if (e && !e.kind) e.kind = 'local';
+            throw e;
+        }
         for (;;) {
             var report = await api.pollAnkiJob(started.job_id);
             if (report.state === 'done') return report.result;

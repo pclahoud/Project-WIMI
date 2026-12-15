@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 17</p>
+                <p class="help-eyebrow">Chapter 18</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Reading the analytics dashboard</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -68,28 +69,48 @@ The analytics dashboard is one long page of cards, each answering a different qu
 
 ## Two places numbers appear
 
-The dashboard has a small **Quick Analytics** panel with four stats and a
+The dashboard has a small **Quick Analytics** panel with five stats and a
 **View Full Report** link. That link opens the analytics dashboard, which is
 what this chapter is about. You can also get there from an exam card's
 **Analytics** button.
 
-The four stats on the small panel are worth naming because one of them is the
+The five stats on the small panel are worth naming because two of them are the
 closest thing WIMI has to a league table:
 
 - **This week**, how many entries, with the change against the week before.
-- **Top subject**, the subject carrying the most mistakes, with its count.
+- **Top system**, the top-level subject whose branch holds the most mistakes, with its count.
+- **Top topic**, the subject you named as primary on the most entries, with its count.
 - **Top mistake**, the error type you have tagged most. Empty until you tag something, because tagging is optional.
 - **Streak**, consecutive days with an entry.
 
-**Top subject totals your mistakes, so it counts only the subject you named as
-primary.** An also-tested tag never adds to it. That rule runs through every
-counting surface on the full dashboard too, and
+Under the five stats, when WIMI has noticed something, one line repeats the
+first card from **Patterns and insights** further down
+this chapter: its heading and its sentence, colored the same way.
+
+**Top system and Top topic total your mistakes, so they count only the subject
+you named as primary.** An also-tested tag never adds to either. That rule runs
+through every counting surface on the full dashboard too, and
 [Why two screens can disagree about one subject](help_two_screens_one_subject.html)
-is the chapter about why. A subject's count includes entries on the subjects
-beneath it, but only through subjects that carry entries of their own: a system
-you never name as primary on any entry is not ranked at all, however many of its
-topics you have tagged, and an untagged topic in between stops its subtopics
-reaching the system above it.
+is the chapter about why.
+
+They answer two different questions, which is why there are two:
+
+- **Top topic is where you study.** It counts the entries tagged on a subject
+  itself and nothing beneath it, so a broad subject never outranks the narrow
+  one your entries are actually about.
+- **Top system is where your mistakes pile up.** A system is a subject at the
+  top of your tree, and its count is every entry anywhere in its branch. The
+  levels in between do not have to carry entries of their own, and an entry
+  tagged on two topics of the same system is counted once there.
+- **A topic filed under two systems** sends each entry to the system above the
+  parent its **Tag context** pill names, as every other branch total does
+  ([Choosing which parent an entry counts under](help_parent_context.html)).
+  An older entry that carries no context counts in both systems.
+- **On an exam with dimensions, both read the first dimension** in the exam's
+  order. Dimensions are different ways of cutting the same mistakes, so their
+  top-level subjects are not compared with each other.
+- **Either card is empty** when there is nothing to rank, such as when none of
+  the entries has a subject yet.
 
 ### The panel's exam list
 
@@ -136,6 +157,48 @@ card below it is about that exam alone. Suspended exams are in the list, marked
 as such, so an exam you have parked still has readable analytics. With no exam
 chosen in the URL you get the most recently created one.
 
+### The session kind selector
+
+Beside it, **All sessions** can be changed to **Practice**, **Practice exams** or
+**Unspecified** (sessions that have no kind recorded) to count only the mistakes
+from that kind of session: "my practice exams only", for example. It reaches four
+places: the **Overview** cards, **By Subject**, **By Mistake Type** and **Subject
+vs Exam Weight Analysis**. Every other card still counts every session, and while
+a kind is chosen a line under the Overview heading says exactly that. On
+**All sessions** nothing on the page differs from what it showed before sessions
+had a kind; WIMI never treats the two kinds differently on its own. The choice
+lasts until you leave the page. Drafts from the chosen kind of session are still
+counted, as they are everywhere on this page.
+
+### Include correct answers
+
+The cards that count mistakes count **mistakes by default**. If you log the
+questions you answered correctly as well as the ones you got wrong, those
+entries are left out of every mistake card until you ask for them. Each of
+these cards has its own **Include correct answers** box: By Subject, By
+Mistake Type, the cross-dimension heatmap, Study Recommendations, Difficulty
+Distribution, Difficulty and Time Spent, Patterns and Insights, Question Banks
+Compared and Subject vs Exam Weight Analysis. Checking one adds the questions
+logged as answered correctly to that card only, and reloads it.
+
+- **The Overview cards follow By Subject's box**, so the Total Entries count
+  and the sunburst's center always agree.
+- **Each box is remembered on its own**, for every exam, until you change it.
+  Checking By Subject leaves the weight card counting mistakes.
+- **The activity cards have no box and always count both**: Activity Over
+  Time, Study Activity and its streaks. A question you answered correctly is
+  still a question you practiced.
+- **The weekly goal never counts a correct answer.** It counts finished
+  mistakes, as [Goals, and why drafts do not count toward them](help_goals_and_drafts.html)
+  explains.
+- The **Quick Analytics** panel on the dashboard has a box of its own, and a
+  subject's deep dive has one box for the whole page. An entry's **Related
+  Topics to Review** has one too, and the entry browser's **Result** filter
+  does the same job there.
+
+If you never log a correct answer, none of this changes anything: every box
+counts the same entries checked or not.
+
 ### When a card is missing
 
 <!-- tour
@@ -150,9 +213,9 @@ text: If a card you expect is missing, look in Settings, which this opens,
 Two controls worth knowing about before you start distrusting a card:
 
 - The five drawn charts carry **S / M / L** buttons that change how big they are, and the choice is remembered per exam.
-- The cog beside the selector opens Settings, Dashboard & Analytics, where cards can be hidden three ways: ticks for one exam under **Per-Exam Analytics Configuration**, switches that apply to every exam, and **Analytics Detail Level**, whose **Summary** keeps only the four counts at the top, the sunburst and the mistake-type chart. If a card you expect is missing, look there before looking for a bug.
+- The cog beside the selector opens Settings, Dashboard & Analytics, where cards can be hidden three ways: checkboxes for one exam under **Per-Exam Analytics Configuration**, switches that apply to every exam, and **Analytics Detail Level**, whose **Summary** keeps only the four counts at the top, the sunburst and the mistake-type chart. If a card you expect is missing, look there before looking for a bug.
 
-Some cards also stay away on their own. The cross-dimension cards appear only on an exam with dimensions, and **Question Banks Compared** only once you have logged an entry in roughly the last six months.
+Some cards also stay away on their own. The cross-dimension cards appear only on an exam with two or more dimensions, since each compares two axes, and **Question Banks Compared** only once you have logged an entry in roughly the last six months.
 
 ### The i beside each title
 
@@ -182,7 +245,7 @@ text: This counts entries whose session is dated in the last seven days,
 - **Total Entries** is every entry in this exam, drafts included.
 - **This Week** is entries from practice in the **last seven days**, today included — a rolling window on the session's Date Encountered, not Monday to Sunday. The figure beside it is the difference against the seven days before that, and it is absent when the two are equal.
 - **Sessions** is how many review sessions you have started, with how many you completed underneath.
-- **Avg Difficulty** is the mean of the difficulty ratings you gave, out of 5, over the entries where you gave one.
+- **Avg Difficulty** is the mean of the difficulty ratings you gave, out of 5, over the entries where you gave one. Until you have rated an entry it stays empty rather than showing a number.
 
 Two honest readings. **This Week counts practice, not typing**, so logging a
 backlog from three weeks ago leaves it at zero; that is the same thing
@@ -192,18 +255,19 @@ tell you your mistakes are hard.
 
 ## By Subject: the sunburst
 
-A ring chart of your subject tree, with the centre carrying a total and each arc
+A ring chart of your subject tree, with the center carrying a total and each arc
 a branch. It is the main picture on the page and the one most worth learning to
 read.
 
-- **The centre is a count of entries** — the same number as the Total Entries card above, read from the same place so the two cannot drift apart.
+- **The center is a count of entries** — the same number as the Total Entries card above, read from the same place so the two cannot drift apart.
 - **An arc is one position of a subject in your tree**, and its size is every mistake that rolls up through that branch.
-- **Hovering an arc** puts that branch's name and count in the centre; moving away puts the total back.
+- **An arc carries its subject's whole name when the name fits inside it**, on up to three lines. An arc too narrow for the whole name carries no label rather than a cut-down one.
+- **Pointing at an arc, or moving to it with the keyboard,** puts its count in the center and its full name, with the branch it sits in, on the line under the chart; moving away puts the total back. The chart is one stop for the Tab key: the left and right arrow keys move round a ring, up moves out to the next ring, down moves back in, and Enter zooms as a click does.
 - **Clicking an arc** zooms the chart into that branch, and a breadcrumb appears above the legend to climb back out. The chart draws three levels at a time, so zooming is how you see deeper.
 - **The legend** lists the five largest top-level subjects with their counts, and each one is a link into that subject's own page.
 - **Subject Deep Dive** at the bottom opens the page for whichever subject you last clicked, or for your largest one if you have not clicked anything.
 
-**The arcs add up to more than the centre, on purpose.** A subject can sit under
+**The arcs add up to more than the center, on purpose.** A subject can sit under
 several parents in WIMI, and when it does, a mistake on it rolls up through each
 of them — so eleven entries can quite correctly draw arcs of 5, 6 and 3. The
 small **i** in the card header says exactly that.
@@ -226,14 +290,14 @@ text: This is a picture of your tagging rather than of your mistakes, because
 -->
 
 The same card holds a second chart, a donut of your five most-used error types.
-The centre counts the entries that carry at least one tag, each ring segment
+The center counts the entries that carry at least one tag, each ring segment
 counts the entries carrying that tag, and the legend gives each tag's name and
 count. Hovering a legend row shows that error type's definition, which is the
 quickest place in the app to remind yourself what you meant by *Misread
 Question*.
 
 Two things to hold in mind while reading it. **An entry can carry several
-tags**, so the segments and the centre are not the same quantity here either.
+tags**, so the segments and the center are not the same quantity here either.
 And **tags are optional**, so this chart is a picture of your tagging rather
 than of your mistakes — if it looks thin, that is a fact about how much you
 tagged, not about how you are doing.
@@ -253,23 +317,23 @@ is diagnosis*".
 - **Clicking a row or column heading drills down** one level into that subject, and a breadcrumb with a **Reset** button takes you back.
 - **Export CSV** writes the matrix out with its counts and average difficulties.
 
-### The colours
+### The colors
 
 <!-- tour
 page: analytics
 anchor: analytics-cross-dim-legend
-text: Colours run from none to the most mistakes in any cell on screen, so
+text: Colors run from none to the most mistakes in any cell on screen, so
   the reddest cell is the worst one here, not a fixed amount, and drilling
-  down recolours everything. A grey cell, marked Insufficient data in this
+  down recolors everything. A gray cell, marked Insufficient data in this
   key, has no entries at all; no figure is being held back.
 -->
 
-Two cautions about the colours. **The scale is relative to the busiest cell in
+Two cautions about the colors. **The scale is relative to the busiest cell in
 the view you are looking at**, so the reddest cell means "the worst one here",
-not "a lot" — and drilling down recolours everything. And a **grey cell is one
+not "a lot" — and drilling down recolors everything. And a **gray cell is one
 with nothing in it**, not a figure WIMI has withheld, even though the key under
 the grid calls it *Insufficient data*: this page asks for cells with at least
-one entry, so a grey cell has none.
+one entry, so a gray cell has none.
 
 Early on the card will say *No cross-dimension data available* and ask for more
 entries with dimension tags. That is the truthful answer: a crossing of two axes
@@ -295,7 +359,7 @@ differently now.
 
 A line of how many entries you logged per day across the last 7, 30 or 90 days,
 or all time. It keys on the session's Date Encountered, like everything else, so
-it is a picture of when you practised.
+it is a picture of when you practiced.
 
 Read it for shape rather than for values. A long flat stretch and a spike the
 night before a deadline is a finding about how you study; the exact height of
@@ -361,11 +425,21 @@ This card puts each mistake on two scales at once: how hard you rated the
 question, and how long you spent on it. It has two tabs, **Quadrants** and
 **Every entry**, and both count the same mistakes.
 
+With its **Include correct answers** box checked, the card counts every
+question you logged, right and wrong, and its words say *questions* instead of
+*mistakes*: the line under the title, the quadrants, the accounting line and the
+error-type counts. A question you got right can carry an error type too, since
+you can get a question right for the wrong reason, so the error-type lines count
+those as well. On the **Every entry** tab a right answer is drawn as a hollow
+dot, a legend entry reads *A correct answer*, and hovering one says *answered
+correctly*. What follows describes the card with the box unchecked; checked, read
+*question* for *mistake* throughout.
+
 ### The four quadrants
 
 - **Hard** means you rated the question 4 or 5. **Easy** means 1 or 2.
 - **Fast** means under your median time for this exam. **Slow** means your median or more, so a mistake that took exactly the median counts as slow.
-- The median is taken over every mistake on the exam that has a time spent, whatever subject or error type it carries, so fast means the same thing everywhere the card appears.
+- The median is taken over every mistake on the exam that has a time spent, whatever subject or error type it carries. When **Include correct answers** is checked, it is taken over every question on the exam that has a time spent, correct answers too, so checking or unchecking the switch can move it.
 - The median moves as you log more. A mistake that read as fast last month can read as slow today without anything about it changing.
 
 The column headings give the split in words, for example *under 1 min 35 s*
@@ -381,7 +455,8 @@ rarely a gap in what you know.
 
 ### Before there is a median
 
-The split needs at least **10 mistakes with a time spent** on the exam. Below
+The split needs at least **10 mistakes with a time spent** on the exam (10
+questions, when **Include correct answers** is checked). Below
 that the card draws no quadrants. It shows one block holding the mistakes rated
 1, 2, 4 or 5 that have a time, and a sentence saying how many timed mistakes the
 exam has so far. If every timed mistake took the same time, nothing can be
@@ -430,10 +505,10 @@ times typed in whole minutes line up in columns. A mistake that took far longer
 than the rest is drawn at the right edge, and a sentence under the chart says
 how many are.
 
-- With nothing picked, every dot is the same colour.
-- With types picked, each of the first four picked types gets its own colour. Pick a fifth and every match turns one colour.
-- Dots that do not match are drawn **smaller, not fainter**, in grey, so they stay easy to see while the matches stand out.
-- Under Match any, a dot carrying two or more of the picked types gets a ring, in the colour of the first type it carries.
+- With nothing picked, every dot is the same color.
+- With types picked, each of the first four picked types gets its own color. Pick a fifth and every match turns one color.
+- Dots that do not match are drawn **smaller, not fainter**, in gray, so they stay easy to see while the matches stand out.
+- Under Match any, a dot carrying two or more of the picked types gets a ring, in the color of the first type it carries.
 
 Hover over a dot to see its session, question, subjects, difficulty, time and
 error types; click it to open that entry. The dots cannot be reached with the
@@ -457,9 +532,15 @@ says which ones.
 Up to five short cards, each one a sentence WIMI noticed. They are warnings
 first, then observations, then the encouraging ones, and they key on things like
 a streak about to break, a subject whose mistakes are rising over the last
-fortnight, a subject taking a bigger share of your mistakes than its exam weight
+two weeks, a subject taking a bigger share of your mistakes than its exam weight
 would suggest, a lopsided difficulty spread, one error type dominating, and
 sessions you started and never finished.
+
+The subject cards look only at your largest subjects, counted the way **Top
+system** counts: a subject's number is every entry anywhere in its branch, each
+entry once, whether or not the subject carries a tag of its own. So a system you
+never tag directly can be the subject a card names, and the count and the rise
+it quotes are its whole branch's.
 
 They are prompts rather than conclusions. Each names a subject or a number you
 can go and check on another card, and the checking is where the value is.
@@ -497,15 +578,15 @@ page: analytics
 anchor: analytics-source-trend
 text: Trend compares how many entries you logged from a bank per month,
   recently against earlier, over about six months, by the day you typed them.
-  It is a count, not a rate: practising less from a bank reads as Better just
-  as surely as missing less, and practising more reads as Worse.
+  It is a count, not a rate: practicing less from a bank reads as Better just
+  as surely as missing less, and practicing more reads as Worse.
 -->
 
 It keeps different books from the rest of the page:
 
 - **It counts by the day you typed an entry**, not the session's Date Encountered, and only over roughly the last six months (180 days). So its **Entries** column need not match Total Entries, and a backlog logged today all lands in this month.
 - **Trend** compares how many entries you logged from that bank per month in the later half of the months that have any entries against the earlier half. **Better** means more than a fifth fewer, **Worse** more than a fifth more, and **Stable** anything between, or entries in only one month.
-- **That is a count, not a rate.** Doing fewer questions from a bank reads as Better as surely as making fewer mistakes on them, and doing more reads as Worse. Read Trend beside how much you have actually been practising before taking it as a verdict on the bank or on you.
+- **That is a count, not a rate.** Doing fewer questions from a bank reads as Better as surely as making fewer mistakes on them, and doing more reads as Worse. Read Trend beside how much you have actually been practicing before taking it as a verdict on the bank or on you.
 - **Top Subject** is the subject you named as primary most often on that bank's entries, over all time rather than the six months the rest of the row covers.
 
 ## Subject vs Exam Weight Analysis
@@ -516,15 +597,25 @@ with none it tells you so.
 [Weights: what a percentage means here](help_weights.html) is the chapter about
 where those numbers come from.
 
-**It counts mistakes, not your accuracy.** WIMI records the questions you got
-wrong and each session's totals, but not which subject each correct answer was
-in. So the card compares how your mistakes are spread with how the exam is
-spread, and that says something about your accuracy only when you practise
-subjects in roughly the exam's proportions — random, mixed blocks from a bank
-that follows the blueprint. A week of blocks filtered to one subject fills that
-subject with mistakes whatever your accuracy there, and a subject you have not
-practised yet has no mistakes to show, so it looks fine when it is only
-untested. Read the card with your own mix of practice in mind.
+**The card has two views**, chosen with the **Points lost** and **By
+mistakes** switch at its top:
+
+- **Points lost** ranks your subjects by how much of the exam you are likely losing in each. It needs your correct answers as well as your mistakes, so it reads only **new sessions**, the ones where you log every question, right or wrong.
+- **By mistakes** compares how your mistakes are spread with how the exam is spread. It reads every session, old and new, and counts mistakes only unless you check *Include correct answers*.
+
+Until an exam has a new session the card opens on **By mistakes**, with a line
+saying how to start logging your correct answers. Once one exists it opens on
+**Points lost**. Whichever view you pick last is the one it opens on from then
+on.
+
+On a mistakes-only record, the By mistakes view says something about how well
+you are doing only when you practice subjects in roughly the exam's
+proportions: random, mixed blocks from a bank that follows the blueprint. A
+week of blocks filtered to one subject fills that subject with mistakes
+whatever your accuracy there, and a subject you have not practiced yet has no
+mistakes to show, so it looks fine when it is only untested. That is the gap
+Points lost closes, because it knows how many questions you answered in each
+subject, not only how many you missed.
 
 On an exam with several axes the card shows **one axis at one level**, chosen
 with the **Dimension** and **Level** selectors at its top. The axis starts on
@@ -535,7 +626,111 @@ list compared you against several different cuts of the same questions at
 once. The level starts at the top one, and moving down — System to Topic, say —
 is how you look inside a subject the top level says needs work.
 
-Today the card holds two panels.
+### Points lost
+
+<!-- tour
+page: analytics
+anchor: analytics-points-lost-list
+text: Points lost ranks your weighted subjects by how much of the exam you
+  are likely losing in each: your error rate there times its published weight,
+  shown as a band. It reads only new sessions, where you log right answers too.
+-->
+
+<!-- tour
+page: analytics
+anchor: analytics-points-lost-unknowns
+text: Biggest unknowns names up to three heavy subjects with too few
+  questions to judge, heaviest first. They are where to practice next, because
+  how you would do there is still a guess.
+-->
+
+The view lists your weighted subjects, the one likely costing you the most of
+the exam first. Above the list, one line says what it rests on: *Based on 120
+questions you logged in 4 new sessions since 2 Nov 2026; 84 of 120 right
+overall.* Sessions from before you logged correct answers are not counted,
+because they hold only your mistakes and would make every subject look worse
+than it is.
+
+Every question you log in a new session feeds it: **Got it right** on the entry
+form for a question you got right, or a whole block's results at once through
+the assistant ([Logging a block of results](help_the_assistant.html#logging-a-block-of-results)).
+
+Each row shows:
+
+- **How many you got right**, such as *12 of 20 right*.
+- **Likely losing**, a band such as *Likely losing 4.7–6.6% of the exam*: your estimated error rate in that subject times its published weight band. It is a band because the weight is; nothing is narrowed to a single figure.
+- **Worth**, the subject's own band, such as *worth 10–14%*.
+- A bar drawing both bands on one scale shared by every row.
+
+**A subject you have answered few questions in is estimated partly from your
+overall accuracy on this exam**, as if you had answered 20 more questions there
+at your overall rate. So one wrong answer does not throw a subject to the top,
+and the more questions you log in a subject, the more its own record counts:
+half at 20 questions, four fifths at 80. Two labels say when that matters most:
+
+- **Few questions** — fewer than 5 answered. Still ranked, but mostly an estimate.
+- **Not yet practiced** — none answered. Ranked at your overall accuracy, so a heavy subject you have not touched can rank above a lighter one you have, which is the point: it is exam points you have not yet tested.
+
+A subject with **no published weight** cannot be ranked, since there is
+nothing to multiply. If you have answered questions in one, it is listed under
+**No published weight**, folded away below the list, unless a subject above it
+is already listed (its answers count there).
+
+**The rows overlap and never add up.** A parent's figures include everything
+beneath it, so the card never shows a total of points lost, and adding the
+rows would count the same questions more than once. Nothing is rescaled to
+make the blueprint total 100% either.
+
+The list shows the top five, with **Show all** for the rest. Beside it,
+**Biggest unknowns** names up to three subjects with too few questions to
+judge: ones you have not practiced yet, or have answered fewer than 5
+questions in. They are ordered by weight alone, heaviest first, because how
+you might do there is still a guess, and they are where to practice next. A
+subject with no published weight is never among them. When every weighted
+subject listed has at least 5 questions logged, the panel says so.
+
+The card's **i** tip follows the view: it explains Points lost under Points
+lost, and By mistakes under By mistakes.
+
+The **Dimension** and **Level** selectors choose which subjects are listed and
+change no figure: the overall accuracy each subject is estimated from is the
+whole exam's. The **Session kind** filter at the top of the page does apply. The
+*Include correct answers* box is hidden in this view, since Points lost always
+counts both.
+
+If you choose Points lost before logging any new session, it says it needs your
+correct answers too and ranks nothing.
+
+**The two views can disagree about one subject's count.** By mistakes adds a
+parent's figure up from its subjects, so an entry tagged on two of them counts
+twice at the parent; Points lost counts each question once. By mistakes also
+reads your older sessions, which Points lost does not.
+
+### By mistakes
+
+The view opens with a sentence or two about where your mistakes sit, then
+holds two panels.
+
+### Where your mistakes sit
+
+At the top of the card, a short statement in words. It names the fewest
+subjects that hold at least half of the mistakes you have logged on this exam,
+with how many mistakes that is and what the exam weights those subjects at
+together — for example *18 of your 24 mistakes (75%) are in 2 subjects worth
+4–9% of the exam: Skin and Immune.* When that share is larger or smaller than
+their combined weight, a second sentence says so. A last sentence may name the
+subject the exam weights furthest above its share of your mistakes, such as
+*Cardiovascular is worth 10–14% of the exam and holds none of your mistakes.*
+
+How to read it:
+
+- **A weight stays as the exam publishes it.** A band reads as a band, and two subjects are worth their lows added together to their highs added together. Nothing is scaled to make the blueprint total 100%, since most do not.
+- **It is about mistakes, like the rest of the card.** A subject holding few of your mistakes may be one you know well or one you have hardly practiced, and the sentence cannot tell which.
+- **Each mistake is counted once.** An entry tagged on two subjects is one mistake, and a parent and one of its own subjects are never both named, since the parent's figure already includes everything beneath it.
+- **If it takes more than four subjects to hold half your mistakes,** it says your mistakes are spread out and how many subjects it takes, rather than listing them.
+- **With fewer mistakes than the minimum set in Settings** (*Minimum mistakes before a subject is flagged*, 3 to start with) in the subjects listed, it says so and draws no conclusion. The same goes for an exam with no mistakes yet.
+- **If fewer than half your mistakes are in the subjects listed,** it says how many are, and that the rest are in subjects without a weight or outside the axis and level you chose.
+- **Drafts count,** as they do everywhere on this page.
 
 ### Quadrant Analysis
 
@@ -629,11 +824,11 @@ subjects come first. It is not a sign the subject is done.
 ### No overall score
 
 **There is no overall score on this card.** It used to open with a single
-efficiency figure out of 100 and a rating word, and that is gone: on a realistic
-blueprint the number could not report a bad result, so what it should mean is
-being reconsidered rather than left on screen saying "Excellent" to everybody.
-Nothing replaces it, and the quadrant analysis beside it was never the part in
-doubt.
+efficiency figure out of 100 and a rating word. On a realistic blueprint that
+number could not report a bad result — nearly every student would have read
+"Excellent" — so it was withdrawn and then retired. The statement at the top of
+the card, [Where your mistakes sit](help_reading_the_analytics.html#where-your-mistakes-sit), took its place,
+and says what the number never could: which subjects, and what they are worth.
 
 ## Weight sources
 
@@ -681,7 +876,7 @@ the reasoning.
 The page is long and most of it is context. A short circuit through it:
 
 - **Start at the sunburst** and find the branch carrying the most. That is where your mistakes are.
-- **Then look at the weight quadrant** and find the subjects in it by name, to see which of them the exam actually weights heavily. This is the step that stops you spending a fortnight on something worth 2%.
+- **Then look at the weight quadrant** and find the subjects in it by name, to see which of them the exam actually weights heavily. This is the step that stops you spending two weeks on something worth 2%.
 - **Then read the error-type donut.** A knowledge gap and a misread question in the same subject need completely different work.
 - **Then click through.** Every figure on this page is a pointer; the entries behind it are the content, and [Finding an entry again](help_finding_an_entry.html) is how you get to them.
 - **Ignore the streak when deciding what to study.** It is a habit meter, and no amount of it tells you anything about the material.

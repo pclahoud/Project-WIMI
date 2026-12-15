@@ -57,11 +57,43 @@ if not IS_FROZEN and str(src_dir) not in sys.path:
     sys.path.insert(0, str(src_dir))
 
 
-def _run_mcp_server():
-    """Run the embedded MCP server instead of the GUI."""
+def _run_mcp_server(args: Optional[argparse.Namespace] = None):
+    """Run the embedded MCP server over stdio instead of the GUI.
+
+    The data folder and the profile come from the command line, through the
+    same ``app.cli`` parser and ``app.data_folder`` helper the GUI uses
+    (#984 Wave 0). Before that the server fixed its folder at import and
+    ignored ``--app-data-dir`` and ``--test-mode``.
+    """
+    if args is None:
+        from app.cli import parse_cli_args
+        args = parse_cli_args()
+    from app.data_folder import resolve_app_data_dir
+    app_data_dir = resolve_app_data_dir(
+        getattr(args, 'app_data_dir', None),
+        test_mode=bool(getattr(args, 'test_mode', False)),
+        root=project_root,
+    )
+    if getattr(args, 'test_mode', False):
+        # #984 Wave 1: the test-only proposal operations exist in a test-mode
+        # process and nowhere else (test mode is refused in a release build).
+        from database.proposal_test_ops import register_test_ops
+        register_test_ops()
     from mcp_server import run
-    run()
+    run(app_data_dir=app_data_dir, profile=getattr(args, 'profile', None))
     return 0
+
+
+def _release_assistant_engines(master_db, profile_uuid):
+    """A profile deleted for good takes its own plan-engine sign-in and its
+    engine folders with it (#1193 Wave 2). Never the computer's sign-in,
+    the student's own Claude Code or Codex, or the shared program."""
+    data_dir = getattr(master_db, 'data_dir', None)
+    if not data_dir:
+        return
+    from app.assistant.engine_signin import release_profile
+    from app.assistant.keystore import KeyStore
+    release_profile(data_dir, profile_uuid, KeyStore())
 
 
 def resolve_startup_profile(master_db, UserDatabase, error_logger=None):
@@ -88,7 +120,8 @@ def resolve_startup_profile(master_db, UserDatabase, error_logger=None):
     """
     # Rule 1: housekeeping — never block launch on failure
     try:
-        master_db.permanently_delete_expired_users()
+        master_db.permanently_delete_expired_users(
+            on_purged=lambda uuid: _release_assistant_engines(master_db, uuid))
     except Exception as exc:
         print(f"Warning: expired-profile cleanup failed: {exc}")
 
@@ -116,31 +149,13 @@ def resolve_startup_profile(master_db, UserDatabase, error_logger=None):
             print(f"Warning: could not mirror profile id: {exc}")
         return user_db
 
-    # Rule 2: explicit "always ask" preference wins
-    always_ask = master_db.get_setting('profiles.always_ask')
-    if always_ask is not None and always_ask.setting_value == 'true':
+    # Rules 2-5 are the side-effect-free choice, shared with the stdio MCP
+    # server (#984 Wave 0) so the two cannot pick differently.
+    from app.profile_choice import choose_startup_profile
+    choice = choose_startup_profile(master_db)
+    if choice.user is None:
         return None
-
-    # Rule 3: last-used profile, if it still exists and is active
-    last_used = master_db.get_setting('profiles.last_used_id')
-    if last_used is not None:
-        try:
-            last_used_id = int(last_used.setting_value)
-        except (TypeError, ValueError):
-            last_used_id = None
-        if last_used_id is not None:
-            user = master_db.get_user(user_id=last_used_id)
-            if user is not None and user.account_status == 'active':
-                return _open_profile(user)
-            # Stale reference (deleted/suspended user) — fall through.
-
-    # Rule 4: exactly one active profile -> open it without asking
-    active_users = master_db.get_all_users(account_status='active')
-    if len(active_users) == 1:
-        return _open_profile(active_users[0])
-
-    # Rule 5: zero or multiple profiles -> picker
-    return None
+    return _open_profile(choice.user)
 
 
 def main(args: Optional[argparse.Namespace] = None):
@@ -166,25 +181,19 @@ def main(args: Optional[argparse.Namespace] = None):
     from console_encoding import configure_stdio
     configure_stdio()
 
-    # Before ANY PyQt6 import, on every path that can reach one (#367). Qt
-    # ships an old msvcp140.dll and the first copy loaded wins the name for
-    # the whole process, so once Qt is in, torch's c10.dll cannot initialise.
-    # Loading the newest copy first fixes that. It is a no-op off Windows and
-    # outside the relations runtime, and it never raises: the outcome is
-    # recorded in app.msvc_runtime.last_result(), not reported here.
-    # This call is what does the work in a CHECKOUT. In a frozen bundle it
-    # is too late -- PyInstaller's pyi_rth_pyqt6 hook has already imported
-    # QtCore -- so packaging/rthook_relations_build.py makes the same call
-    # first, and this one returns that result unchanged.
-    from app.msvc_runtime import preload_newest
-    preload_newest()
+    # The assistant's student-facing proposal operations (#984 Waves 3 and
+    # 4), registered once per process before either the MCP server or the
+    # GUI starts: the GUI accepts them and the server files them. Pure
+    # Python, no Qt, so it is safe ahead of the MCP dispatch below.
+    from database.proposal_ops import register_builtin_ops
+    register_builtin_ops()
 
     # Check for MCP server mode before importing GUI dependencies.
     # ``--mcp-server`` is declared in ``app.cli`` so strict parsing
     # accepts it, but the dispatch stays a ``sys.argv`` peek so a
     # programmatic caller passing ``args=None`` behaves as it always has.
     if getattr(args, 'mcp_server', False) or '--mcp-server' in sys.argv:
-        return _run_mcp_server()
+        return _run_mcp_server(args)
 
     # Test-mode flags from the CLI. Default to "off" for a programmatic
     # caller that passed no namespace at all.
@@ -241,14 +250,9 @@ def main(args: Optional[argparse.Namespace] = None):
     # run before ``app.bridge`` is imported transitively — see the next
     # comment block.
     # ------------------------------------------------------------------
-    if app_data_override is not None:
-        app_data_dir = Path(app_data_override)
-        if not app_data_dir.is_absolute():
-            app_data_dir = (project_root / app_data_dir).resolve()
-    elif test_mode_active:
-        app_data_dir = project_root / 'app_data_test'
-    else:
-        app_data_dir = project_root / 'app_data'
+    from app.data_folder import resolve_app_data_dir
+    app_data_dir = resolve_app_data_dir(
+        app_data_override, test_mode=test_mode_active, root=project_root)
 
     app_data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -402,6 +406,11 @@ def _run_test_mode(
 
     from app import APP_VERSION, test_mode
     from app.main_window import MainWindow, _auto_start_mcp_server
+    # #984 Wave 1: the test-only proposal operations, so a scenario can file
+    # and accept proposals. Registered only on this path, which a release
+    # build cannot reach (#144).
+    from database.proposal_test_ops import register_test_ops
+    register_test_ops()
 
     app = QApplication(sys.argv)
     app.setApplicationName('WIMI')

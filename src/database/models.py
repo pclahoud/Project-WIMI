@@ -196,13 +196,12 @@ class UserPreferences:
     show_mistake_patterns: bool = True
     show_subject_breakdown: bool = True
     show_time_analytics: bool = True
-    # How the study-efficiency score shows its uncertainty (#133).
-    # Off: one number, plus the "Weight Sources" breakdown card. On: a
-    # band, widened by how much of the exam's weight mass did not come
-    # from a published blueprint. It is a stated display preference and
-    # means the same thing on any machine, so it stays user-level and
-    # travels in a ``.wimi`` -- contrast ``ankiconnect_host``, whose
-    # identical string denotes a different machine.
+    # READ BY NOTHING since #146 retired the efficiency score (owner,
+    # 2026-11-17). It chose whether that score was drawn as one number or a
+    # band (#133). The m022 column stays because dropping it rebuilds a table
+    # of user data; the field stays so a value a student once set still
+    # loads, saves and travels in a ``.wimi`` unchanged, and Settings no
+    # longer offers it. No assistant may propose it (PREFERENCE_REFUSALS).
     efficiency_show_confidence_band: bool = False
     # Calendar
     calendar_default_view: str = 'week'
@@ -241,10 +240,11 @@ class UserPreferences:
     # hardware and this machine's ``app_data/``.
     stt_priming_enabled: bool = True
     stt_show_first_use_notice: bool = True
-    # Relation proposals (#60, decided on #380): how confident the model must
-    # be before a relation is proposed. A judgement about proposal quality,
-    # not about a machine, so user-level and it travels (m028).
-    relation_confidence_threshold: float = 0.8
+    # ``relation_confidence_threshold`` (m028, #60/#380) is NOT a field here
+    # since #1007 Wave 3 (2026-11-15): the local model that read it is
+    # retired and Find related topics asks the assistant, which takes no
+    # threshold. The column stays on ``user_preferences`` (no rebuild) and is
+    # read by nothing.
     # Anki (#784). All three are user-level: how often to re-ask Anki and how
     # to lay the panel out are judgements about the student's study, not
     # facts about a machine. The connection itself -- the switch and the port
@@ -311,9 +311,6 @@ class UserPreferences:
             stt_show_first_use_notice=bool(
                 row.get('stt_show_first_use_notice', True)
             ),
-            relation_confidence_threshold=float(
-                row.get('relation_confidence_threshold', 0.8)
-            ),
             anki_cache_refresh_interval_minutes=int(
                 row.get('anki_cache_refresh_interval_minutes') or 60
             ),
@@ -356,6 +353,9 @@ class DeviceSettings:
     # MCP server
     mcp_server_enabled: bool = False
     mcp_server_port: int = 8000
+    # Whether an MCP client on this computer may file proposals (#984
+    # Wave 1, decision 9): off by default, separate from the server switch.
+    mcp_write_enabled: bool = False
     # Speech to text (#59). Both default to None, meaning "this machine
     # has not chosen": the microphone falls back to the system default
     # device, and the model falls back to whatever ``stt/model_spec.py``
@@ -363,6 +363,28 @@ class DeviceSettings:
     # which would be a second statement of the same fact.
     stt_model_size: Optional[str] = None
     stt_input_device_id: Optional[str] = None
+    # The assistant panel's model (#984 Wave 6, m043). None until chosen.
+    # The key is NOT a field: it lives in the OS credential store.
+    assistant_provider: Optional[str] = None
+    assistant_model: Optional[str] = None
+    assistant_endpoint: Optional[str] = None
+    # The reasoning level sent with each request (#1020, m045). None is
+    # "Model's default": nothing is sent.
+    assistant_reasoning_effort: Optional[str] = None
+    # Whether the student has been told, on THIS computer, that Find related
+    # topics sends the explanation to a hosted provider (#1007 Wave 2, m044).
+    relations_disclosure_seen: bool = False
+    # Whether the in-app assistant may read the page open in the question
+    # bank pane (#1078, m052): off until the student turns it on.
+    bank_page_read_enabled: bool = False
+    # Whether the in-app assistant may act in the question bank pane (#1079,
+    # m053): off until the student turns it on.
+    browser_control_enabled: bool = False
+    # Whether an assistant may read and change the student's Anki (#1203
+    # Wave 2, m062): off until the student turns them on. The change switch
+    # needs the read switch too (a change starts with a read).
+    assistant_anki_read_enabled: bool = False
+    assistant_anki_change_enabled: bool = False
     # Timestamps
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
@@ -384,8 +406,18 @@ class DeviceSettings:
             ankiconnect_port=row.get('ankiconnect_port') or 8765,
             mcp_server_enabled=bool(row.get('mcp_server_enabled', False)),
             mcp_server_port=row.get('mcp_server_port') or 8000,
+            mcp_write_enabled=bool(row.get('mcp_write_enabled', False)),
             stt_model_size=row.get('stt_model_size'),
             stt_input_device_id=row.get('stt_input_device_id'),
+            assistant_provider=row.get('assistant_provider'),
+            assistant_model=row.get('assistant_model'),
+            assistant_endpoint=row.get('assistant_endpoint'),
+            assistant_reasoning_effort=row.get('assistant_reasoning_effort'),
+            relations_disclosure_seen=bool(row.get('relations_disclosure_seen', False)),
+            bank_page_read_enabled=bool(row.get('bank_page_read_enabled', False)),
+            browser_control_enabled=bool(row.get('browser_control_enabled', False)),
+            assistant_anki_read_enabled=bool(row.get('assistant_anki_read_enabled', False)),
+            assistant_anki_change_enabled=bool(row.get('assistant_anki_change_enabled', False)),
             created_at=datetime.fromisoformat(row['created_at']) if row.get('created_at') else None,
             updated_at=datetime.fromisoformat(row['updated_at']) if row.get('updated_at') else None,
         )
@@ -1180,6 +1212,10 @@ class QuestionSource:
     is_active: bool
     created_at: datetime
     updated_at: datetime
+    # The exams this bank is listed on (#989, m040), by exams.id. Filled by
+    # SourcesMixin after the row is read; ``exam_context`` above is legacy and
+    # read by nothing.
+    exam_ids: List[int] = field(default_factory=list)
     
     # Valid source types
     VALID_SOURCE_TYPES = {
@@ -1239,12 +1275,38 @@ class ReviewSession:
     session_duration_minutes: Optional[int] = None
     total_break_seconds: int = 0
     timer_paused_at: Optional[str] = None
+    # #998: 'practice', 'practice_exam', or None for unspecified (every
+    # session before m047; nothing is guessed).
+    session_kind: Optional[str] = None
+    # #831: 'typed' (the student typed the totals; every session before
+    # m048, mistake-only) or 'logged' (the totals are counted from the
+    # session's entries when read; the stored pair is the placeholder (1, 0)
+    # and is never read).
+    totals_source: str = 'typed'
 
     @classmethod
     def from_db_row(cls, row: Dict[str, Any]) -> 'ReviewSession':
-        """Create ReviewSession from database row"""
+        """Create ReviewSession from database row.
+
+        A ``logged`` session's totals come from the ``counted_total_*``
+        columns that ``SessionsMixin.session_totals_select`` adds to a
+        reader's SELECT. A ``logged`` row without them would hand out the
+        stored placeholder ``(1, 0)`` as if it were the session's totals, so
+        that raises rather than reading wrong silently (#831).
+        """
         if not row:
             return None
+        totals_source = row.get('totals_source') or 'typed'
+        if 'counted_total_questions' in row:
+            total_questions = row['counted_total_questions']
+            total_incorrect = row['counted_total_incorrect']
+        elif totals_source == 'logged':
+            raise ValueError(
+                "A logged session's totals are counted from its entries; read it "
+                "with SessionsMixin.session_totals_select() (#831)")
+        else:
+            total_questions = row['total_questions']
+            total_incorrect = row['total_incorrect']
         return cls(
             id=row['id'],
             user_id=row['user_id'],
@@ -1252,8 +1314,8 @@ class ReviewSession:
             question_source_id=row.get('question_source_id'),
             session_name=row.get('session_name'),
             date_encountered=date.fromisoformat(row['date_encountered']) if row.get('date_encountered') else date.today(),
-            total_questions=row['total_questions'],
-            total_incorrect=row['total_incorrect'],
+            total_questions=total_questions,
+            total_incorrect=total_incorrect,
             entries_completed=row.get('entries_completed', 0),
             session_status=row.get('session_status', 'in_progress'),
             started_at=datetime.fromisoformat(row['started_at']) if row.get('started_at') else datetime.now(),
@@ -1265,12 +1327,22 @@ class ReviewSession:
             source_name=row.get('source_name'),
             session_duration_minutes=row.get('session_duration_minutes'),
             total_break_seconds=row.get('total_break_seconds', 0) or 0,
-            timer_paused_at=row.get('timer_paused_at')
+            timer_paused_at=row.get('timer_paused_at'),
+            session_kind=row.get('session_kind'),
+            totals_source=totals_source,
         )
-    
+
     @property
     def is_complete(self) -> bool:
-        """Check if all entries are completed"""
+        """Whether the session is complete.
+
+        A ``typed`` session is complete once its finished mistakes reach the
+        number the student typed. A ``logged`` session has no number to
+        reach -- nothing tells WIMI how many questions there will be -- so it
+        is complete only when the student finishes it (#831).
+        """
+        if self.totals_source == 'logged':
+            return self.session_status == 'completed'
         return self.entries_completed >= self.total_incorrect
     
     @property
@@ -1349,7 +1421,8 @@ class TimerRound:
 
 
 def missing_required_fields(user_answer, correct_answer, reflection, explanation,
-                            has_primary_subject: Optional[bool] = None) -> List[str]:
+                            has_primary_subject: Optional[bool] = None,
+                            is_correct: bool = False) -> List[str]:
     """What an entry still lacks before it is complete: THE one definition (#462).
 
     An entry is complete when it has a user answer, a correct answer, a
@@ -1361,7 +1434,13 @@ def missing_required_fields(user_answer, correct_answer, reflection, explanation
 
     ``has_primary_subject=None`` leaves the subject out of the list, for
     callers that check it themselves; ``False`` adds ``'primary_subjects'``.
+
+    A correct entry (#831, owner 2026-11-17) has the same fields as a mistake
+    and is **never a draft** for want of them: it is complete once it has a
+    primary subject, so only ``'primary_subjects'`` can be missing.
     """
+    if is_correct:
+        return ['primary_subjects'] if has_primary_subject is False else []
     missing = []
     if not user_answer:
         missing.append('user_answer')
@@ -1374,6 +1453,19 @@ def missing_required_fields(user_answer, correct_answer, reflection, explanation
     if has_primary_subject is False:
         missing.append('primary_subjects')
     return missing
+
+
+def entry_is_draft(missing_fields, assistant_review=False) -> bool:
+    """Whether an entry is a draft: THE one rule, used by both write paths.
+
+    A draft is an entry still missing a required field
+    (:func:`missing_required_fields`), OR one an assistant made that the
+    student has not yet gone through (``assistant_review``, m057, #1117
+    owner's decision 4). The second is kept out of the missing-fields list
+    on purpose: nothing is missing, and ``draft_missing_fields`` names
+    fields.
+    """
+    return bool(missing_fields) or bool(assistant_review)
 
 
 @dataclass
@@ -1405,6 +1497,11 @@ class QuestionEntry:
     notes_json: Optional[str] = None
     is_draft: bool = True
     draft_missing_fields: Optional[List[str]] = None
+    # #831: answered correctly. Every entry before m048 is a mistake.
+    is_correct: bool = False
+    # #1117 (m057): made by an assistant and not yet gone through by the
+    # student. Such an entry is a draft whatever it contains.
+    assistant_review: bool = False
     created_at: datetime = None
     updated_at: datetime = None
     completed_at: Optional[datetime] = None
@@ -1447,6 +1544,8 @@ class QuestionEntry:
             notes_json=row.get('notes_json'),
             is_draft=bool(row.get('is_draft', True)),
             draft_missing_fields=missing_fields,
+            is_correct=bool(row.get('is_correct', 0)),
+            assistant_review=bool(row.get('assistant_review', 0)),
             created_at=datetime.fromisoformat(row['created_at']) if row.get('created_at') else datetime.now(),
             updated_at=datetime.fromisoformat(row['updated_at']) if row.get('updated_at') else datetime.now(),
             completed_at=datetime.fromisoformat(row['completed_at']) if row.get('completed_at') else None
@@ -1460,7 +1559,8 @@ class QuestionEntry:
         go through ``missing_required_fields`` below (#462).
         """
         return missing_required_fields(
-            self.user_answer, self.correct_answer, self.reflection, self.explanation)
+            self.user_answer, self.correct_answer, self.reflection, self.explanation,
+            is_correct=self.is_correct)
     
     @property
     def can_complete(self) -> bool:
@@ -1538,6 +1638,12 @@ class EntryMedia:
     created_at: datetime
     updated_at: datetime
     user_id: Optional[int] = None
+    #: One caption per image, shared by every entry it is on (#1031, m046).
+    caption: Optional[str] = None
+    #: The ``entry_media_mapping`` row this image was read through, when it
+    #: was read for one entry (``get_entry_media_list``); else None. An
+    #: assistant's ``entry_media`` mark is keyed on it (#1153).
+    mapping_id: Optional[int] = None
 
     @classmethod
     def from_db_row(cls, row: Dict[str, Any]) -> 'EntryMedia':
@@ -1566,13 +1672,22 @@ class EntryMedia:
             is_active=bool(row.get('is_active', 1)),
             created_at=datetime.fromisoformat(row['created_at']) if row.get('created_at') else datetime.now(),
             updated_at=datetime.fromisoformat(row['updated_at']) if row.get('updated_at') else datetime.now(),
-            user_id=row.get('user_id')
+            user_id=row.get('user_id'),
+            caption=row.get('caption'),
+            mapping_id=row.get('mapping_id'),
         )
-    
+
     @property
     def display_name(self) -> str:
         """Get display name (user filename or original)"""
         return self.user_filename or self.original_filename or self.file_uuid
+
+    @property
+    def alt_text(self) -> str:
+        """The image's alt text (#1031 decision 3): its caption, else its
+        name, else the name it was uploaded with. The page-side twin is
+        ``WimiMediaCaption.altText`` in ``media_caption.js``."""
+        return self.caption or self.user_filename or self.original_filename or ''
 
 
 @dataclass

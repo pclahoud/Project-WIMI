@@ -211,6 +211,23 @@
     font-style: italic;
 }
 
+/* A plan dated before today and never started (#1051, #778 decision 3).
+ * The word carries it, so it is never colour alone and is part of the
+ * chip's accessible name; the box and the double edge are a shape cue on
+ * top. Both paint in the chip's own text and border colours, so the
+ * contrast is the chip's own on every theme and no new colour is
+ * introduced (#325/#322's measurement is unchanged). */
+.cal-event-overdue {
+    padding: 0 var(--space-xs);
+    border: 1px solid currentColor;
+    border-radius: var(--radius-sm);
+}
+
+.cal-event[data-overdue="true"] {
+    border-left-width: 4px;
+    border-left-style: double;
+}
+
 .cal-event-label {
     flex: 1 1 auto;
     overflow: hidden;
@@ -432,6 +449,55 @@
     color: var(--color-error-text);
 }
 
+.cal-form-hint {
+    margin: 0 0 var(--space-sm);
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+/* The series Remove dialog's two choices (#1003): each a radio with its
+ * name and a sentence saying what it does. */
+.cal-series-choices {
+    margin: 0 0 var(--space-md);
+    padding: var(--space-sm);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+}
+
+.cal-series-choices legend {
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+    padding: 0 var(--space-xs);
+}
+
+.cal-series-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-sm);
+    padding: var(--space-xs) 0;
+    cursor: pointer;
+}
+
+.cal-series-choice input {
+    margin-top: 0.2rem;
+}
+
+.cal-series-choice-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+.cal-series-choice-name {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.cal-series-choice-text {
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
 .modal-actions {
     display: flex;
     justify-content: flex-end;
@@ -448,4 +514,27 @@
     .cal-event-label {
         white-space: normal;
     }
+}
+
+/* An assistant's proposal, drawn where it would go (#984 decision 10). A
+ * ghost: dashed on every side, so it reads as not yet on the calendar
+ * whatever the exam's colour. No opacity and no muted text: de-emphasis is
+ * #326's, and a waiting decision should not be the quiet thing on the day. */
+.cal-event.cal-ghost {
+    border: 1px dashed var(--cal-chip-border, var(--text-muted));
+    border-left: 3px dashed var(--cal-chip-border, var(--text-muted));
+}
+
+.cal-event.cal-ghost[data-role="removed"] .cal-event-label {
+    text-decoration: line-through;
+}
+
+.cal-day-proposal {
+    border-left: 3px dashed var(--border-color);
+    padding-left: var(--space-sm);
+}
+
+.cal-day-proposal-role,
+.cal-day-proposal-rule {
+    margin: 0 0 var(--space-xs);
 }

@@ -1,6 +1,6 @@
 """WIMI subject-relation bridge operations (issue #14).
 
-Five slots, all of them thin: the decisions live in
+Six slots, all of them thin: the decisions live in
 ``database/domains/relations.py`` and this layer only marshals.
 
 ``getSubjectRelations`` carries ``primary_parent_id`` because the deep
@@ -225,3 +225,50 @@ class RelationsBridgeMixin:
                             {'params_json': params_json})
             return serialize_response(
                 False, error=f'Failed to get relation types: {e}')
+
+    @pyqtSlot(str, result=str)
+    @instrumented_slot
+    def updateSubjectRelation(self, params_json: str) -> str:
+        """Edit a confirmed relation's reason and, optionally, its type (#1007).
+
+        Args:
+            params_json: JSON with ``relation_id`` and ``reason`` (both
+                required). ``relation_type_id`` is applied only when the
+                key is present: a number retypes the relation, and ``null``
+                makes it untyped. An absent key leaves the type alone, which
+                is a different instruction from ``null``. Optional
+                ``read_from_subject_id`` says which end a symmetric relation
+                starts from when it becomes a one-way type.
+
+        Returns:
+            JSON response with the updated row, or ``success=false``
+            carrying the sentence the database layer wrote for the student:
+            a blank reason, an unconfirmed or hidden relation, a retired
+            type, a direction change, or a type that would collide with a
+            relation already holding the pair.
+        """
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            params = json.loads(params_json) if params_json else {}
+            relation_id = params.get('relation_id')
+            if not relation_id:
+                return serialize_response(False, error='relation_id is required')
+            change_type = 'relation_type_id' in params
+            type_id = params.get('relation_type_id')
+            read_from = params.get('read_from_subject_id')
+            relation = self.user_db.update_subject_relation(
+                int(relation_id),
+                reason=params.get('reason'),
+                relation_type_id=int(type_id) if type_id is not None else None,
+                change_type=change_type,
+                read_from_subject_id=int(read_from) if read_from is not None else None,
+            )
+            return serialize_response(True, data=relation)
+        except (ValidationError, SubjectNodeError) as e:
+            return serialize_response(False, error=str(e))
+        except Exception as e:
+            self._log_error(f'Error updating subject relation: {e}',
+                            {'params_json': params_json})
+            return serialize_response(
+                False, error=f'Failed to update relation: {e}')

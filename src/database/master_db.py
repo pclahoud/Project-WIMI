@@ -7,7 +7,7 @@ import json
 import time
 import shutil
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Callable
 from datetime import datetime, timedelta, timezone
 
 from .base_db import BaseDatabase, DatabaseConnectionError, DatabaseIntegrityError
@@ -45,7 +45,8 @@ class MasterDatabase(BaseDatabase):
     def __init__(
         self,
         data_dir: Optional[Path] = None,
-        error_logger: Optional[Any] = None
+        error_logger: Optional[Any] = None,
+        read_only: bool = False,
     ):
         """
         Initialize master database.
@@ -53,6 +54,10 @@ class MasterDatabase(BaseDatabase):
         Args:
             data_dir: Base data directory (defaults to ~/.wimi)
             error_logger: Error logger instance for error tracking
+            read_only: Open an existing ``users.db`` for the MCP server
+                (#984 Wave 0): no directories are created, no migrations
+                run, the connection carries ``read_only_authorizer``, and
+                ``get_device_id`` returns ``None`` rather than minting one.
         """
         # Set up directories
         if data_dir is None:
@@ -62,6 +67,11 @@ class MasterDatabase(BaseDatabase):
         self.users_dir = self.data_dir / 'users'
         self.archive_dir = self.data_dir / 'archive'
         
+        if read_only:
+            self.error_logger = error_logger
+            super().__init__(self.data_dir / 'users.db', read_only=True)
+            return
+
         # Create directories if they don't exist
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.users_dir.mkdir(exist_ok=True)
@@ -473,10 +483,20 @@ class MasterDatabase(BaseDatabase):
         elapsed_days = max(0, (_utc_now() - user.soft_deleted_at).days)
         return grace - elapsed_days
 
-    def permanently_delete_expired_users(self) -> List[int]:
+    def permanently_delete_expired_users(
+        self, on_purged: Optional[Callable[[str], None]] = None
+    ) -> List[int]:
         """
         Permanently delete users past grace period.
         Should be run periodically (e.g., daily cron job).
+
+        ``on_purged(profile_uuid)`` is called after each profile is gone,
+        for what lives outside both databases (#1193 Wave 2: the plan
+        engines' sign-in in the credential store and the profile's engine
+        folders). It is skipped while another profile row still carries the
+        same uuid, which two installs of one archive legitimately do (#124):
+        those are one profile's sign-in, and the other copy still uses it.
+        A failure there is logged and never undoes the delete.
         
         Returns:
             List of deleted user IDs
@@ -488,7 +508,7 @@ class MasterDatabase(BaseDatabase):
         # its isoformat() separator 'T' sorts after the stamp's ' ', which
         # made every stamp on the cutoff DATE compare as expired.
         rows = self.fetchall("""
-            SELECT id, username, database_filename 
+            SELECT id, username, database_filename, profile_uuid
             FROM users 
             WHERE account_status = 'soft_deleted'
               AND deletion_confirmed = TRUE
@@ -523,6 +543,7 @@ class MasterDatabase(BaseDatabase):
                             archive_path.unlink()
                 
                 deleted_ids.append(user_id)
+                self._release_purged_profile(row['profile_uuid'], on_purged)
                 
                 if self.error_logger:
                     self.error_logger.info(
@@ -540,6 +561,23 @@ class MasterDatabase(BaseDatabase):
         
         return deleted_ids
     
+    def _release_purged_profile(
+        self, profile_uuid: Optional[str], on_purged: Optional[Callable[[str], None]]
+    ) -> None:
+        if on_purged is None or not profile_uuid:
+            return
+        if self.find_users_by_profile_uuid(profile_uuid):
+            return
+        try:
+            on_purged(str(profile_uuid))
+        except Exception as e:
+            if self.error_logger:
+                self.error_logger.error(
+                    "Failed to release a deleted profile's assistant sign-in",
+                    category=ErrorCategory.DATABASE,
+                    error=e
+                )
+
     def email_in_use(self, email: str) -> bool:
         """
         Check whether any user record (including soft-deleted ones) uses this email.
@@ -766,6 +804,10 @@ class MasterDatabase(BaseDatabase):
         existing = self.get_setting(self.DEVICE_ID_SETTING_KEY)
         if existing is not None and existing.setting_value:
             return str(existing.setting_value)
+        if self._read_only:
+            # Minting is a write. A machine with no id has never run WIMI's
+            # GUI, so there are no device settings to key on either.
+            return None
 
         import uuid as _uuid
 

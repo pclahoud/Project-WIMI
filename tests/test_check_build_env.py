@@ -61,6 +61,35 @@ def test_parses_exact_pins_only(guard, tmp_path):
 
 
 @pytest.mark.unit
+def test_a_platform_pin_counts_only_on_its_platform(guard, tmp_path):
+    """#1193 Wave 2: pywinpty is pinned for Windows only, and checked there."""
+    req = tmp_path / "r.txt"
+    req.write_text(
+        "Pillow==11.3.0\n"
+        'pywinpty==3.1.2; sys_platform == "win32"  # Windows only\n'
+        "other==1.0 ; sys_platform != 'win32'\n",
+        encoding="utf-8",
+    )
+    assert guard.parse_pins(req, platform="win32") == {"pillow": "11.3.0", "pywinpty": "3.1.2"}
+    assert guard.parse_pins(req, platform="linux") == {"pillow": "11.3.0", "other": "1.0"}
+
+
+@pytest.mark.unit
+def test_an_unknown_marker_is_refused_not_skipped(guard, tmp_path):
+    req = tmp_path / "r.txt"
+    req.write_text('pywinpty==3.1.2; python_version < "3.14"\n', encoding="utf-8")
+    with pytest.raises(ValueError):
+        guard.parse_pins(req)
+
+
+@pytest.mark.unit
+def test_pywinpty_is_pinned_for_windows(guard):
+    path = PROJECT_ROOT / "requirements-prod.txt"
+    assert "pywinpty" in guard.parse_pins(path, platform="win32")
+    assert "pywinpty" not in guard.parse_pins(path, platform="darwin")
+
+
+@pytest.mark.unit
 def test_real_requirements_pin_the_qt_binaries(guard):
     """The hole #135 went through: bindings pinned, binaries floating.
 
@@ -109,7 +138,12 @@ def test_build_scripts_call_the_guard(script):
     )
 
 
-# --------------------------------------------------------- the relations variant
+# ------------------------------------------------- local version labels (#60)
+#
+# ``_satisfies`` was added for the relations build's torch pin. That build is
+# retired (#1007 Wave 3, 2026-11-15) along with requirements-relations.txt and
+# the --relations mode, but PEP 440's rule is still the right comparison and
+# these two tests still hold the prod check to string equality.
 
 
 @pytest.mark.unit
@@ -157,75 +191,54 @@ def test_local_version_labels_follow_pep_440(guard, actual, expected, accept):
 
 
 @pytest.mark.unit
-def test_a_cuda_wheel_satisfies_the_version_pin_which_is_why_cpu_is_checked_separately(guard):
-    """This looks like a hole and is the reason the CPU assertion exists.
-
-    ``torch==2.14.1`` is satisfied by ``2.14.1+cu124`` -- correctly, per PEP
-    440. So the pin states the *version* and says nothing about the *build*,
-    and a maintainer who installed from the default index would pass this half
-    of the gate while shipping gigabytes of CUDA libraries that can never
-    execute (#135's shape; the #60 spike measured 5.6 GB with 3.2 GB of CUDA).
-
-    ``check_relations_runtime`` is the other half: ``torch.version.cuda`` must
-    be ``None`` and no ``nvidia-*``/``triton`` distribution may be installed.
-    Anyone tempted to "tighten" the pin to ``==2.14.1+cpu`` instead should note
-    that doing so breaks macOS, where no such label exists.
-    """
-    assert guard._satisfies("2.14.1+cu124", "2.14.1") is True
-    assert guard.GPU_DIST_PREFIXES, "the compensating check must exist"
-    assert guard.RELATIONS_REQUIREMENTS.name == "requirements-relations.txt"
-
-
-@pytest.mark.unit
-def test_the_relations_requirements_file_exists_and_is_separate(guard):
-    """Its separateness is the decision, not a filing preference (#60).
-
-    In ``requirements-prod.txt`` these pins would make this guard demand torch
-    for the DEFAULT build on every machine, and both build scripts refuse to
-    build on a mismatch.
-    """
-    assert guard.RELATIONS_REQUIREMENTS.is_file()
-    relations = guard.parse_pins(guard.RELATIONS_REQUIREMENTS)
-    prod = guard.parse_pins(guard.REQUIREMENTS)
-    assert "torch" in relations
-    assert not set(relations) & set(prod), (
-        "a pin appears in both files; they would drift against each other"
-    )
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize("script", ["build_windows.bat", "build_macos.sh"])
-def test_build_scripts_export_the_relations_flag_before_running_the_guard(script):
-    """Order matters: the guard reads the variable to pick its mode (#60).
+def test_the_relations_build_is_retired_everywhere(guard, script):
+    """#1007 Wave 3: no relations flag, no relations requirements, no mode.
 
-    Both scripts set ``WIMI_BUILD_RELATIONS`` and then call the guard with no
-    extra argument. Setting it afterwards would silently check the default
-    artifact while building the relations one.
-
-    Both patterns match the real statements, not any mention of the names. The
-    first draft of this test compared ``text.index("check_build_env.py")``
-    against ``text.index("WIMI_BUILD_RELATIONS")`` and failed on
-    ``build_macos.sh`` -- because the earliest occurrence of the guard's name
-    is a *comment* saying the variable is exported before it runs. A
-    text-level ordering test that can match prose reports an order that is not
-    the execution order.
+    The build scripts used to export ``WIMI_BUILD_RELATIONS`` before running
+    this guard so it would also check torch. Nothing sets or reads it now, and
+    the guard checks one artifact.
     """
     import re
 
     text = (PROJECT_ROOT / script).read_text(encoding="utf-8")
+    assert not re.search(
+        r'^\s*(?:export\s+|set\s+")WIMI_BUILD_RELATIONS=', text, re.MULTILINE)
+    assert not (PROJECT_ROOT / "requirements-relations.txt").exists()
+    source = (PROJECT_ROOT / "scripts" / "check_build_env.py").read_text(encoding="utf-8")
+    assert '"--relations"' not in source
+    assert not hasattr(guard, "check_relations_runtime")
 
-    # `export WIMI_BUILD_RELATIONS=` (bash) or `set "WIMI_BUILD_RELATIONS=` (batch)
-    assignment = re.search(
-        r'^\s*(?:export\s+|set\s+")WIMI_BUILD_RELATIONS=', text, re.MULTILINE
-    )
-    # The invocation, not a reference to it.
-    invocation = re.search(
-        r'python\s+scripts[/\\]check_build_env\.py', text
-    )
 
-    assert assignment, f"{script} never assigns WIMI_BUILD_RELATIONS"
-    assert invocation, f"{script} never invokes check_build_env.py"
-    assert assignment.start() < invocation.start(), (
-        f"{script} runs check_build_env.py before setting WIMI_BUILD_RELATIONS, "
-        f"so a relations build would be checked as a default one"
-    )
+@pytest.mark.unit
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+def test_the_real_requirements_pin_the_engine_packages(guard, platform):
+    """#1193 Wave 5: the SDK and sniffio everywhere, pywinpty on Windows."""
+    problems = []
+    guard.check_required_pins(problems, platform=platform)
+    assert problems == []
+    pins = guard.parse_pins(PROJECT_ROOT / "requirements-prod.txt", platform=platform)
+    assert pins["claude-agent-sdk"] == "0.2.190"
+    assert pins["sniffio"] == "1.3.1"
+    assert ("pywinpty" in pins) == (platform == "win32")
+
+
+@pytest.mark.unit
+def test_a_dropped_engine_pin_is_refused(guard, tmp_path):
+    """The engines are imported lazily, so a build without the package
+    succeeds silently; the pin is what makes check_pins look for it."""
+    req = tmp_path / "r.txt"
+    req.write_text("sniffio==1.3.1\n", encoding="utf-8")
+    problems = []
+    guard.check_required_pins(problems, requirements=req, platform="darwin")
+    assert len(problems) == 1 and "claude-agent-sdk" in problems[0]
+    problems = []
+    guard.check_required_pins(problems, requirements=req, platform="win32")
+    assert sorted(p.split(" does not pin ")[1].split(",")[0] for p in problems) == [
+        "claude-agent-sdk", "pywinpty"]
+
+
+@pytest.mark.unit
+def test_main_runs_the_engine_pin_check(guard):
+    import inspect
+    assert "check_required_pins(problems)" in inspect.getsource(guard.main)

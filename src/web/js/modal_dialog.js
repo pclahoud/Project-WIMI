@@ -41,7 +41,9 @@
  *
  * aria-modal IS NOT HONOURED BY THIS ENGINE -- MEASURED
  * ----------------------------------------------------
- * QtWebEngine 6.9.2 / Chromium 130, through CDP's `Accessibility` domain on
+ * QtWebEngine 6.9.2 / Chromium 130, and re-measured 2026-11-12 on 6.11.2 /
+ * Chromium 140 (#993): still not honoured, identical counts on both. Through
+ * CDP's `Accessibility` domain on
  * the tree editor. Exposed (non-ignored) accessibility nodes, with the
  * delete-subject dialog open:
  *

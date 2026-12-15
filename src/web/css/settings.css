@@ -275,6 +275,7 @@
 
 .form-group input[type="text"],
 .form-group input[type="number"],
+.form-group input[type="url"],
 .form-group select {
     width: 100%;
     max-width: 20rem;
@@ -287,6 +288,7 @@
 
 .form-group input[type="text"]:focus,
 .form-group input[type="number"]:focus,
+.form-group input[type="url"]:focus,
 .form-group select:focus {
     border-color: var(--color-primary);
     box-shadow: 0 0 0 3px var(--color-primary-bg);
@@ -968,7 +970,9 @@
     cursor: pointer;
 }
 
-.qbank-row-url {
+/* `input.` is load-bearing: styles.css styles `input[type="url"]` at (0,1,1),
+   which outranks a bare class (#831 Wave 4, machine B). */
+input.qbank-row-url {
     flex: 1 1 auto;
     min-width: 0;
     padding: var(--space-xs) var(--space-sm);
@@ -980,15 +984,15 @@
     transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 
-.qbank-row-url::placeholder {
+input.qbank-row-url::placeholder {
     color: var(--text-muted);
 }
 
-.qbank-row-url:hover {
+input.qbank-row-url:hover {
     border-color: var(--border-color);
 }
 
-.qbank-row-url:focus {
+input.qbank-row-url:focus {
     outline: none;
     background: var(--bg-primary);
     border-color: var(--color-primary);
@@ -1019,6 +1023,76 @@
     color: var(--text-muted);
     font-size: var(--font-size-xs);
     user-select: none;
+}
+
+/* A bank's row plus the exams it is listed on (#989). */
+.qbank-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+.qbank-exams {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs) var(--space-md);
+    margin: 0;
+    padding: 0 var(--space-md);
+    border: none;
+}
+
+.qbank-exams-legend {
+    float: left;
+    margin-right: var(--space-sm);
+    padding: 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.qbank-exam {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.qbank-exam input[type="checkbox"] {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--color-primary);
+    cursor: pointer;
+}
+
+.qbank-exams-none {
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.qbank-exams-none[hidden] {
+    display: none;
+}
+
+/* The exams line and the Delete button share one line (#989). */
+.qbank-item-footer {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-md);
+}
+
+.qbank-row-delete {
+    flex: 0 0 auto;
+    margin-right: var(--space-md);
+}
+
+.qbank-note {
+    margin: 0;
+    padding: 0 var(--space-md);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
 }
 
 .qbank-empty {
@@ -1112,51 +1186,25 @@
 /* Three rows, never one. The engine, the model and the microphone
    fail independently and have three different fixes, so they get
    three dots and three sentences (plan section 3.8, section 7). */
-/* ============================================================
-   The `.feature-*` twins above (#60)
-   ============================================================
-   Relation extraction needs the same furniture speech to text
-   needed: a dot, a title, a sentence, a progress bar. The rules
-   are generic; only the comments above are about speech, and the
-   `action` dot's meaning carries over exactly -- "not a failure,
-   one press from resolved" is `model_not_downloaded` as much as
-   it was "no speech model yet".
+/* The `.feature-*` twins of these rules styled the Related Topics
+   panel's local-model status line (#60). That line went with the model
+   (#1007 Wave 3, 2026-11-15), so they are gone and these are speech to
+   text's alone again. */
 
-   So each selector is paired rather than copied, and the
-   relations panel uses the neutral name. Two reasons for the
-   pairing rather than a rename:
-
-   * reusing `.stt-*` in another feature's panel means an edit to
-     speech-to-text's styling silently restyles relations, which
-     is the kind of coupling nobody discovers until it happens;
-   * renaming them outright would mean editing #59's markup in
-     twenty places from a change about #60, and a drive-by
-     refactor of a working panel is how two features end up
-     broken instead of one.
-
-   If anybody is in this file for speech-to-text reasons anyway,
-   migrating that panel's markup to `.feature-*` and dropping the
-   `.stt-*` halves is the tidy ending. It is deliberately not
-   done here.
-   ============================================================ */
-
-.stt-status,
-.feature-status {
+.stt-status {
     display: flex;
     flex-direction: column;
     gap: var(--space-sm);
     padding: var(--space-sm) 0;
 }
 
-.stt-status-row,
-.feature-status-row {
+.stt-status-row {
     display: flex;
     align-items: flex-start;
     gap: var(--space-sm);
 }
 
-.stt-status-dot,
-.feature-status-dot {
+.stt-status-dot {
     width: 0.625rem;
     height: 0.625rem;
     border-radius: 50%;
@@ -1170,62 +1218,53 @@
 /* Nobody has asked yet. A hollow ring rather than a fourth fill, for
    the reason #90 gives about the MCP dot: the absence of a state must
    not read as one more state. */
-.stt-status-dot.unknown,
-.feature-status-dot.unknown {
+.stt-status-dot.unknown {
     background-color: transparent;
     border: 1px solid var(--text-muted);
 }
 
-.stt-status-dot.ready,
-.feature-status-dot.ready {
+.stt-status-dot.ready {
     background-color: var(--color-success);
 }
 
 /* Something is wrong and the student must do something outside WIMI:
    plug a microphone in, grant permission, reinstall. */
-.stt-status-dot.problem,
-.feature-status-dot.problem {
+.stt-status-dot.problem {
     background-color: var(--color-error);
 }
 
 /* "No model yet" is NOT a failure -- it is the first-run resting
    state, one click from resolved (plan section 7). It gets its own
    colour so the download prompt never looks like a breakage. */
-.stt-status-dot.action,
-.feature-status-dot.action {
+.stt-status-dot.action {
     background-color: var(--color-info);
 }
 
-.stt-status-body,
-.feature-status-body {
+.stt-status-body {
     display: flex;
     flex-direction: column;
     gap: 0.125rem;
 }
 
-.stt-status-title,
-.feature-status-title {
+.stt-status-title {
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--text-primary);
 }
 
-.stt-status-text,
-.feature-status-text {
+.stt-status-text {
     font-size: 0.875rem;
     color: var(--text-secondary);
 }
 
-.stt-actions,
-.feature-actions {
+.stt-actions {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-sm);
     margin-top: var(--space-sm);
 }
 
-.stt-problem,
-.feature-problem {
+.stt-problem {
     color: var(--color-error-text);
 }
 
@@ -1233,29 +1272,25 @@
    Content-Length, rather than drawn indeterminate: a bar that cannot
    say how far along it is must not draw a position. The byte count
    still ticks. */
-.stt-progress,
-.feature-progress {
+.stt-progress {
     margin-top: var(--space-sm);
 }
 
-.stt-progress-track,
-.feature-progress-track {
+.stt-progress-track {
     height: 0.5rem;
     background: var(--bg-tertiary);
     border-radius: var(--radius-full);
     overflow: hidden;
 }
 
-.stt-progress-bar,
-.feature-progress-bar {
+.stt-progress-bar {
     height: 100%;
     width: 0;
     background: var(--color-primary);
     border-radius: var(--radius-full);
 }
 
-.stt-progress-text,
-.feature-progress-text {
+.stt-progress-text {
     margin-top: var(--space-xs);
     font-size: 0.875rem;
     color: var(--text-secondary);
@@ -1331,6 +1366,21 @@
     word-break: break-word;
 }
 
+/* A licence notice quoted verbatim (#1193 Wave 5: the Claude Agent SDK's).
+   Wrapped, because the text's own line breaks are kept and a sideways
+   scroll would hide the end of every line at narrow widths. */
+.about-licence-text {
+    margin: 0 0 var(--space-md);
+    padding: var(--space-sm);
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+}
+
 /* The two section headings in the About panel. `.about-subhead` carries the
    type; `.about-section` marks the two top-level ones so they sit apart from
    the sub-headings inside the notices. */
@@ -1348,7 +1398,8 @@
    (#318/#319), styled after subject_relations.css's relation modal.
    =================================================================== */
 
-.folder-sync-warning-modal {
+.folder-sync-warning-modal,
+.qbank-delete-modal {
     position: fixed;
     inset: 0;
     display: flex;
@@ -1357,13 +1408,15 @@
     z-index: var(--z-modal);
 }
 
-.folder-sync-warning-modal .modal-backdrop {
+.folder-sync-warning-modal .modal-backdrop,
+.qbank-delete-modal .modal-backdrop {
     position: absolute;
     inset: 0;
     background: rgba(0, 0, 0, 0.5);
 }
 
-.folder-sync-warning-modal .modal-content {
+.folder-sync-warning-modal .modal-content,
+.qbank-delete-modal .modal-content {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -1375,25 +1428,29 @@
     box-shadow: var(--shadow-xl);
 }
 
-.folder-sync-warning-modal .modal-header {
+.folder-sync-warning-modal .modal-header,
+.qbank-delete-modal .modal-header {
     padding: var(--space-lg) var(--space-xl);
     border-bottom: 1px solid var(--border-light);
 }
 
-.folder-sync-warning-modal .modal-header h2 {
+.folder-sync-warning-modal .modal-header h2,
+.qbank-delete-modal .modal-header h2 {
     margin: 0;
     font-size: var(--font-size-lg);
     font-weight: 600;
     color: var(--text-primary);
 }
 
-.folder-sync-warning-modal .modal-body {
+.folder-sync-warning-modal .modal-body,
+.qbank-delete-modal .modal-body {
     padding: var(--space-xl);
     overflow-y: auto;
     color: var(--text-primary);
 }
 
-.folder-sync-warning-modal .modal-body p {
+.folder-sync-warning-modal .modal-body p,
+.qbank-delete-modal .modal-body p {
     margin: 0 0 var(--space-md) 0;
 }
 
@@ -1407,7 +1464,8 @@
     margin-top: var(--space-sm);
 }
 
-.folder-sync-warning-modal .modal-footer {
+.folder-sync-warning-modal .modal-footer,
+.qbank-delete-modal .modal-footer {
     display: flex;
     justify-content: flex-end;
     gap: var(--space-sm);
@@ -1416,7 +1474,9 @@
 }
 
 .folder-sync-warning-modal .btn-secondary,
-.folder-sync-warning-modal .btn-primary {
+.qbank-delete-modal .btn-secondary,
+.folder-sync-warning-modal .btn-primary,
+.qbank-delete-modal .btn-primary {
     padding: 0.5rem 1rem;
     border: 1px solid transparent;
     border-radius: var(--radius-md);
@@ -1425,15 +1485,32 @@
     cursor: pointer;
 }
 
-.folder-sync-warning-modal .btn-secondary {
+.folder-sync-warning-modal .btn-secondary,
+.qbank-delete-modal .btn-secondary {
     background: var(--bg-tertiary);
     border-color: var(--border-medium);
     color: var(--text-primary);
 }
 
-.folder-sync-warning-modal .btn-primary {
+.folder-sync-warning-modal .btn-primary,
+.qbank-delete-modal .btn-primary {
     background: var(--color-primary);
     color: var(--text-inverse);
+}
+
+.qbank-delete-modal .btn-danger {
+    padding: 0.5rem 1rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    font-family: inherit;
+    font-size: var(--font-size-sm);
+    cursor: pointer;
+}
+
+.qbank-delete-exams {
+    margin: 0 0 var(--space-md) 0;
+    padding-left: var(--space-xl);
+    overflow-wrap: anywhere;
 }
 
 /* Settings -> Calendar: the session templates list (#778 Wave 4, decision 10).
@@ -1462,4 +1539,231 @@
 .calendar-template-meta {
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+}
+
+/* Settings -> Assistant (#984 Wave 6). */
+.assistant-settings-message {
+    margin: var(--space-xs) 0 0;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.assistant-settings-message.is-error {
+    color: var(--color-error-text);
+}
+
+/* Folders WIMI reads images from without asking (#1153 Wave 4). */
+/* #1193 Wave 2: the plan section of Settings, WIMI, and Advanced options. */
+.assistant-plan {
+    margin-bottom: var(--space-lg);
+}
+
+.assistant-plan-title {
+    margin: 0 0 var(--space-xs);
+    font-size: var(--font-size-lg);
+}
+
+.assistant-plan-engines {
+    display: grid;
+    gap: var(--space-md);
+}
+
+.assistant-plan-engine {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: var(--space-md);
+    background: var(--bg-secondary);
+}
+
+.assistant-plan-engine h4 {
+    margin: 0 0 var(--space-xs);
+}
+
+.assistant-plan-engine .assistant-plan-part {
+    margin-top: var(--space-sm);
+}
+
+.assistant-plan-engine .assistant-plan-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    margin-top: var(--space-xs);
+}
+
+.assistant-plan-note {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    margin: var(--space-xs) 0 0;
+}
+
+.assistant-plan-warning {
+    border-left: 3px solid var(--color-warning);
+    padding-left: var(--space-sm);
+    margin-top: var(--space-xs);
+}
+
+.assistant-advanced {
+    margin: var(--space-md) 0;
+}
+
+.assistant-advanced-summary {
+    cursor: pointer;
+    font-weight: 600;
+    margin-bottom: var(--space-sm);
+}
+
+.assistant-image-folders {
+    list-style: none;
+    margin: var(--space-xs) 0 0;
+    padding: 0;
+}
+
+.assistant-image-folders li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs);
+    margin-bottom: var(--space-xs);
+    overflow-wrap: anywhere;
+}
+
+.assistant-image-folders-empty {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+.assistant-disclosure {
+    padding: var(--space-sm) var(--space-md);
+    border-left: 3px solid var(--border-medium);
+    background: var(--bg-secondary);
+}
+
+/* What the assistant remembers (#1089): Settings -> Assistant, and under
+   each bank in Settings -> Question Banks. */
+.assistant-memory-group h4 {
+    margin: var(--space-sm) 0 var(--space-xs);
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+}
+
+.assistant-memory-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.assistant-memory {
+    padding: var(--space-xs) 0;
+    border-top: 1px solid var(--border-color);
+}
+
+.assistant-memory-text {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--text-primary);
+}
+
+.assistant-memory-meta,
+.assistant-memory-status {
+    margin: var(--space-xs) 0 0;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.assistant-memory-actions,
+.assistant-memory-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs) var(--space-sm);
+    margin-top: var(--space-xs);
+}
+
+.assistant-memory-edit textarea {
+    display: block;
+    width: 100%;
+    margin-top: var(--space-xs);
+    box-sizing: border-box;
+}
+
+.assistant-memory-edit label {
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+/* What WIMI remembers about a bank for block results (#831 Wave 4). */
+.qbank-memory {
+    margin: 0;
+    padding: 0 var(--space-md);
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+}
+
+.qbank-memory summary {
+    cursor: pointer;
+    color: var(--text-secondary);
+}
+
+.qbank-memory h4 {
+    margin: var(--space-sm) 0 var(--space-xs);
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+}
+
+.qbank-memory-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: var(--space-sm);
+}
+
+.qbank-memory-table caption {
+    text-align: left;
+    color: var(--text-secondary);
+    padding: var(--space-xs) 0;
+}
+
+.qbank-memory-table th,
+.qbank-memory-table td {
+    padding: var(--space-xs);
+    border-top: 1px solid var(--border-color);
+    text-align: left;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+
+.qbank-memory-table select {
+    max-width: 100%;
+}
+
+.qbank-memory-status {
+    margin: var(--space-xs) 0 0;
+    color: var(--text-secondary);
+}
+
+.qbank-memory-format-item {
+    margin: 0 0 var(--space-sm);
+}
+
+.qbank-memory-format-item p {
+    margin: 0 0 var(--space-xs);
+}
+
+.qbank-memory-format-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs) var(--space-sm);
+}
+
+.qbank-memory-format-edit {
+    margin-top: var(--space-xs);
+}
+
+.qbank-memory-format-row {
+    display: grid;
+    grid-template-columns: minmax(10rem, max-content) 1fr;
+    gap: var(--space-xs) var(--space-md);
+    align-items: center;
+    margin: 0 0 var(--space-xs);
 }

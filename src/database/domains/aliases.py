@@ -7,8 +7,32 @@ from ..models import SubjectNode, SubjectAlias
 from app_logging import ErrorCategory
 
 
+#: What a subject in no active axis carries in the search list (#1131).
+_NO_DIMENSION: Dict[str, Any] = {'dimension_id': None, 'dimension_name': None}
+
+
 class AliasesMixin:
     """Mixin for alias operations. Composed into UserDatabase."""
+
+    def get_subject_dimension_names(
+        self, exam_context: str
+    ) -> Dict[int, Dict[str, Any]]:
+        """Map each active subject of an exam to its ACTIVE axis (#1131).
+
+        A subject whose ``dimension_id`` names an archived axis, or no axis,
+        is absent from the map; callers read it as ``_NO_DIMENSION``.
+        """
+        rows = self.conn.execute("""
+            SELECT sn.id, ed.id, ed.name
+            FROM subject_nodes sn
+            JOIN exam_dimensions ed
+              ON ed.id = sn.dimension_id AND ed.status = 'active'
+            WHERE sn.exam_context = ? AND sn.status = 'active'
+        """, (exam_context,)).fetchall()
+        return {
+            row[0]: {'dimension_id': row[1], 'dimension_name': row[2]}
+            for row in rows
+        }
 
     def create_subject_alias(
         self,
@@ -316,8 +340,13 @@ class AliasesMixin:
             exam_context: Exam context name
 
         Returns:
-            List of subject dicts with 'aliases' and 'aliasesString' fields
+            List of subject dicts with 'aliases' and 'aliasesString' fields,
+            and ``dimension_id`` / ``dimension_name`` naming the subject's
+            active axis (both None for a subject in no axis), which the entry
+            form's search ranks and labels by (#1131).
         """
+        dimensions = self.get_subject_dimension_names(exam_context)
+
         # Get all subjects
         all_subjects = []
 
@@ -336,7 +365,8 @@ class AliasesMixin:
                     'level_type': node.level_type,
                     'weight': node.exam_weight_low or 0,
                     'aliases': [a.to_dict() for a in aliases],
-                    'aliasesString': ' | '.join(aliases_list) if aliases_list else ''
+                    'aliasesString': ' | '.join(aliases_list) if aliases_list else '',
+                    **dimensions.get(node.id, _NO_DIMENSION),
                 })
 
                 if node.children:

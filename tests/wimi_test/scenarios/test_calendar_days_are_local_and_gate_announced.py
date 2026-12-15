@@ -15,7 +15,8 @@ tree.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -71,16 +72,24 @@ def test_every_chip_sits_in_its_own_day_under_a_divergent_zone(
     import json
     db = wimi_session.user.db
     exam = db.create_exam_context(exam_name="Zone Exam")
-    # Seven logged sessions and seven plans, one per day around today, so
-    # whichever day the page calls "today" the week on screen is populated.
-    for offset in range(-3, 4):
-        d = date.today() + timedelta(days=offset)
+    zone, west = _zone_for_now()
+    # One logged session and one plan on each day of the week the PAGE will
+    # show: the week view runs Monday to Sunday around the page's own today,
+    # which under the forced zone is not the box's date.today() (#1236: a
+    # Sunday evening in New York is already Monday in Kiritimati, so seeding
+    # around the box's day left half the week empty). Every day on screen
+    # then holds exactly two chips, so a chip drawn one day off either lands
+    # in a neighbour's cell (caught by `wrong`) or leaves the week (caught
+    # by the count).
+    page_today = datetime.now(ZoneInfo(zone)).date()
+    monday = page_today - timedelta(days=page_today.weekday())
+    for offset in range(7):
+        d = monday + timedelta(days=offset)
         db.create_review_session(exam_context_id=exam.id, total_questions=5, total_incorrect=1,
                                  session_name=f"S{offset}", date_encountered=d)
         db.create_planned_session(d, exam_context_id=exam.id, title=f"P{offset}")
     db.conn.commit()
 
-    zone, west = _zone_for_now()
     wimi_page.goto("dashboard")
     wimi_page.tab._tab.Emulation.setTimezoneOverride(timezoneId=zone)
     wimi_page.goto("calendar")
@@ -91,7 +100,9 @@ def test_every_chip_sits_in_its_own_day_under_a_divergent_zone(
     assert got["naiveShifts"] is west, (
         f"under {zone} a naive new Date('YYYY-MM-DD') {'does not' if west else 'does'} "
         f"name another day, so this zone cannot tell a fixed page from a broken one: {got!r}")
-    assert got["chips"] >= 7, f"too few chips drawn to mean anything: {got!r}"
+    assert got["localToday"] == page_today.isoformat(), (
+        f"the page's today is not the one the week was seeded around ({page_today}): {got!r}")
+    assert got["chips"] == 14, f"expected two chips on each of the week's seven days: {got!r}"
     assert got["wrong"] == [], f"chips drawn under a day other than their own: {got['wrong']}"
     assert got["todayCells"] == [got["localToday"]], (
         f"the highlighted today is {got['todayCells']} while the page's own local day is {got['localToday']}")

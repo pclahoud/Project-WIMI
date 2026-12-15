@@ -122,25 +122,244 @@
     color: var(--color-error-text);
 }
 
-/* One proposal. The pair, the sentence it came from, and the two things the
-   student may change before confirming -- both visible rather than hidden
-   behind the button, which is the whole anti-rubber-stamp property. */
-.relprop-card {
+/* The one-time disclosure for a hosted provider (#1007 decision 4). A card,
+   not a failure: nothing has gone wrong, and the student is being told where
+   their text would go before anything is sent. Continue and Cancel reuse the
+   card's buttons, so they are the same size as each other. */
+.relprop-disclosure {
     margin-top: var(--space-sm);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-xs);
     padding: var(--space-sm);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     background: var(--bg-secondary);
 }
 
-.relprop-pair {
-    margin: 0;
-    font-weight: 600;
+.relprop-disclosure-text {
+    margin: 0 0 var(--space-xs) 0;
     font-size: var(--font-size-sm);
     color: var(--text-primary);
+}
+
+/* One proposal. The relation it would save, the sentence it came from, and
+   the things the student may change before confirming -- all visible rather
+   than hidden behind the button, which is the whole anti-rubber-stamp
+   property. */
+.relprop-card {
+    margin-top: var(--space-sm);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    padding: var(--space-sm);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+}
+
+/* ---- The relation, drawn as an arrow ------------------------------------
+   From subject on top, to subject below, and the relation sitting on the
+   arrow between them, so the card reads top to bottom as the sentence it
+   saves. The arrow is the one emphatic thing on the card: it is what says
+   which way the relation runs, which one bold line of text never did. */
+.relprop-link {
+    display: flex;
+    flex-direction: column;
+}
+
+.relprop-end {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs) var(--space-sm);
+    padding: 0.375rem 0.5rem 0.375rem 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+}
+
+.relprop-end-name {
+    flex: 1 1 12rem;
+    min-width: 0;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+/* The connector's left padding puts the line under the subject names' first
+   letter, so the arrow visibly leaves one name and lands on the other. */
+.relprop-connector {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xs) var(--space-sm);
+    min-height: 2.75rem;
+    padding: 0.25rem 0 0.25rem 1.5rem;
+    position: relative;
+}
+
+/* The shaft. Absolutely placed so it spans the connector's full height even
+   when the select and Swap wrap onto two rows. --color-primary is a fill
+   colour here, a line and two arrowheads, never text (#325). */
+.relprop-line {
+    position: absolute;
+    left: 1.125rem;
+    top: 0;
+    bottom: 0.5rem;
+    width: 2px;
+    background: var(--color-primary);
+}
+
+.relprop-line::after,
+.relprop-line-both::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+}
+
+/* The head, pointing at the to subject. */
+.relprop-line::after {
+    bottom: -0.5rem;
+    border-top: 8px solid var(--color-primary);
+}
+
+/* A symmetric type reads the same either way, so it gets a head at each end
+   and no Swap button. */
+.relprop-line-both {
+    top: 0.5rem;
+}
+
+.relprop-line-both::before {
+    top: -0.5rem;
+    border-bottom: 8px solid var(--color-primary);
+}
+
+/* The relation, on the arrow, sized to its longest phrase so Swap sits
+   beside it. Two classes on purpose: the mount is inside a `.form-group`,
+   and `.form-group select` (0,1,1) sets `width: 100%`, which a single class
+   (0,1,0) cannot undo whatever the file order (#309's lesson). */
+.relprop-connector .relprop-type {
+    width: auto;
+    max-width: 100%;
+    flex: 0 1 auto;
+    padding: 0.25rem 1.75rem 0.25rem 0.5rem;
+    /* styles.css draws every select's chevron as a background image, and
+       `.form-group select` then sets the `background` shorthand, which wipes
+       it: the relation box showed no sign it could be opened. The same image
+       as styles.css, restated. */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2364748b' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.5rem center;
+}
+
+.relprop-type-fixed {
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+}
+
+/* Change, Cancel and Swap: quiet text buttons, so they never compete with the
+   names they act on, but with a real hit area and focus ring. */
+.relprop-change,
+.relprop-swap {
+    padding: 0.25rem 0.5rem;
+    min-height: 24px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-primary-text);
+    font-size: var(--font-size-xs);
+    cursor: pointer;
+}
+
+.relprop-swap {
+    border-color: var(--border-color);
+}
+
+.relprop-change:hover:not(:disabled),
+.relprop-swap:hover:not(:disabled) {
+    background: var(--bg-tertiary);
+}
+
+.relprop-change:focus-visible,
+.relprop-swap:focus-visible,
+.relprop-result:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 1px;
+}
+
+/* An end being replaced: the search box takes the name's place. */
+.relprop-end-picking {
+    border-color: var(--color-primary);
+}
+
+/* Two classes for the same reason as the select: `input[type="search"]`
+   in styles.css is (0,1,1) and sets width, padding and font size. */
+.relprop-end .relprop-search {
+    width: auto;
+    flex: 1 1 12rem;
+    min-width: 0;
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 0.25rem 0.375rem;
+}
+
+.relprop-results {
+    flex: 1 1 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.relprop-result {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.125rem;
+    width: 100%;
+    padding: 0.375rem 0.5rem;
+    border: 0;
+    border-top: 1px solid var(--border-color);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+
+.relprop-result:hover {
+    background: var(--bg-tertiary);
+}
+
+.relprop-result-name {
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+}
+
+.relprop-result-path {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.relprop-results-none {
+    margin: 0;
+    padding: 0.375rem 0.5rem;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+/* ---- The evidence and the reason --------------------------------------- */
+.relprop-source {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+}
+
+.relprop-source-label {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
 }
 
 /* The passage. Quoted visually as well as semantically, because the point is
@@ -152,6 +371,22 @@
     font-size: var(--font-size-xs);
     font-style: italic;
     color: var(--text-secondary);
+}
+
+/* What Add this relation saves, read back in words just above it. */
+.relprop-readback {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.relprop-readback-lead {
+    color: var(--text-secondary);
+}
+
+.relprop-pair {
+    color: var(--text-primary);
+    font-weight: 600;
 }
 
 .relprop-field {

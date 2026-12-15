@@ -8,7 +8,7 @@ A chart on the analytics dashboard is named in **two** places:
   ``summary`` settings group.
 * ``CHART_DEFINITIONS`` in ``settings.js`` -- the key, the label the student
   reads, and whether the chart is dimension-only. ``renderChartToggles``
-  builds the tick list from it.
+  builds the checkbox list from it.
 
 **Neither derives from the other and nothing kept them in sync.** They were
 identical by care, 12 keys each, when this test was written -- which is also
@@ -19,9 +19,9 @@ Either direction fails silently, which is why this is a test rather than a
 convention:
 
 * a key in ``CHART_SELECTORS`` only -- the section cannot be switched off
-  per exam. No tick, no error, and it is still hidden by the ``summary``
+  per exam. No checkbox, no error, and it is still hidden by the ``summary``
   group, so it *half* works.
-* a key in ``CHART_DEFINITIONS`` only -- a tick the student can press that
+* a key in ``CHART_DEFINITIONS`` only -- a checkbox the student can press that
   hides nothing. It saves, it reloads, it reports success.
 
 The second is the worse one and the harder to notice: #504's whole subject was
@@ -69,11 +69,11 @@ def test_the_two_lists_name_the_same_charts():
     only_settings = sorted(set(definitions) - set(selectors))
 
     assert not only_page, (
-        f"on the page but with no settings tick: {only_page}. Add it to "
+        f"on the page but with no settings checkbox: {only_page}. Add it to "
         f"CHART_DEFINITIONS in settings.js with the label the student reads, "
         f"or the section cannot be switched off per exam")
     assert not only_settings, (
-        f"a settings tick that hides nothing: {only_settings}. Add it to "
+        f"a settings checkbox that hides nothing: {only_settings}. Add it to "
         f"CHART_SELECTORS in analytics_dashboard.js with the selector of the "
         f"section it hides -- a switch over nothing is #504's defect")
 
@@ -106,7 +106,7 @@ def test_every_selector_matches_something_in_the_page():
 
     `applyPreferenceVisibility` does `querySelector(selector)` and skips a
     `null` -- so a typo'd or renamed selector is a switch the student can set
-    which silently has no effect. That is the same shape as the tick with no
+    which silently has no effect. That is the same shape as the checkbox with no
     section, reached from the other side.
 
     Checked against the markup rather than a live page: these are all class or

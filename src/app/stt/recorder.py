@@ -374,12 +374,34 @@ def device_identifier(qt_device: Any) -> str:
 
 
 class _QtMediaDevices:
-    """The default seam onto ``QMediaDevices``' statics, so tests can replace it."""
+    """The default seam onto ``QMediaDevices``' statics, so tests can replace it.
+
+    **No application object, no devices (#993).** Qt Multimedia needs a
+    ``QCoreApplication``. Qt 6.9 warned and answered anyway; Qt 6.11's Linux
+    backend answers with no devices and then SEGFAULTS when the process exits
+    (measured: ``QMediaDevices.audioInputs()`` alone in a bare interpreter
+    exits 139, and the same call after constructing a ``QCoreApplication``
+    exits 0). WIMI always has a ``QApplication``, so this only changes a
+    caller that has none -- a bridge test, a script -- and gives it the
+    answer Qt 6.11 gives on Linux, without the crash (Qt 6.9 still listed
+    the device; Windows and macOS on 6.11 are unmeasured, and the guard
+    covers them regardless).
+    """
+
+    @staticmethod
+    def _has_app() -> bool:
+        from PyQt6.QtCore import QCoreApplication
+        return QCoreApplication.instance() is not None
 
     def audioInputs(self) -> List[Any]:
+        if not self._has_app():
+            return []
         return list(QMediaDevices.audioInputs())
 
     def defaultAudioInput(self) -> Any:
+        if not self._has_app():
+            from PyQt6.QtMultimedia import QAudioDevice
+            return QAudioDevice()
         return QMediaDevices.defaultAudioInput()
 
 

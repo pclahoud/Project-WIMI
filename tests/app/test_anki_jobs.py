@@ -188,6 +188,185 @@ class TestBehaviour:
         assert finished == []
 
 
+class Clock:
+    """An injected clock for the unread-job eviction."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+def _done(jobs: AnkiJobs, *job_ids: str) -> None:
+    """Wait for the worker without polling -- polling is what these must not do."""
+    for job_id in job_ids:
+        jobs._jobs[job_id].future.result(timeout=5)
+
+
+class TestDurable:
+    """#953: a durable job's finish runs on the next ``collect_ready`` even
+    when nobody polls, once, on the calling thread, in submission order."""
+
+    def test_collect_runs_finishes_in_order_on_the_calling_thread(self, jobs):
+        seen = []
+        ids = [jobs.start(lambda c, n=n: n, client_factory=lambda: None,
+                          finish=lambda r: seen.append((r, threading.current_thread().name)),
+                          durable=True, user_id=1)
+               for n in range(3)]
+        _done(jobs, *ids)
+        jobs.collect_ready()
+        me = threading.current_thread().name
+        assert seen == [(0, me), (1, me), (2, me)]
+        jobs.collect_ready()
+        assert len(seen) == 3, 'exactly once'
+        assert [jobs.poll(i)['result'] for i in ids] == [None, None, None]
+        assert len(seen) == 3, 'a late poll answers without re-running the finish'
+
+    def test_control_a_job_that_is_not_durable_is_left_for_its_poll(self, jobs):
+        seen = []
+        job_id = jobs.start(lambda c: 1, client_factory=lambda: None,
+                            finish=seen.append, user_id=1)
+        _done(jobs, job_id)
+        jobs.collect_ready()
+        assert seen == []
+        assert jobs.poll(job_id)['state'] == STATE_DONE and seen == [1]
+
+    def test_poll_settles_the_other_durable_jobs_first(self, jobs):
+        seen = []
+        durable = jobs.start(lambda c: 'durable', client_factory=lambda: None,
+                             finish=seen.append, durable=True, user_id=1)
+        polled = jobs.start(lambda c: 'polled', client_factory=lambda: None,
+                            finish=seen.append, user_id=1)
+        _done(jobs, durable, polled)
+        jobs.poll(polled)
+        assert seen == ['durable', 'polled']
+
+    def test_a_raising_finish_is_reported_and_never_raises(self, jobs):
+        def finish(result):
+            raise RuntimeError('disk I/O error')
+        job_id = jobs.start(lambda c: 1, client_factory=lambda: None, finish=finish,
+                            durable=True, user_id=1)
+        _done(jobs, job_id)
+        jobs.collect_ready()                          # must not raise
+        report = jobs.poll(job_id)
+        assert report['state'] == STATE_FAILED and report['error']['detail'] == 'disk I/O error'
+
+    def test_a_profile_switch_suppresses_a_collected_finish(self, jobs, profile):
+        seen = []
+        job_id = jobs.start(lambda c: 1, client_factory=lambda: None, finish=seen.append,
+                            durable=True, user_id=1)
+        _done(jobs, job_id)
+        profile.user_id = 2
+        jobs.collect_ready()
+        assert seen == []
+        assert jobs.poll(job_id)['error']['kind'] == AnkiErrorKind.PROFILE_CHANGED.value
+
+    def test_a_swept_job_nobody_reads_is_evicted_by_the_clock(self, profile):
+        from app.anki.jobs import UNREAD_RETAIN_S
+        clock = Clock()
+        jobs = AnkiJobs(current_user_id=profile, clock=clock)
+        try:
+            kept = jobs.start(lambda c: 1, client_factory=lambda: None, durable=True,
+                              user_id=1)
+            gone = jobs.start(lambda c: 2, client_factory=lambda: None, durable=True,
+                              user_id=1)
+            _done(jobs, kept, gone)
+            jobs.collect_ready()
+            clock.now = UNREAD_RETAIN_S - 1
+            jobs.collect_ready()
+            assert jobs.poll(kept)['result'] == 1, 'read inside the window'
+            clock.now = UNREAD_RETAIN_S + 1
+            jobs.collect_ready()
+            assert jobs.poll(gone)['error']['kind'] == AnkiErrorKind.UNKNOWN_JOB.value
+        finally:
+            jobs.shutdown(wait_s=0)
+
+
+class TestShutdown:
+    def test_a_durable_job_that_answers_inside_the_wait_is_finished(self, profile):
+        jobs = AnkiJobs(current_user_id=profile)
+        seen, abandoned = [], []
+        gate = threading.Event()
+        jobs.start(lambda c: gate.wait(5) and 'answered', client_factory=lambda: None,
+                   finish=seen.append, abandon=lambda: abandoned.append(1),
+                   durable=True, user_id=1)
+        threading.Timer(0.1, gate.set).start()
+        jobs.shutdown(wait_s=5)
+        assert seen == ['answered'] and abandoned == []
+
+    def test_one_still_running_is_abandoned(self, profile):
+        jobs = AnkiJobs(current_user_id=profile)
+        seen, abandoned = [], []
+        gate = threading.Event()
+        try:
+            jobs.start(lambda c: gate.wait(5), client_factory=lambda: None,
+                       finish=seen.append, abandon=lambda: abandoned.append(1),
+                       durable=True, user_id=1)
+            t0 = time.monotonic()
+            jobs.shutdown(wait_s=0.2)
+            assert time.monotonic() - t0 < 2
+        finally:
+            gate.set()
+        assert seen == [] and abandoned == [1]
+
+    def test_one_cancelled_before_it_ran_is_neither_finished_nor_abandoned(self, profile):
+        """It never reached Anki, so there is nothing to forget."""
+        jobs = AnkiJobs(current_user_id=profile)
+        seen, abandoned = [], []
+        gate = threading.Event()
+        try:
+            jobs.start(lambda c: gate.wait(5), client_factory=lambda: None, user_id=1)
+            jobs.start(lambda c: 'queued', client_factory=lambda: None,
+                       finish=seen.append, abandon=lambda: abandoned.append('queued'),
+                       durable=True, user_id=1)
+            jobs.shutdown(wait_s=0.1)
+        finally:
+            gate.set()
+        assert seen == [] and abandoned == []
+
+    def test_a_job_that_is_not_durable_is_neither_waited_for_nor_abandoned(self, profile):
+        jobs = AnkiJobs(current_user_id=profile)
+        seen = []
+        gate = threading.Event()
+        try:
+            jobs.start(lambda c: gate.wait(5), client_factory=lambda: None,
+                       finish=seen.append, user_id=1)
+            t0 = time.monotonic()
+            jobs.shutdown(wait_s=5)
+            assert time.monotonic() - t0 < 1, 'close is never delayed for a read'
+        finally:
+            gate.set()
+        assert seen == []
+
+    def test_a_raising_abandon_does_not_raise(self, profile):
+        jobs = AnkiJobs(current_user_id=profile)
+        gate = threading.Event()
+
+        def abandon():
+            raise RuntimeError('database is closed')
+        try:
+            jobs.start(lambda c: gate.wait(5), client_factory=lambda: None,
+                       abandon=abandon, durable=True, user_id=1)
+            jobs.shutdown(wait_s=0.1)                 # must not raise
+        finally:
+            gate.set()
+
+    def test_no_abandon_after_a_profile_switch(self, profile):
+        """Forgetting is a write too; it belongs to the profile that started it."""
+        jobs = AnkiJobs(current_user_id=profile)
+        abandoned = []
+        gate = threading.Event()
+        try:
+            jobs.start(lambda c: gate.wait(5), client_factory=lambda: None,
+                       abandon=lambda: abandoned.append(1), durable=True, user_id=1)
+            profile.user_id = 2
+            jobs.shutdown(wait_s=0.1)
+        finally:
+            gate.set()
+        assert abandoned == []
+
+
 def _closed_port() -> int:
     import socket
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:

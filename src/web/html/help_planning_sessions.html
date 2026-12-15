@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -52,9 +53,9 @@
                     <span class="help-chapter-nav-label">Previous</span>
                     <span class="help-chapter-nav-title">The session timer, rounds and breaks</span>
                 </a>
-                <a class="help-chapter-nav-link help-chapter-nav-link--next" href="help_finding_an_entry.html" data-testid="help-chapter-next">
+                <a class="help-chapter-nav-link help-chapter-nav-link--next" href="help_importing_a_session.html" data-testid="help-chapter-next">
                     <span class="help-chapter-nav-label">Next</span>
-                    <span class="help-chapter-nav-title">Finding an entry again</span>
+                    <span class="help-chapter-nav-title">Importing a session from a file</span>
                 </a>
             </nav>
         </main>
@@ -64,7 +65,7 @@
 
 ## In short
 
-The calendar shows every study session you have logged and every session you have planned, on one week or month grid, one colour per exam. You plan a session by picking a day and saying what you intend to do; when the day comes you start it from the calendar or from the dashboard, and the plan becomes an ordinary session with nothing to re-enter. A plan you miss stays on the calendar as overdue until you start it or mark it skipped. Nothing on the calendar changes your analytics: a plan counts for nothing until it is a real session with entries in it.
+The calendar shows every study session you have logged and every session you have planned, on one week or month grid, one color per exam. You plan a session by picking a day and saying what you intend to do; when the day comes you start it from the calendar or from the dashboard, and the plan becomes an ordinary session with nothing to re-enter. A plan you miss stays on the calendar as overdue until you start it or mark it skipped. Nothing on the calendar changes your analytics: a plan counts for nothing until it is a real session with entries in it.
 
 ## Getting there
 
@@ -80,7 +81,9 @@ text: Every session you have logged and every one you have planned, on one
 
 ## Reading the grid
 
-Each day is a cell. A solid chip is a session you logged, labelled with its exam; a dashed chip marked *Planned* is a session you intend to have. An exam's scheduled date appears as a marker on its day. The legend under the grid maps each colour to an exam: an exam you gave a colour to in its wizard uses that colour, and any other exam gets one of four from your theme. Plans with no exam are grey.
+Each day is a cell. A solid chip is a session you logged, labeled with its exam and with how many of its questions you missed — *3 of 12 missed*. A session that logs every question reads *Nothing logged yet* until its first entry, and counts from there; a dashed chip marked *Planned* is a session you intend to have. An exam's scheduled date appears as a marker on its day. The legend under the grid maps each color to an exam: an exam you gave a color to in its wizard uses that color, and any other exam gets one of four from your theme. Plans with no exam are gray. A suspended exam's plans and sessions keep its name and color; the legend lists it, marked *(suspended)*, while something of it is in view. The **Exam** filter lists it too, marked *(suspended)*, so you can still look at its plans, but **Plan a session** offers only active exams: a suspended exam takes no new plans.
+
+If you hide weekends (**Settings → Calendar**), anything planned or logged on a Saturday or Sunday is counted on that week's Friday, as *N on the weekend*; press it to open the weekend day.
 
 Pick a day, with a click or with the arrow keys and Enter, and the panel beneath the grid lists everything on it with its actions: open a logged session, or edit, start, skip or remove a planned one.
 
@@ -94,33 +97,67 @@ text: Plan a session for a day you choose. The exam, the question bank, a
 
 ## Planning a session
 
-**Plan a session** opens a dialog. Only the date is required. You can name the exam and question bank, a start time, a duration, how many questions you intend to do, a title and notes.
+**Plan a session** opens a dialog. Only the date is required. You can name the exam and question bank, a start time, a duration, how many questions you intend to do (up to 1,000), a title and notes. When you save, the calendar moves to the plan's day if it was not already showing it.
 
-- **Repeat weekly** turns the plan into a series: tick the weekdays, and either an end date or a number of sessions, or neither for an open-ended series. The calendar draws every occurrence; the series is stored once.
-- **Also save these settings as a template** keeps the exam, bank, time, duration and question count under a name, so the next plan can start from it with the **Start from a template** picker at the top of the dialog. Templates are listed, and archived, in **Settings → Calendar**.
+- **Repeat weekly** turns the plan into a series: check the weekdays, and either an end date or a number of sessions, or neither for an open-ended series. The calendar draws every occurrence; the series is stored once. An end date must be on or after the first session, and a number of sessions is between 1 and 520: a series that would fall on no day is refused with a sentence rather than saved.
+- **Also save these settings as a template** keeps the exam, bank, time, duration and question count under a name, so the next plan can start from it with the **Start from a template** picker at the top of the dialog. Choosing a template fills the form with its settings, empty ones included; choosing another, or **None**, replaces them. What the form shows when you press **Save** is what is saved, so a field you clear stays cleared. Templates are listed, and archived, in **Settings → Calendar**.
+- The **Question bank** list shows the banks listed on the exam you chose, then, under **From your other exams**, the rest of your banks. Saving a plan with one of those lists that bank on the plan's exam as well; the bank is not copied. If the bank already has a confirmed results format on another exam, WIMI then offers to copy that format to the plan's exam, and the plan is saved whichever you choose.
 - A plan can have no exam. You will be asked for one when you start it, because a logged session always belongs to an exam.
 
 ## Starting a planned session
 
-On the day, **Start** on the plan (or **Start session** on the dashboard's reminder) opens the session setup page with the plan's exam, bank, date, duration and question count filled in. Starting creates the session the ordinary way and links the plan to it, so the calendar shows one chip for that day, not two. A plan dated in the past is recorded under its planned day unless you change the date in the form; the streak and the heatmap read that date.
+On the day, **Start** on the plan (or **Start session** on the dashboard's reminder) opens the session setup page with the plan's exam, bank, date and duration filled in, and the plan's question count shown as a reminder: the session counts its own questions as you log them. They are only a starting point: change the bank or the duration there and the session gets what you chose. A plan has no kind of its own, so the form starts on **Practice** as it always does; pick **Practice exam** there if that is what the session is. A plan with no exam asks first which exam the session is for, and the plan keeps that exam once it is started. Starting creates the session the ordinary way and links the plan to it, so the calendar shows one chip for that day, not two. A plan dated in the past is recorded under its planned day unless you change the date in the form; the streak and the heatmap read that date. A plan dated after today starts today: starting it means you are doing it now, so the form is filled in with today's date. Pressing **Start** changes nothing by itself. If you leave the setup page without starting the session, the plan stays exactly as it was. If the session ends up dated another day, the calendar draws it on that day, the day the streak and the heatmap count, and the plan's own day still shows the plan as *started*.
 
-Editing a single occurrence of a series, or starting or skipping one, affects that date only; the rest of the series is untouched. Removing a series removes all of its unstarted occurrences. Removing a plan never removes a session it already became.
+Editing a single occurrence of a series, or starting or skipping one, affects that date only; the rest of the series is untouched. An occurrence keeps its own day, so its date cannot be changed in **Edit**: the calendar finds it by its day, and a moved one would be drawn nowhere. To study on another day, skip it and plan a new session there. Editing a plan keeps its length even when it is not one of the listed durations, such as a 30-minute plan an assistant made. Removing a plan never removes a session it already became.
+
+In the day panel, an occurrence of a series offers two ways to remove things:
+
+- **Remove** takes that one date off the grid; the rest of the series carries on. The day panel still lists the date as *canceled*, with **Plan again** to bring it back. A date you have started has no **Remove**: it is part of your history.
+- **Remove series** asks what to do with the whole series, and names the dates. **End the series here**, the default, removes all of its unstarted occurrences after the last one you started: the series ends the day before the next date you have not started, every date you started stays on your calendar with its session, and nothing after that is planned. **Delete it entirely** removes the series and every occurrence of it, the started ones included. The sessions you logged stay in your history either way. A series you have not started any of has nothing to keep, so the dialog says it will be removed and offers a single **Remove series**.
 
 ## When a day passes
 
-A plan whose day passes with no session stays on the calendar as **overdue**, and the dashboard reminds you about it the next time you open WIMI, once per launch, until you start it or mark it skipped. WIMI never marks a plan skipped for you. There are no desktop notifications in this version: WIMI can only remind you while it is open.
+A plan whose day passes with no session stays on the calendar as **overdue**: its chip says *overdue* in words, and the day panel says so too. The dashboard reminds you about it the next time you open WIMI, once per launch, until you start it or mark it skipped. WIMI never marks a plan skipped for you. There are no desktop notifications in this version: WIMI can only remind you while it is open.
 
 <!-- tour
 page: calendar
 anchor: cal-legend
-text: One colour per exam. Give an exam its own colour in its wizard, or
+text: One color per exam. Give an exam its own color in its wizard, or
   let the calendar choose one of four from your theme. Plans with no exam
-  are grey.
+  are gray.
 -->
+
+## When an assistant plans a session
+
+If you connect an AI assistant to WIMI (Settings, then **MCP Server**) and turn
+on **Let assistants make changes**, it can plan for you: a new session, a
+weekly series, a change to a plan, or removing one. A new plan or a change is
+made at once and is on your calendar straight away. Removing a plan asks you
+first.
+
+- **A plan the assistant made or changed is marked.** Its chip says *by the assistant* in words, and in the day panel the plan carries the *Entered by the AI assistant* bubble, with **Undo** while the plan is still as the assistant left it. Editing the plan yourself clears the bubble from the fields you changed.
+- **A removal waits for you.** WIMI opens a dialog over the page you are on, headed *The assistant asks to remove this*, with **Accept** and **Reject**. Until you answer, the plan is drawn with a ghost chip, dashed all the way round, struck through and tagged *Asks to remove*, and clicking it or its day shows the same card in the day panel, where you can answer too. **Reject** asks for an optional note, which goes back to the assistant.
+- **A change from a server with no window waits too.** An assistant app that starts WIMI's server itself has no window to make a change in, so its plans wait as ghost chips tagged *Proposed* on their days (a weekly series on every day in view, a move on both days, *Proposed move from here* and *Proposed move to here*). The day panel shows each as a card with **Accept** and **Reject**, and you can change the day, time, length, question count, title and notes before you accept; one session of a weekly series keeps its own day.
+- The **Assistant changes** page, linked from the dashboard, lists every plan the assistant made, changed or removed, with **Undo this change** on each and **Undo this batch** for everything one assistant session did. A plan you have changed or started since is left as it is, and the message says which.
+
+An assistant's removal of a weekly series always does what **End the
+series here** does in the calendar. A series none of whose sessions you have
+started is removed whole. **A series
+with a started session is never deleted: it is ended** the day before the next
+date you have not started, so every session you did start keeps its plan, and
+nothing after it is planned. A plan you have already started cannot be removed
+at all; it is part of your history.
+
+For the same reason an assistant cannot move one session of a series to
+another day, and cannot change the days or the start of a series that already
+has sessions of its own (one you started, removed or changed): the calendar
+finds each of those by its day, so moving the days would take them off your
+calendar. The change is refused, and the way through is to end the series
+and plan a new one.
 
 ## Exporting to another calendar
 
-**Export (.ics)** writes a standard calendar file you can import into Google Calendar, Outlook or Apple Calendar. It carries your planned sessions, as repeating events where you planned a series, and your logged sessions as all-day events. A plan with a start time is exported as an exact moment in time, in the zone your computer was in when you exported; a plan without one is an all-day event. The file contains your plans and exam names and nothing else.
+**Export (.ics)** writes a standard calendar file you can import into Google Calendar, Outlook or Apple Calendar. It carries your planned sessions and your logged sessions, the logged ones as all-day events. A plan with a start time is exported as an exact moment in time, read in your computer's time zone, including its summer-time changes; a plan without one is an all-day event. A series is exported as one repeating event that starts on its first session. A timed series with an end date or a number of sessions that crosses a clock change is exported as one event per session instead, so its start time does not move by an hour. A timed series with no end is exported as one repeating event in local time: it has no time zone attached, so it keeps its start time through every clock change and never runs out, but a calendar app set to another time zone shows it at the wrong hour. The file contains your plans and exam names and nothing else.
 
 ## What the calendar does not do
 

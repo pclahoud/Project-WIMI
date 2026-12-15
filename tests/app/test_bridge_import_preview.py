@@ -135,7 +135,7 @@ def test_preview_counts_are_the_counts_the_import_produces(bridge, user_db, exam
     assert preview['counts'] == {
         'added': 1, 'updated': 1, 'unchanged': 2, 'renamed': 1, 'moved': 0,
         'removed': 1, 'kept_in_use': 0, 'kept_as_ancestor': 0,
-        'entries_affected': 0,
+        'entries_affected': 0, 'level_conflicts': 0,
     }
 
 

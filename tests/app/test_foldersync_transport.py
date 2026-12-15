@@ -297,7 +297,7 @@ class TestManifest:
         assert self._valid(parent_generation=41).is_root is False
 
     @pytest.mark.parametrize("mutation,fragment", [
-        ({"format": "something-else"}, "unrecognised manifest format"),
+        ({"format": "something-else"}, "unrecognized manifest format"),
         ({"format_version": 99}, "newer version of WIMI"),
         ({"sha256": "nope"}, "64-character hex"),
         ({"generation": 0}, "must be positive"),

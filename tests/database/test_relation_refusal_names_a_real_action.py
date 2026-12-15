@@ -1,29 +1,21 @@
-"""A relation refusal may only name an action that exists (#484, #174).
+"""A relation refusal may only name an action that exists (#484, #174, #1007).
 
-`create_subject_relation` refused a duplicate with *"Those two subjects already
-carry a relation in that direction. **Edit or remove it** rather than stating it
-twice."* — and **there is no edit.** Measured: this domain has
-`create_subject_relation`, `confirm_subject_relation` and
-`delete_subject_relation` and no update; `grep -rn
-"update_subject_relation\\|updateSubjectRelation" src/` returns nothing; the
-bridge exposes five relation slots and none of them writes an existing row's
-reason; and the panel row's only action is **Remove**.
+History, because this file has pointed both ways. `create_subject_relation`
+refused a duplicate with *"Those two subjects already carry a relation in that
+direction. **Edit or remove it** rather than stating it twice."* while **there
+was no edit** at any layer (#484). The fix named Remove only, and a guard
+asserted the absence of an update path so the wording could not go stale
+silently.
 
-So half the sentence directed the student at a control that exists at no layer.
-#174's rule — a message may not direct a press when nothing is pressable —
-applies to a message as much as to a button, and this is the message form of it.
+#1007 Wave 4b built relation editing (owner's decision, #1007 comment 13665):
+`update_subject_relation`, the `updateSubjectRelation` slot, its JS wrapper and
+an **Edit** action beside Remove on every row. So the refusals name Edit again,
+and the absence guard is replaced by the opposite one: every layer the
+refusals send a student to must exist, and the edit must work on the very row
+a duplicate refusal points at.
 
-Two tests, and the second is the one that keeps this honest rather than merely
-fixed. Writing the first one found a **third** refusal nobody had named --
-a clash raised while confirming a proposal -- which is the argument for reading
-whole `raise` calls rather than grepping the one sentence the issue quoted:
-
-* the refusals name **Remove** and no longer name an edit;
-* **the absence of an update path is asserted.** If relation editing ever
-  ships, this test fails, and the right response is to revisit the wording
-  rather than to delete the assertion. Without it the first test would quietly
-  become wrong the day an edit arrives — which is how #484 happened in reverse,
-  a message written against a capability that was planned and never built.
+#174's rule -- a message may not direct a press when nothing is pressable --
+applies to a message as much as to a button.
 """
 
 from __future__ import annotations
@@ -39,8 +31,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 RELATIONS = REPO_ROOT / "src" / "database" / "domains" / "relations.py"
 BRIDGE = REPO_ROOT / "src" / "app" / "bridge_domains" / "relations.py"
 
-#: Three refusals carry these markers: the untyped and typed duplicates in
-#: `create_subject_relation`, and a clash raised while confirming a proposal.
+#: Four refusals carry these markers: the untyped and typed duplicates in
+#: `create_subject_relation`, a clash raised while confirming a proposal, and
+#: a clash raised while editing a relation (#1007).
 _DUPLICATE_MARKER = "already carry a relation"
 _TYPED_MARKER = "are already related by"
 
@@ -75,57 +68,76 @@ def _refusal_blocks(src: str) -> list[str]:
 
 
 def test_every_duplicate_refusal_names_a_real_action():
-    """The fix, over all three of them.
+    """All four, read as whole `raise` calls.
 
-    THREE, and the third is why this reader exists rather than a grep for the
-    one sentence #484 quoted:
+    1. the untyped duplicate in ``create_subject_relation`` (#484's subject);
+    2. the typed duplicate in the same method;
+    3. a clash found while confirming a proposal, in
+       ``confirm_subject_relation``;
+    4. a clash found while editing one, in ``update_subject_relation``
+       (#1007), whose own suggestion-in-the-way variant carries no marker
+       because it names Confirm and Reject instead.
 
-    1. the untyped duplicate, in ``create_subject_relation`` -- #484's subject;
-    2. the typed duplicate, in the same method, naming the relation type --
-       the variant the issue did not quote, and which carried the same wrong
-       word;
-    3. a clash found while **confirming** a proposal, in
-       ``confirm_subject_relation``, which already named two real actions
-       (*Remove that one first, or reject this proposal*) and needed nothing.
-
-    The count is pinned so a fourth fails here and gets read, rather than
+    The count is pinned so a fifth fails here and gets read, rather than
     inheriting whatever wording it was written with.
     """
     blocks = _refusal_blocks(_source(RELATIONS))
 
-    assert len(blocks) == 3, (
-        f"expected three duplicate refusals, found {len(blocks)}. A new one "
+    assert len(blocks) == 4, (
+        f"expected four duplicate refusals, found {len(blocks)}. A new one "
         "needs the same treatment; a missing one may have been reworded past "
         "this reader rather than removed"
     )
     for body in blocks:
-        assert "Remove" in body, (
-            f"the refusal must name the action that exists: {body!r}")
-        assert "Edit or remove" not in body, (
-            f'"Edit" names an action that exists at no layer (#484): {body!r}')
-        assert "Edit it" not in body, body
+        assert "edit" in body.lower(), (
+            f"the refusal must name the edit that now exists: {body!r}")
+        assert "write it again" not in body, (
+            f"remove-and-rewrite is no longer the only route (#1007): {body!r}")
 
 
-def test_there_is_still_no_way_to_edit_a_relation():
-    """The guard that makes the wording above true rather than lucky.
+def test_the_edit_the_refusals_name_exists_at_every_layer():
+    """Replaces #484's ``test_there_is_still_no_way_to_edit_a_relation``.
 
-    **If this fails because relation editing has shipped, fix the message, do
-    not delete this test.** The messages corrected in #484 were written against
-    a capability that was planned and never built; this is the assertion that
-    would have caught that, pointing the other way.
+    If any of these goes, the refusals above are naming a control that does
+    not exist again, which is #484 exactly.
     """
     relations = _source(RELATIONS)
     bridge = _source(BRIDGE)
+    wrapper = _source(REPO_ROOT / "src" / "web" / "js" / "api" / "relations.js")
+    panel = _source(REPO_ROOT / "src" / "web" / "js" / "subject_relations.js")
 
-    assert "def update_subject_relation" not in relations, (
-        "a relation update exists now, so the duplicate refusals should "
-        "mention it -- see this test's docstring before changing it")
-    assert "def updateSubjectRelation" not in bridge, (
-        "a bridge slot for editing a relation exists now; same")
+    assert "def update_subject_relation" in relations
+    assert "def updateSubjectRelation" in bridge
+    assert "api.updateSubjectRelation = " in wrapper
+    assert "deep-dive-relation-edit-" in panel, (
+        "the relations list must offer Edit on a row")
 
-    # The mutations the domain really has, asserted by name so a reader does
-    # not have to take the absence on trust.
-    for present in ("def create_subject_relation",
-                    "def confirm_subject_relation",
-                    "def delete_subject_relation"):
-        assert present in relations, f"{present} has moved; this reader is stale"
+
+def test_a_duplicate_refusal_points_at_a_row_the_edit_can_change(tmp_path):
+    """Behaviour, not names: hit the refusal, then do what it says."""
+    from database.exceptions import ValidationError
+    from database.user_db import UserDatabase
+
+    db = UserDatabase(db_path=tmp_path / "u.db", user_id=1, username="u")
+    try:
+        exam = db.create_exam_context("USMLE").id
+        causes = next(t["id"] for t in db.get_relation_types(exam)
+                      if t["label"] == "causes")
+        ids = []
+        for name in ("A", "B"):
+            ids.append(db.execute(
+                "INSERT INTO subject_nodes (exam_context, name, level_type, "
+                "status) VALUES ('USMLE', ?, 'Topic', 'active')", (name,)
+            ).lastrowid)
+        db.conn.commit()
+        first = db.create_subject_relation(
+            ids[0], ids[1], "First.", relation_type_id=causes)
+
+        with pytest.raises(ValidationError, match="Edit it"):
+            db.create_subject_relation(
+                ids[0], ids[1], "Second.", relation_type_id=causes)
+
+        edited = db.update_subject_relation(first["id"], reason="Second.")
+        assert edited["reason"] == "Second."
+    finally:
+        db.close()

@@ -142,48 +142,6 @@ class HierarchyMixin:
 
                 result_node = self.get_subject_node(node_id)
 
-                # Graph dual-write. #301's table in the issue called this a
-                # "tree payload ... a breadcrumb" -- it is not: the string
-                # goes into a LadybugDB node property and reaches no UI. So
-                # it takes the filtered path and NO tooltip machinery; a
-                # display concern does not belong in a data path.
-                full_path = self._build_subject_path(node_id)
-                _exam_context = exam_context
-                _parent_id = parent_id
-                _dimension_id = dimension_id
-                _node_id = node_id
-
-                def _graph_write():
-                    self._graph_execute(
-                        "MERGE (s:Subject {sqlite_id: $id}) "
-                        "SET s.name = $name, s.level_type = $level_type, s.full_path = $path",
-                        {"id": _node_id, "name": name, "level_type": level_type, "path": full_path}
-                    )
-                    if _parent_id:
-                        self._graph_execute(
-                            "MATCH (p:Subject {sqlite_id: $pid}), (s:Subject {sqlite_id: $sid}) "
-                            "MERGE (p)-[:HAS_CHILD]->(s)",
-                            {"pid": _parent_id, "sid": _node_id}
-                        )
-                    else:
-                        ec_row = self.fetchone(
-                            "SELECT id FROM exam_contexts WHERE exam_name = ?",
-                            (_exam_context,)
-                        )
-                        if ec_row:
-                            self._graph_execute(
-                                "MATCH (ec:ExamContext {sqlite_id: $ecid}), (s:Subject {sqlite_id: $sid}) "
-                                "MERGE (ec)-[:ROOT_OF]->(s)",
-                                {"ecid": ec_row['id'], "sid": _node_id}
-                            )
-                    if _dimension_id:
-                        self._graph_execute(
-                            "MATCH (s:Subject {sqlite_id: $sid}), (d:Dimension {sqlite_id: $did}) "
-                            "MERGE (s)-[:BELONGS_TO]->(d)",
-                            {"sid": _node_id, "did": _dimension_id}
-                        )
-                self._dual_write_graph("create_subject_node", _graph_write)
-
                 return result_node
 
         except DatabaseIntegrityError as e:
@@ -660,6 +618,19 @@ class HierarchyMixin:
 
         return [HierarchyLevelDefinition.from_db_row(row) for row in rows]
 
+    def count_subjects_by_level(self, exam_context_id: int) -> Dict[str, int]:
+        """``{stored level name: subjects}`` for one exam, archived ones included.
+
+        Keyed by the exact stored spelling, which is what
+        :meth:`remove_hierarchy_level` moves (#1159): the wizard asks where a
+        removed level's subjects go only when this says there are any.
+        """
+        return {row['level_type']: row['n'] for row in self.fetchall(
+            "SELECT sn.level_type, COUNT(*) AS n FROM subject_nodes sn"
+            " JOIN exam_contexts ec ON ec.exam_name = sn.exam_context"
+            " WHERE ec.id = ? AND sn.level_type IS NOT NULL"
+            " GROUP BY sn.level_type", (exam_context_id,))}
+
     def get_hierarchy_level_definition(
         self,
         level_id: int
@@ -688,15 +659,22 @@ class HierarchyMixin:
         display_name_template: Optional[str] = None
     ) -> 'HierarchyLevelDefinition':
         """
-        Add a custom hierarchy level beyond the default 5.
+        Add a level at the end of the exam's list.
 
         Args:
             exam_context_id: ID of the exam context
             level_name: Optional custom name (defaults to "Level N")
-            display_name_template: Optional template for display (e.g., "Daughter of {parent_name}")
+            display_name_template: Optional display template. There is no
+                default any more (#449): ``get_display_name`` has no caller,
+                so a "Daughter of {parent_name}" default described a name
+                no screen ever showed. A level is shown by its name.
 
         Returns:
             HierarchyLevelDefinition object
+
+        Raises:
+            ValidationError: a blank or over-long name, or a name another
+                level of this exam already has.
         """
         from ..models import HierarchyLevelDefinition
         from ..exceptions import HierarchyLevelError
@@ -714,10 +692,12 @@ class HierarchyMixin:
         # Default name for custom levels
         if level_name is None:
             level_name = f"Level {new_order}"
-
-        # Default template for custom levels
-        if display_name_template is None:
-            display_name_template = "Daughter of {parent_name}"
+        level_name = self._clean_level_name(level_name, new_order)
+        taken = self._level_name_taken(
+            level_name,
+            [lvl.level_name for lvl in self.get_hierarchy_levels(exam_context_id)])
+        if taken:
+            raise ValidationError(taken)
 
         try:
             with self.transaction():
@@ -759,6 +739,13 @@ class HierarchyMixin:
         """
         Update a hierarchy level definition.
 
+        A new ``level_name`` is a RENAME of the level (#449, owner
+        2026-11-11): every subject of this exam stored at the old name is
+        moved to the new one in the same transaction, through
+        :meth:`sync_hierarchy_levels`, so there is one rename path. Before
+        #449 this renamed the definition alone and left the exam's subjects
+        carrying a name the list no longer had.
+
         Args:
             level_id: ID of the hierarchy level
             level_name: New level name
@@ -766,32 +753,382 @@ class HierarchyMixin:
 
         Returns:
             Updated HierarchyLevelDefinition object
+
+        Raises:
+            ValidationError: a blank name, or one another level of the exam has.
         """
-        updates = []
-        params = []
-
-        if level_name is not None:
-            updates.append("level_name = ?")
-            params.append(level_name)
-
-        if display_name_template is not None:
-            updates.append("display_name_template = ?")
-            params.append(display_name_template)
-
-        if not updates:
-            return self.get_hierarchy_level_definition(level_id)
-
-        updates.append("updated_at = CURRENT_TIMESTAMP")
-        params.append(level_id)
+        level = self.get_hierarchy_level_definition(level_id)
+        if level is None:
+            raise ValidationError("That level no longer exists.")
 
         with self.transaction():
-            self.execute(f"""
-                UPDATE hierarchy_level_definitions
-                SET {', '.join(updates)}
-                WHERE id = ?
-            """, tuple(params))
+            if level_name is not None:
+                current = self.get_hierarchy_levels(level.exam_context_id)
+                self.sync_hierarchy_levels(level.exam_context_id, [
+                    {'id': lvl.id,
+                     'name': level_name if lvl.id == level_id else lvl.level_name}
+                    for lvl in current
+                ])
+            if display_name_template is not None:
+                self.execute("""
+                    UPDATE hierarchy_level_definitions
+                    SET display_name_template = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                """, (display_name_template, level_id))
 
         return self.get_hierarchy_level_definition(level_id)
+
+    # Level names are stored in ``subject_nodes.level_type``, VARCHAR(50).
+    LEVEL_NAME_MAX_LENGTH = 50
+
+    def _clean_level_name(self, name: Any, position: int) -> str:
+        """A level name as it will be stored, or a sentence saying why not (#449)."""
+        text = name.strip() if isinstance(name, str) else ''
+        if not text:
+            raise ValidationError(f"Level {position} needs a name.")
+        if len(text) > self.LEVEL_NAME_MAX_LENGTH:
+            raise ValidationError(
+                f"Level {position}'s name is {len(text)} characters long;"
+                f" a level name can be at most {self.LEVEL_NAME_MAX_LENGTH}.")
+        return text
+
+    @staticmethod
+    def _level_name_taken(name: str, others: Sequence[str]) -> Optional[str]:
+        """The sentence refusing ``name`` when another level has it, else None.
+
+        Compared without case: "Topic" and "topic" as two levels of one exam
+        would read as one level everywhere a subject shows its level.
+        """
+        folded = name.casefold()
+        for other in others:
+            if other.casefold() == folded:
+                return (f'Another level of this exam is already called'
+                        f' "{other}". Two levels can\'t share a name.')
+        return None
+
+    def sync_hierarchy_levels(
+        self,
+        exam_context_id: int,
+        wanted: Sequence[Mapping[str, Any]],
+    ) -> Dict[str, Any]:
+        """Make the exam's level list read ``wanted``: renames and added levels (#449, #1159).
+
+        ``wanted`` is the whole list in order, ``{"id": level id | None,
+        "name": str}``. It must name **every current level id exactly once,
+        in its current order** (#1159 decision 4: existing levels never
+        move); an item with no id is a new level and may go anywhere, so a
+        level can be *inserted* between two existing ones. A new item may
+        also carry ``is_required``, ``is_custom_level`` (default True) and
+        ``display_name_template``, which only an undo restoring a removed
+        level sends. A missing, unknown or out-of-order id is refused as a
+        stale page: removing a level is :meth:`remove_hierarchy_level`'s
+        business, never a list that is one short.
+
+        A renamed level carries its subjects with it (owner, 2026-11-11):
+        every subject of THIS exam stored at the old name, in any dimension
+        and archived ones included (so a restore brings it back under the
+        current vocabulary), is moved to the new name in the same
+        transaction. Level lists are per exam
+        (``hierarchy_level_definitions.exam_context_id``; #818 orders every
+        dimension's pickers by that one list), so the scope is the exam and
+        never another exam that uses the same word. All renames are one
+        ``UPDATE ... CASE``, so swapping two names cannot pass a subject
+        through both.
+
+        An old name that an UNCHANGED level still carries (reachable only
+        when the list already held one name twice) keeps its subjects: they
+        are at a level that still exists.
+
+        Refuses, with a sentence and before writing anything: a blank or
+        over-long name, and a changed or new name that another level of the
+        list has. An unchanged duplicate already in the list is left alone,
+        so a save that touches no level never fails on one.
+
+        Returns:
+            ``{"renamed": [{"from", "to", "subjects"}],
+            "added": [{"name", "id", "position"}]}``, ``position`` 1-based in
+            the final list.
+        """
+        current = self.get_hierarchy_levels(exam_context_id)
+        if not isinstance(wanted, (list, tuple)):
+            raise ValidationError("The exam's level list could not be read.")
+
+        current_ids = [lvl.id for lvl in current]
+        by_id = {lvl.id: lvl for lvl in current}
+        names: List[str] = []
+        ids: List[Optional[int]] = []
+        for position, item in enumerate(wanted, start=1):
+            if not isinstance(item, Mapping):
+                raise ValidationError("The exam's level list could not be read.")
+            names.append(self._clean_level_name(item.get('name'), position))
+            want_id = item.get('id')
+            if want_id is None:
+                ids.append(None)
+                continue
+            try:
+                ids.append(int(want_id))
+            except (TypeError, ValueError):
+                raise ValidationError(
+                    "The exam's levels changed since this was opened. Reload"
+                    " the wizard and try again.")
+
+        given = [i for i in ids if i is not None]
+        if given != current_ids:
+            # Short by a level, with everything else in place, is a removal
+            # sent as a list: refused in the words #449's test pins.
+            if (len(given) < len(current_ids) and len(given) == len(set(given))
+                    and given == [i for i in current_ids if i in set(given)]):
+                raise ValidationError(
+                    "The exam's levels changed since this was opened, or a"
+                    " level can't be removed this way. Reload the wizard and"
+                    " try again.")
+            raise ValidationError(
+                "The exam's levels changed since this was opened, or a"
+                " level was moved. Reload the wizard and try again.")
+
+        changed = [i for i in range(len(names))
+                   if ids[i] is None or names[i] != by_id[ids[i]].level_name]
+        for i in changed:
+            taken = self._level_name_taken(names[i], names[:i] + names[i + 1:])
+            if taken:
+                raise ValidationError(taken)
+
+        if not changed:
+            return {'renamed': [], 'added': []}
+
+        exam = self.fetchone("SELECT exam_name FROM exam_contexts WHERE id = ?",
+                             (exam_context_id,))
+        if exam is None:
+            raise ValidationError("That exam no longer exists.")
+        exam_name = exam['exam_name']
+
+        new_name = {ids[i]: names[i] for i in range(len(names)) if ids[i] is not None}
+        # A name an unchanged level still carries keeps its subjects; only
+        # reachable when the list already held that name twice.
+        kept = {lvl.level_name for lvl in current
+                if new_name[lvl.id] == lvl.level_name}
+        renames: Dict[str, str] = {}
+        for level in current:
+            if new_name[level.id] != level.level_name and level.level_name not in kept:
+                renames.setdefault(level.level_name, new_name[level.id])
+
+        # A rename onto a name some of this exam's subjects already carry
+        # outside the renamed level (an imported outline's own vocabulary,
+        # #82) would merge the two groups for good: nothing could tell them
+        # apart afterwards, and renaming back would move both (#449 review).
+        if renames:
+            moving = {old.casefold() for old in renames}
+            stored = {row['level_type'] for row in self.fetchall(
+                "SELECT DISTINCT level_type FROM subject_nodes"
+                " WHERE exam_context = ? AND level_type IS NOT NULL",
+                (exam_name,))}
+            for old, new in renames.items():
+                for existing in stored:
+                    if (existing.casefold() == new.casefold()
+                            and existing.casefold() not in moving):
+                        raise ValidationError(
+                            f'Some subjects of this exam are already at a'
+                            f' level called "{existing}", which is not in'
+                            f' the level list. Renaming "{old}" to "{new}"'
+                            f' would merge them with the subjects at "{old}"'
+                            f' for good. Pick another name.')
+
+        renamed: List[Dict[str, Any]] = []
+        added: List[Dict[str, Any]] = []
+        with self.transaction():
+            counts: Dict[str, int] = {}
+            if renames:
+                placeholders = ', '.join('?' for _ in renames)
+                for row in self.fetchall(f"""
+                    SELECT level_type, COUNT(*) AS n FROM subject_nodes
+                    WHERE exam_context = ? AND level_type IN ({placeholders})
+                    GROUP BY level_type
+                """, (exam_name, *renames)):
+                    counts[row['level_type']] = row['n']
+                cases = ' '.join('WHEN ? THEN ?' for _ in renames)
+                case_params: List[Any] = []
+                for old, new in renames.items():
+                    case_params += [old, new]
+                self.execute(f"""
+                    UPDATE subject_nodes
+                    SET level_type = CASE level_type {cases} END
+                    WHERE exam_context = ? AND level_type IN ({placeholders})
+                """, (*case_params, exam_name, *renames))
+
+            for level in current:
+                if new_name[level.id] != level.level_name:
+                    self.execute("""
+                        UPDATE hierarchy_level_definitions
+                        SET level_name = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    """, (new_name[level.id], level.id))
+                    renamed.append({
+                        'from': level.level_name, 'to': new_name[level.id],
+                        'subjects': counts.get(level.level_name, 0)
+                        if renames.get(level.level_name) == new_name[level.id] else 0})
+
+            # New rows start above every order in use, so no insert can meet
+            # UNIQUE(exam_context_id, level_order); _renumber_levels then
+            # puts the whole list at 1..n in its final order.
+            top = max((lvl.level_order for lvl in current), default=0)
+            final_ids: List[int] = []
+            for position, (level_id, item) in enumerate(zip(ids, wanted), start=1):
+                if level_id is not None:
+                    final_ids.append(level_id)
+                    continue
+                top += 1
+                cursor = self.execute("""
+                    INSERT INTO hierarchy_level_definitions (
+                        exam_context_id, level_name, level_order,
+                        is_required, display_name_template, is_custom_level
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                """, (exam_context_id, names[position - 1], top,
+                      bool(item.get('is_required', False)),
+                      item.get('display_name_template'),
+                      bool(item.get('is_custom_level', True))))
+                final_ids.append(cursor.lastrowid)
+                added.append({'name': names[position - 1], 'id': cursor.lastrowid,
+                              'position': position})
+            self._renumber_levels(exam_context_id, final_ids)
+
+            # The exam's own copy of the list, which ``getExamContext``'s
+            # ``hierarchy_levels`` and the MCP server still return.
+            self._write_level_mirror(exam_context_id, names)
+
+        return {'renamed': renamed, 'added': added}
+
+    def _write_level_mirror(self, exam_context_id: int, names: Sequence[str]) -> None:
+        """``exam_contexts.default_hierarchy_levels``, the list's JSON copy."""
+        self.execute("""
+            UPDATE exam_contexts SET default_hierarchy_levels = ?
+            WHERE id = ?
+        """, (json.dumps(list(names)), exam_context_id))
+
+    def _renumber_levels(self, exam_context_id: int, ordered_ids: Sequence[int]) -> None:
+        """Give the exam's levels ``level_order`` 1..n in ``ordered_ids``' order (#1159).
+
+        Two phases, inside the caller's transaction, because SQLite checks
+        ``UNIQUE(exam_context_id, level_order)`` per row as a statement runs
+        (#211's lesson): a one-statement ``level_order + 1`` collides with
+        the row above it mid-statement, and parking below zero fails
+        ``CHECK (level_order >= 1)``. So every row is first lifted above
+        every order in use, then each is set to its final place.
+        """
+        rows = self.fetchall(
+            "SELECT id, level_order FROM hierarchy_level_definitions"
+            " WHERE exam_context_id = ?", (exam_context_id,))
+        orders = {row['id']: row['level_order'] for row in rows}
+        if sorted(orders) != sorted(ordered_ids):
+            raise ValidationError(
+                "The exam's levels changed while they were being saved. Reload"
+                " and try again.")
+        if [orders[i] for i in ordered_ids] == list(range(1, len(ordered_ids) + 1)):
+            return
+        lift = max(orders.values(), default=0) + len(ordered_ids)
+        self.execute(
+            "UPDATE hierarchy_level_definitions SET level_order = level_order + ?"
+            " WHERE exam_context_id = ?", (lift, exam_context_id))
+        for position, level_id in enumerate(ordered_ids, start=1):
+            self.execute(
+                "UPDATE hierarchy_level_definitions SET level_order = ?,"
+                " updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (position, level_id))
+
+    def remove_hierarchy_level(
+        self, level_id: int, move_subjects_to: Optional[str] = None, *,
+        leave_subject_ids: Sequence[int] = (),
+    ) -> Dict[str, Any]:
+        """Remove one level from its exam's list (#1159 decision 6).
+
+        Any level may go, while subjects use it, except the exam's only one:
+        the list is never empty (``create_exam_context`` refuses an empty
+        one). Every subject of the exam stored at the level's exact name,
+        **archived ones included** (a rename's scope, so a restore lands on
+        a listed name), moves to ``move_subjects_to``, which must then be
+        another listed level; it is matched case aside and stored in the
+        list's spelling. The move, the delete, the renumbering and the JSON
+        copy are one transaction.
+
+        This writes; asking the student first is the caller's business (an
+        assistant's removal asks first, #1117 decision 6).
+
+        ``leave_subject_ids`` exists only for an undo (#1159 Wave 4: undoing
+        an assistant's new subject takes back the level it added): those
+        subjects keep the removed name, unlisted, and are neither moved nor
+        counted as using the level. No page and no forward change passes it.
+
+        Returns:
+            ``{"level": {id, name, level_order, is_required, is_custom_level,
+            display_name_template}, "position": 1-based, "moved_ids": [...],
+            "move_to": name | None}``.
+        """
+        level = self.get_hierarchy_level_definition(level_id)
+        if level is None:
+            raise ValidationError("That level no longer exists.")
+        exam_id = level.exam_context_id
+        current = self.get_hierarchy_levels(exam_id)
+        if len(current) <= 1:
+            raise ValidationError(
+                f'"{level.level_name}" is this exam\'s only level, and an exam'
+                f' needs at least one, so it can\'t be removed.')
+        exam = self.fetchone("SELECT exam_name FROM exam_contexts WHERE id = ?",
+                             (exam_id,))
+        if exam is None:
+            raise ValidationError("That exam no longer exists.")
+
+        target: Optional[str] = None
+        if move_subjects_to is not None:
+            wanted = str(move_subjects_to).strip().casefold()
+            if wanted == level.level_name.strip().casefold():
+                raise ValidationError(
+                    f'The subjects at "{level.level_name}" can\'t move to the'
+                    f' level being removed. Choose another level.')
+            target = next((lvl.level_name for lvl in current
+                           if lvl.id != level.id
+                           and lvl.level_name.strip().casefold() == wanted), None)
+            if target is None:
+                raise ValidationError(
+                    f'"{str(move_subjects_to).strip()}" is not a level in this'
+                    f' exam\'s list. Choose one of its levels.')
+
+        left = {int(i) for i in leave_subject_ids}
+        moved_ids = [row['id'] for row in self.fetchall(
+            "SELECT id FROM subject_nodes WHERE exam_context = ? AND level_type = ?"
+            " ORDER BY id", (exam['exam_name'], level.level_name))
+            if row['id'] not in left]
+        if moved_ids and target is None:
+            count = len(moved_ids)
+            raise ValidationError(
+                f'{count} subject{"s are" if count != 1 else " is"} at'
+                f' "{level.level_name}". Choose which level'
+                f' {"they move" if count != 1 else "it moves"} to.')
+
+        position = [lvl.id for lvl in current].index(level.id) + 1
+        remaining = [lvl for lvl in current if lvl.id != level.id]
+        with self.transaction():
+            if moved_ids:
+                placeholders = ', '.join('?' for _ in moved_ids)
+                self.execute(
+                    f"UPDATE subject_nodes SET level_type = ?,"
+                    f" updated_at = CURRENT_TIMESTAMP WHERE id IN ({placeholders})",
+                    (target, *moved_ids))
+            self.execute("DELETE FROM hierarchy_level_definitions WHERE id = ?",
+                         (level.id,))
+            self._renumber_levels(exam_id, [lvl.id for lvl in remaining])
+            self._write_level_mirror(exam_id, [lvl.level_name for lvl in remaining])
+
+        return {
+            'level': {
+                'id': level.id, 'name': level.level_name,
+                'level_order': level.level_order,
+                'is_required': level.is_required,
+                'is_custom_level': level.is_custom_level,
+                'display_name_template': level.display_name_template,
+            },
+            'position': position,
+            'moved_ids': moved_ids,
+            'move_to': target,
+        }
 
     # ==================== Stage 1: Hamilton Allocator ====================
     #
@@ -1234,89 +1571,62 @@ class HierarchyMixin:
         user_notes: Optional[str] = None
     ) -> 'WeightUpdateResult':
         """
-        Update a subject node's weight with automatic sibling balancing.
+        Update one subject node's weight. Siblings are never touched (#961).
+
+        Owner's decision on #961 (2026-11-11): *write one subject only*. This
+        is the ``updateSubjectNodeWeight`` bridge slot's method, which stays
+        registered because plugins reach it through ``window.api``; no WIMI
+        page calls it. It used to share the delta across siblings whenever
+        the exam's ``autonomous_weight_balancing`` was true *or absent*, so a
+        plugin calling it on an exam the wizard created after #687 (which
+        stores no such key) rewrote every sibling. That contradicted #447:
+        nothing redistributes a weight except the student's own **Rebalance
+        siblings** press (``rebalance_sibling_edge_weights``). So this writes
+        the subject it names and records one history row, the way
+        ``setExplicitWeight`` writes one edge. ``autonomous_weight_balancing``
+        and ``balancing_algorithm`` are no longer read here.
 
         Args:
             node_id: ID of the node to update
-            new_weight: New weight value (relative % of parent)
+            new_weight: New weight value (0-100)
             reason: Optional reason for the change
             user_notes: Optional user notes
 
         Returns:
-            WeightUpdateResult with updated node and affected siblings
+            WeightUpdateResult whose ``affected_siblings`` is always empty
 
         Raises:
             WeightValidationError: If weight is invalid
             SubjectNodeError: If node not found
         """
-        from ..models import WeightUpdateResult, SubjectNodeWeight
-        from ..exceptions import WeightValidationError, WeightBalancingError
+        from ..models import WeightUpdateResult
 
         # Ensure Phase 2 tables exist
         self._ensure_phase2_schema()
 
-        # Get the node
         node = self.get_subject_node(node_id)
         if not node:
             raise SubjectNodeError(f"Subject node {node_id} not found")
 
-        # Get exam context settings
+        # Range and precision only. require_exact_100 applied to the
+        # redistributed sibling total, which no longer exists.
         exam_context = self.get_exam_context_by_name(node.exam_context)
-        if not exam_context:
-            # Default settings if no exam context configured
-            settings = {
-                'autonomous_weight_balancing': True,
-                'precision_decimal_places': 1,
-                'require_exact_100': True,
-                'balancing_algorithm': 'proportional'
-            }
-        else:
-            settings = exam_context.weight_validation_rules
-
-        # Validate new weight
+        settings = (exam_context.weight_validation_rules
+                    if exam_context else {'precision_decimal_places': 1})
         self._validate_weight(new_weight, settings)
 
-        # Get siblings (nodes with same parent)
-        siblings = self._get_sibling_nodes(node_id)
-
-        # Calculate weight change
         old_weight = node.exam_weight_low or 0.0
-        weight_change = new_weight - old_weight
-
-        # Determine affected siblings and new weights
-        updated_siblings = []
         weight_history_ids = []
 
-        if settings.get('autonomous_weight_balancing', True) and siblings and abs(weight_change) > 0.001:
-            if settings.get('balancing_algorithm', 'proportional') == 'proportional':
-                updated_siblings = self._proportional_distribution(siblings, weight_change)
-            else:
-                updated_siblings = self._even_distribution(siblings, weight_change)
-
-            # Validate total (if required)
-            if settings.get('require_exact_100', True):
-                total = new_weight + sum(s['new_weight'] for s in updated_siblings)
-                tolerance = 10 ** (-settings.get('precision_decimal_places', 1))
-                if abs(total - 100.0) > tolerance:
-                    raise WeightBalancingError(
-                        f"Total weight {total:.2f}% must equal 100% (tolerance: {tolerance}%)"
-                    )
-
-        # Update database within transaction
         with self.transaction():
-            # Update main node
             self.execute("""
                 UPDATE subject_nodes
                 SET exam_weight_low = ?, exam_weight_high = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
             """, (new_weight, new_weight, node_id))
 
-            # Record weight history for main node.
-            # ``edge_id`` is NULL here: this is a node-level write
-            # against ``subject_nodes`` with no specific parent-edge
-            # context. Stage 0 of WEIGHT_ALLOCATION_IMPLEMENTATION_PLAN.md
-            # threads the new column through so legacy call sites line
-            # up; edge-keyed call sites land in later stages.
+            # ``edge_id`` is NULL: a node-level write with no parent-edge
+            # context (Stage 0 of WEIGHT_ALLOCATION_IMPLEMENTATION_PLAN.md).
             cursor = self.execute("""
                 INSERT INTO subject_node_weights (
                     subject_node_id, weight_value, edited_by, edited_reason,
@@ -1330,54 +1640,22 @@ class HierarchyMixin:
                 reason or 'User manual edit',
                 old_weight,
                 'manual_edit',
-                json.dumps([s['id'] for s in updated_siblings]),
+                json.dumps([]),
                 user_notes,
                 None,
             ))
             weight_history_ids.append(cursor.lastrowid)
 
-            # Update siblings and record history
-            for sibling in updated_siblings:
-                self.execute("""
-                    UPDATE subject_nodes
-                    SET exam_weight_low = ?, exam_weight_high = ?, updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                """, (sibling['new_weight'], sibling['new_weight'], sibling['id']))
-
-                # Record sibling weight history. ``edge_id`` is NULL
-                # for the same reason as the parent record above —
-                # this is a node-level auto-adjust that pre-dates the
-                # per-edge weight model.
-                cursor = self.execute("""
-                    INSERT INTO subject_node_weights (
-                        subject_node_id, weight_value, edited_by, edited_reason,
-                        previous_weight, change_type, affected_siblings,
-                        edge_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    sibling['id'],
-                    sibling['new_weight'],
-                    'system',
-                    f"Auto-adjusted due to node {node_id} weight change",
-                    sibling['old_weight'],
-                    'auto_recalculate',
-                    json.dumps([node_id] + [s['id'] for s in updated_siblings if s['id'] != sibling['id']]),
-                    None,
-                ))
-                weight_history_ids.append(cursor.lastrowid)
-
             if self.error_logger:
                 self.error_logger.info(
-                    f"Updated weight for node {node_id}: {old_weight}% -> {new_weight}%, "
-                    f"affected {len(updated_siblings)} siblings",
+                    f"Updated weight for node {node_id}: {old_weight}% -> {new_weight}%",
                     category=ErrorCategory.DATABASE
                 )
 
-        # Return result
         return WeightUpdateResult(
             updated_node=self.get_subject_node(node_id),
-            affected_siblings=[self.get_subject_node(s['id']) for s in updated_siblings],
-            total_updates=1 + len(updated_siblings),
+            affected_siblings=[],
+            total_updates=1,
             weight_history_ids=weight_history_ids
         )
 
@@ -1412,110 +1690,6 @@ class HierarchyMixin:
             raise WeightValidationError(
                 f"Weight {weight}% exceeds precision of {precision} decimal place(s)"
             )
-
-    def _get_sibling_nodes(self, node_id: int) -> List[Dict[str, Any]]:
-        """
-        Get sibling nodes (same parent) for weight balancing.
-
-        Args:
-            node_id: ID of the reference node
-
-        Returns:
-            List of dicts with id and weight for each sibling
-        """
-        # Get parent_id
-        row = self.fetchone(
-            "SELECT parent_id FROM subject_nodes WHERE id = ?",
-            (node_id,)
-        )
-
-        if not row or row['parent_id'] is None:
-            return []
-
-        parent_id = row['parent_id']
-
-        # Get siblings (excluding self)
-        rows = self.fetchall("""
-            SELECT id, exam_weight_low as weight
-            FROM subject_nodes
-            WHERE parent_id = ? AND id != ? AND status = 'active'
-        """, (parent_id, node_id))
-
-        return [{'id': row['id'], 'weight': row['weight'] or 0.0} for row in rows]
-
-    def _proportional_distribution(
-        self,
-        siblings: List[Dict[str, Any]],
-        change_amount: float
-    ) -> List[Dict[str, Any]]:
-        """
-        Distribute weight change proportionally among siblings.
-
-        This algorithm distributes the weight change to siblings based on
-        their current relative weights, preserving proportional relationships.
-
-        Args:
-            siblings: List of sibling nodes with 'id' and 'weight'
-            change_amount: Amount to distribute (positive = reduce siblings, negative = increase)
-
-        Returns:
-            List of dicts with id, old_weight, and new_weight for each sibling
-        """
-        if not siblings:
-            return []
-
-        # Calculate total weight of siblings
-        total_weight = sum(s['weight'] for s in siblings)
-
-        if total_weight == 0:
-            # If all siblings are 0, fall back to even distribution
-            return self._even_distribution(siblings, change_amount)
-
-        # Calculate proportional changes
-        result = []
-        for sibling in siblings:
-            proportion = sibling['weight'] / total_weight
-            adjustment = change_amount * proportion
-            new_weight = max(0.0, sibling['weight'] - adjustment)  # Prevent negative
-
-            result.append({
-                'id': sibling['id'],
-                'old_weight': sibling['weight'],
-                'new_weight': round(new_weight, 3)  # Round to avoid float issues
-            })
-
-        return result
-
-    def _even_distribution(
-        self,
-        siblings: List[Dict[str, Any]],
-        change_amount: float
-    ) -> List[Dict[str, Any]]:
-        """
-        Distribute weight change evenly among siblings.
-
-        Args:
-            siblings: List of sibling nodes with 'id' and 'weight'
-            change_amount: Amount to distribute
-
-        Returns:
-            List of dicts with id, old_weight, and new_weight for each sibling
-        """
-        if not siblings:
-            return []
-
-        per_sibling = change_amount / len(siblings)
-
-        result = []
-        for sibling in siblings:
-            new_weight = max(0.0, sibling['weight'] - per_sibling)  # Prevent negative
-            result.append({
-                'id': sibling['id'],
-                'old_weight': sibling['weight'],
-                'new_weight': round(new_weight, 3)
-            })
-
-        return result
 
     def get_weight_history(
         self,
@@ -2935,48 +3109,6 @@ class HierarchyMixin:
 
                 result_node = self.get_subject_node(node_id)
 
-                # Graph dual-write. #301's table in the issue called this a
-                # "tree payload ... a breadcrumb" -- it is not: the string
-                # goes into a LadybugDB node property and reaches no UI. So
-                # it takes the filtered path and NO tooltip machinery; a
-                # display concern does not belong in a data path.
-                full_path = self._build_subject_path(node_id)
-                _exam_context = exam_context
-                _parent_id = parent_id
-                _dimension_id = dimension_id
-                _node_id = node_id
-
-                def _graph_write():
-                    self._graph_execute(
-                        "MERGE (s:Subject {sqlite_id: $id}) "
-                        "SET s.name = $name, s.level_type = $level_type, s.full_path = $path",
-                        {"id": _node_id, "name": name, "level_type": level_type, "path": full_path}
-                    )
-                    if _parent_id:
-                        self._graph_execute(
-                            "MATCH (p:Subject {sqlite_id: $pid}), (s:Subject {sqlite_id: $sid}) "
-                            "MERGE (p)-[:HAS_CHILD]->(s)",
-                            {"pid": _parent_id, "sid": _node_id}
-                        )
-                    else:
-                        ec_row = self.fetchone(
-                            "SELECT id FROM exam_contexts WHERE exam_name = ?",
-                            (_exam_context,)
-                        )
-                        if ec_row:
-                            self._graph_execute(
-                                "MATCH (ec:ExamContext {sqlite_id: $ecid}), (s:Subject {sqlite_id: $sid}) "
-                                "MERGE (ec)-[:ROOT_OF]->(s)",
-                                {"ecid": ec_row['id'], "sid": _node_id}
-                            )
-                    if _dimension_id:
-                        self._graph_execute(
-                            "MATCH (s:Subject {sqlite_id: $sid}), (d:Dimension {sqlite_id: $did}) "
-                            "MERGE (s)-[:BELONGS_TO]->(d)",
-                            {"sid": _node_id, "did": _dimension_id}
-                        )
-                self._dual_write_graph("create_subject_node_with_weight", _graph_write)
-
                 return result_node
 
         except DatabaseIntegrityError as e:
@@ -4040,3 +4172,719 @@ class HierarchyMixin:
         result['relations_hidden'] = relations_hidden
         result['already_archived'] = False
         return result
+
+    # ------------------------------------------------------------------
+    # Writes that used to live only in bridge slots (#984 Wave 4, T4.0).
+    #
+    # Each of these was the body of a ``@pyqtSlot``, so the only way to
+    # make the change was through the bridge. An accepted assistant
+    # proposal has to make the same change through the same code (#15,
+    # #67: never a second write path), so the bodies moved here and the
+    # slots became thin wrappers that call them.
+    # ------------------------------------------------------------------
+
+    def derive_child_level_type(
+        self, exam_context_id: Optional[int], parent_id: Optional[int]
+    ) -> Optional[str]:
+        """The level a new child of ``parent_id`` should be stored at.
+
+        Issue #82: one step below the parent's **stored** ``level_type``,
+        never its depth -- in a polyhierarchy a node has no single depth.
+        The step is :func:`_level_order.next_level` on the exam's one list
+        (#1159), matched case aside and answered in the list's spelling.
+
+        **The axis skip (#1159 decision 7).** On an exam with several axes
+        the list is shared, so a listed name that this exam's active
+        subjects carry only in *another* axis, and nowhere in the parent's,
+        is stepped over. Subjects in no axis are a scope of their own. A
+        name no subject carries yet is never skipped: it may be exactly the
+        level the student added for this axis.
+
+        The repeat stays as the last resort: the parent is at the bottom of
+        the list, or its level is not in the list at all (an exam not yet
+        tidied; there is no derivable "one below Domain", #82).
+
+        Returns ``None`` when there is nothing to derive from -- no parent,
+        no such active parent, or a parent with no stored level -- leaving
+        the caller's own default in place. Both create-a-subject slots, the
+        assistant's subject proposal and the tree editor's Add Child
+        (``suggestChildLevel``) call this (#106: one derivation).
+        """
+        from ._level_order import level_key, next_level
+
+        if not parent_id:
+            return None
+        parent_row = self.fetchone(
+            "SELECT level_type, dimension_id, exam_context FROM subject_nodes "
+            "WHERE id = ? AND status = 'active'",
+            (parent_id,)
+        )
+        if not parent_row or not parent_row['level_type']:
+            return None
+        parent_level = parent_row['level_type']
+        level_names = [l.level_name for l in self.get_hierarchy_levels(exam_context_id)]
+
+        scope = parent_row['dimension_id']
+        here: set = set()
+        elsewhere: set = set()
+        for row in self.fetchall(
+                "SELECT DISTINCT level_type, dimension_id FROM subject_nodes"
+                " WHERE exam_context = ? AND status = 'active'"
+                " AND level_type IS NOT NULL",
+                (parent_row['exam_context'],)):
+            (here if row['dimension_id'] == scope else elsewhere).add(
+                level_key(row['level_type']))
+        skip = elsewhere - here
+        return next_level(level_names, parent_level, skip)
+
+    def set_subject_levels(
+        self,
+        changes: Sequence[Any],
+        *,
+        require_listed: bool = True,
+        include_archived: bool = False,
+    ) -> Dict[str, Any]:
+        """Re-level subjects, all or nothing (#1159): the one write path for ``level_type``.
+
+        ``changes`` is ``[{"subject_id", "level_type"}]`` (or
+        ``(subject_id, level_type)`` pairs). Each target must be a level in
+        the subject's own exam's list; it is matched case aside and stored
+        in the list's spelling, so "topic" lands as "Topic". A subject
+        already at that exact spelling is left alone. Only active subjects
+        are touched; an archived one is skipped.
+
+        ``require_listed=False`` and ``include_archived=True`` exist only for
+        an undo putting back a level the list no longer has, on subjects a
+        level removal moved, archived ones included. No page and no op may
+        pass them for a forward change.
+
+        Refuses, before writing anything: a subject named twice, a subject
+        that does not exist, a blank level, and (unless
+        ``require_listed=False``) a level the exam's list does not have.
+
+        Returns:
+            ``{"changed": [{"subject_id", "from", "to"}]}``.
+        """
+        from ._level_order import level_key
+
+        if not isinstance(changes, (list, tuple)):
+            raise ValidationError("The level changes could not be read.")
+        wanted: List[Tuple[int, str]] = []
+        for item in changes:
+            if isinstance(item, Mapping):
+                subject_id, level = item.get('subject_id'), item.get('level_type')
+            elif isinstance(item, (list, tuple)) and len(item) == 2:
+                subject_id, level = item
+            else:
+                raise ValidationError("The level changes could not be read.")
+            try:
+                subject_id = int(subject_id)
+            except (TypeError, ValueError):
+                raise ValidationError("The level changes could not be read.")
+            text = level.strip() if isinstance(level, str) else ''
+            if not text:
+                raise ValidationError(f"Subject {subject_id} needs a level.")
+            wanted.append((subject_id, text))
+        ids = [subject_id for subject_id, _ in wanted]
+        if len(ids) != len(set(ids)):
+            raise ValidationError("A subject is named twice in these level changes.")
+
+        lists: Dict[str, Dict[str, str]] = {}
+        plan: List[Tuple[int, str, str]] = []
+        for subject_id, level in wanted:
+            row = self.fetchone(
+                "SELECT id, name, level_type, status, exam_context FROM subject_nodes"
+                " WHERE id = ?", (subject_id,))
+            if row is None:
+                raise ValidationError(f"There is no subject {subject_id}.")
+            if row['status'] != 'active' and not include_archived:
+                continue
+            target = level
+            if require_listed:
+                exam_name = row['exam_context']
+                if exam_name not in lists:
+                    exam = self.fetchone(
+                        "SELECT id FROM exam_contexts WHERE user_id = ? AND exam_name = ?",
+                        (self.user_id, exam_name))
+                    names = ([l.level_name for l in self.get_hierarchy_levels(exam['id'])]
+                             if exam else [])
+                    lists[exam_name] = {level_key(n): n for n in names}
+                target = lists[exam_name].get(level_key(level))
+                if target is None:
+                    raise ValidationError(
+                        f'"{level}" is not a level in the list of {exam_name},'
+                        f' so {row["name"]} keeps "{row["level_type"]}".'
+                        f' Add the level to the list first.')
+            if target != row['level_type']:
+                plan.append((subject_id, row['level_type'], target))
+
+        if plan:
+            with self.transaction():
+                for subject_id, _, target in plan:
+                    self.execute(
+                        "UPDATE subject_nodes SET level_type = ?,"
+                        " updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (target, subject_id))
+        return {'changed': [{'subject_id': subject_id, 'from': old, 'to': new}
+                            for subject_id, old, new in plan]}
+
+    # ------------------------------------------------------------------
+    # Tidy levels (#1159 Wave 3): the student's own reconcile of an exam
+    # whose subjects use levels its list does not have (exam 6's ~25).
+    # ------------------------------------------------------------------
+
+    def plan_level_reconcile(
+        self, exam_context_id: int, order: Optional[Sequence[Any]] = None
+    ) -> Dict[str, Any]:
+        """What Tidy levels would do for one exam. Read-only (#1159 decision 2).
+
+        **Levels.** Every distinct level the exam's ACTIVE subjects carry
+        that its list does not have is placed in the list by
+        :func:`_level_order.merge_level_order`, with every active edge as
+        ``(parent level, child level)`` evidence and a pre-order walk over
+        primary edges (by ``sort_order``) as first appearance. **Tree depth
+        is never read** (#49, #82). ``order`` is the student's own
+        arrangement of the new names: every listed name must be there, in
+        the list's order (decision 4: existing levels never move), and only
+        the names this plan would add may be added. A name left out stays
+        off the list and its subjects keep it.
+
+        **Candidates.** The exam's subjects are walked top-down by PRIMARY
+        parent (so per axis: an axis's trees never cross), judging each
+        child against its parent's *proposed* level, so a chain of repeats
+        is fixed in one pass (Topic, Topic, Topic becomes Topic, Subtopic,
+        Detail). With ``expected`` the step below the parent's proposed
+        level (:func:`next_level`, with :meth:`derive_child_level_type`'s
+        axis skip), a row is one of:
+
+        * ``repeat``: stored at its parent's stored level, and ``expected``
+          is a different, listed level. Checked.
+        * ``spelling``: a listed level apart from case or space. Checked.
+        * ``odd_one_out``: at least two of its siblings (under the same
+          primary parent) share a listed level and this one differs.
+          Unchecked: a sibling at another level may be exactly right.
+
+        A subject with several parents is judged under its primary one, and
+        its row says how many others it has.
+
+        Returns:
+            ``{"exam_context_id", "listed": [names], "order": [names],
+            "added": [{name, after, before}], "movable": [names],
+            "ignored_pairs", "refused", "unlisted_count",
+            "unlisted": [{name, subjects}], "candidates": [...],
+            "digest"}``. Each candidate is ``{subject_id, name, path, axis,
+            kind, current, suggestion, checked, parent_id, parent_name,
+            other_parents}``.
+        """
+        import hashlib
+        from ._level_order import level_key, merge_level_order, next_level
+
+        exam = self.fetchone(
+            "SELECT exam_name FROM exam_contexts WHERE id = ?", (exam_context_id,))
+        if exam is None:
+            raise ValidationError("That exam no longer exists.")
+        exam_name = exam['exam_name']
+        listed = [lvl.level_name for lvl in self.get_hierarchy_levels(exam_context_id)]
+        listed_keys = {level_key(name): name for name in listed}
+
+        subjects = {row['id']: row for row in self.fetchall(
+            "SELECT id, name, level_type, dimension_id, sort_order FROM subject_nodes"
+            " WHERE exam_context = ? AND status = 'active'", (exam_name,))}
+        axes = {row['id']: row['name'] for row in self.fetchall(
+            "SELECT id, name FROM exam_dimensions WHERE exam_id = ?"
+            " AND status = 'active'", (exam_context_id,))}
+
+        edges = self.fetchall(
+            "SELECT e.id, e.parent_id, e.child_id, e.is_primary FROM subject_edges e"
+            " JOIN subject_nodes p ON p.id = e.parent_id"
+            " JOIN subject_nodes c ON c.id = e.child_id"
+            " WHERE p.exam_context = ? AND c.exam_context = ?"
+            "   AND p.status = 'active' AND c.status = 'active'"
+            " ORDER BY e.id", (exam_name, exam_name))
+        parents_of: Dict[int, List[Any]] = {}
+        for edge in edges:
+            parents_of.setdefault(edge['child_id'], []).append(edge)
+        primary: Dict[int, int] = {}
+        for child, rows in parents_of.items():
+            chosen = sorted(rows, key=lambda r: (0 if r['is_primary'] else 1, r['id']))[0]
+            primary[child] = chosen['parent_id']
+        children: Dict[Optional[int], List[int]] = {}
+        for sid in subjects:
+            children.setdefault(primary.get(sid), []).append(sid)
+
+        def sort_key(sid: int):
+            row = subjects[sid]
+            return (row['sort_order'] if row['sort_order'] is not None else 0, sid)
+
+        for kids in children.values():
+            kids.sort(key=sort_key)
+
+        walk: List[int] = []
+        stack = list(reversed(children.get(None, [])))
+        visited: set = set()
+        while stack:
+            sid = stack.pop()
+            if sid in visited:
+                continue
+            visited.add(sid)
+            walk.append(sid)
+            stack.extend(reversed(children.get(sid, [])))
+
+        def level_of(sid: int) -> str:
+            return (subjects[sid]['level_type'] or '').strip()
+
+        wanted: List[str] = []
+        wanted_keys: set = set()
+        unlisted_counts: Dict[str, int] = {}
+        for sid in walk:
+            level = level_of(sid)
+            key = level_key(level)
+            if not key or key in listed_keys:
+                continue
+            unlisted_counts[key] = unlisted_counts.get(key, 0) + 1
+            if key not in wanted_keys:
+                wanted_keys.add(key)
+                wanted.append(level)
+        pairs = [(subjects[e['parent_id']]['level_type'],
+                  subjects[e['child_id']]['level_type']) for e in edges]
+        merged = merge_level_order(listed, pairs, [level_of(s) for s in walk], wanted)
+        movable = [n for n in merged['order'] if level_key(n) not in listed_keys]
+
+        if order is None:
+            final = list(merged['order'])
+        else:
+            final = self._validated_reconcile_order(order, listed, movable)
+        added = []
+        for i, name in enumerate(final):
+            if level_key(name) not in listed_keys:
+                added.append({'name': name,
+                              'after': final[i - 1] if i > 0 else None,
+                              'before': final[i + 1] if i + 1 < len(final) else None})
+        final_keys = {level_key(n): n for n in final}
+
+        # The axis skip, as derive_child_level_type applies it: a name used
+        # only in another scope (an axis; no axis is a scope of its own) is
+        # stepped over. A name nobody uses yet is never skipped.
+        by_scope: Dict[Optional[int], set] = {}
+        for row in subjects.values():
+            if row['level_type']:
+                by_scope.setdefault(row['dimension_id'], set()).add(
+                    level_key(row['level_type']))
+
+        def skip_for(scope: Optional[int]) -> set:
+            here = by_scope.get(scope, set())
+            elsewhere: set = set()
+            for other, names in by_scope.items():
+                if other != scope:
+                    elsewhere |= names
+            return elsewhere - here
+
+        def path_of(sid: int) -> List[str]:
+            names, seen, current = [], set(), sid
+            while current is not None and current not in seen:
+                seen.add(current)
+                names.append(subjects[current]['name'])
+                current = primary.get(current)
+            return list(reversed(names))
+
+        proposed: Dict[int, str] = {sid: level_of(sid) for sid in walk}
+        rows: Dict[int, Dict[str, Any]] = {}
+
+        def row_for(sid: int, kind: str, suggestion: str, checked: bool) -> Dict[str, Any]:
+            parent = primary.get(sid)
+            row = subjects[sid]
+            return {
+                'subject_id': sid, 'name': row['name'], 'path': path_of(sid),
+                'axis': axes.get(row['dimension_id']),
+                'kind': kind, 'current': row['level_type'],
+                'suggestion': suggestion, 'checked': checked,
+                'parent_id': parent,
+                'parent_name': subjects[parent]['name'] if parent is not None else None,
+                'other_parents': max(len(parents_of.get(sid, [])) - 1, 0),
+            }
+
+        for sid in walk:
+            current = level_of(sid)
+            key = level_key(current)
+            parent = primary.get(sid)
+            if parent is not None and key and key == level_key(level_of(parent)):
+                parent_level = proposed[parent]
+                expected = next_level(final, parent_level,
+                                      skip_for(subjects[sid]['dimension_id']))
+                # The repeat is the last resort (#82): with nothing listed
+                # below the parent there is no better level to offer.
+                if (expected and level_key(expected) in final_keys
+                        and level_key(expected) != level_key(parent_level)
+                        and expected != current):
+                    proposed[sid] = expected
+                    rows[sid] = row_for(sid, 'repeat', expected, True)
+                    continue
+            if key in final_keys and final_keys[key] != current:
+                proposed[sid] = final_keys[key]
+                rows[sid] = row_for(sid, 'spelling', final_keys[key], True)
+
+        # Odd one out: among three or more children of one parent, a level
+        # at least two of the others share, and no tie for that place.
+        for parent, kids in children.items():
+            if parent is None or len(kids) < 3:
+                continue
+            tally: Dict[str, int] = {}
+            for kid in kids:
+                k = level_key(proposed.get(kid, ''))
+                if k:
+                    tally[k] = tally.get(k, 0) + 1
+            ranked = sorted(tally.items(), key=lambda item: -item[1])
+            if not ranked:
+                continue
+            top_key, top_count = ranked[0]
+            if top_count < 2 or (len(ranked) > 1 and ranked[1][1] == top_count):
+                continue
+            if top_key not in final_keys:
+                continue
+            for kid in kids:
+                if kid in rows or level_key(proposed.get(kid, '')) == top_key:
+                    continue
+                rows[kid] = row_for(kid, 'odd_one_out', final_keys[top_key], False)
+
+        candidates = [rows[sid] for sid in walk if sid in rows]
+        unlisted = [{'name': name, 'subjects': unlisted_counts[level_key(name)]}
+                    for name in wanted]
+        material = json.dumps({
+            'listed': listed, 'order': final,
+            'candidates': [[c['subject_id'], c['current'], c['kind'], c['suggestion']]
+                           for c in candidates],
+            'unlisted': [[u['name'], u['subjects']] for u in unlisted],
+        }, sort_keys=True)
+        return {
+            'exam_context_id': exam_context_id,
+            'listed': listed,
+            'order': final,
+            'added': added,
+            'movable': movable,
+            'ignored_pairs': merged['ignored_pairs'],
+            'refused': merged['refused'],
+            'unlisted_count': sum(unlisted_counts.values()),
+            'unlisted': unlisted,
+            'candidates': candidates,
+            'digest': hashlib.sha256(material.encode('utf-8')).hexdigest(),
+        }
+
+    @staticmethod
+    def _validated_reconcile_order(
+        order: Sequence[Any], listed: Sequence[str], movable: Sequence[str]
+    ) -> List[str]:
+        """The student's arrangement of Tidy levels' new names, or a refusal (decision 4)."""
+        from ._level_order import level_key
+
+        if not isinstance(order, (list, tuple)) or not all(
+                isinstance(name, str) for name in order):
+            raise ValidationError("The level order could not be read.")
+        listed_keys = {level_key(n): n for n in listed}
+        movable_keys = {level_key(n): n for n in movable}
+        seen: set = set()
+        final: List[str] = []
+        for name in order:
+            key = level_key(name)
+            if key in seen:
+                raise ValidationError(f'"{name.strip()}" is in the level order twice.')
+            seen.add(key)
+            if key in listed_keys:
+                final.append(listed_keys[key])
+            elif key in movable_keys:
+                final.append(movable_keys[key])
+            else:
+                raise ValidationError(
+                    f'"{name.strip()}" is not a level this exam\'s subjects use,'
+                    f' so Tidy levels can\'t add it.')
+        kept = [n for n in final if level_key(n) in listed_keys]
+        if kept != list(listed):
+            raise ValidationError(
+                "The exam's existing levels can't be moved or left out here;"
+                " only the new ones can. Reload and try again.")
+        return final
+
+    def apply_level_reconcile(
+        self,
+        exam_context_id: int,
+        order: Optional[Sequence[Any]],
+        relevel: Sequence[Any],
+        digest: str,
+    ) -> Dict[str, Any]:
+        """Tidy levels: add the levels and re-level the chosen subjects, all or nothing.
+
+        Re-plans with ``order`` and refuses if the plan's ``digest`` has
+        moved since the student looked (#67: the preview and the apply
+        cannot disagree). ``relevel`` is the subject ids the student left
+        checked; each must be one of the plan's rows and takes that row's
+        suggestion. The list is written by :meth:`sync_hierarchy_levels`
+        (insertion only) and the levels by :meth:`set_subject_levels`, in
+        one transaction. This is the student's own action, like the wizard:
+        it writes no assistant mark and has no undo.
+
+        Returns:
+            ``{"added": [{name, id, position}], "changed": [{subject_id,
+            from, to}]}``.
+        """
+        from ._level_order import level_key
+
+        plan = self.plan_level_reconcile(exam_context_id, order)
+        if not isinstance(digest, str) or digest != plan['digest']:
+            raise ValidationError(
+                "This exam's subjects or levels changed since Tidy levels was"
+                " opened, so nothing was changed. Look again and apply.")
+        if not isinstance(relevel, (list, tuple)):
+            raise ValidationError("The subjects to re-level could not be read.")
+        rows = {c['subject_id']: c for c in plan['candidates']}
+        changes = []
+        seen: set = set()
+        for item in relevel:
+            try:
+                sid = int(item)
+            except (TypeError, ValueError):
+                raise ValidationError("The subjects to re-level could not be read.")
+            if sid not in rows:
+                raise ValidationError(
+                    f"Subject {sid} is not one Tidy levels offered to re-level.")
+            if sid in seen:
+                continue
+            seen.add(sid)
+            changes.append({'subject_id': sid, 'level_type': rows[sid]['suggestion']})
+
+        ids = {level_key(lvl.level_name): lvl.id
+               for lvl in self.get_hierarchy_levels(exam_context_id)}
+        wanted = [{'id': ids.get(level_key(name)), 'name': name}
+                  for name in plan['order']]
+        with self.transaction():
+            added = (self.sync_hierarchy_levels(exam_context_id, wanted)['added']
+                     if plan['added'] else [])
+            changed = (self.set_subject_levels(changes)['changed']
+                       if changes else [])
+        return {'added': added, 'changed': changed}
+
+    def rename_subject(self, node_id: int, name: str) -> SubjectNode:
+        """Rename one subject. Refuses an empty name (#737): the column is
+        NOT NULL and SQLite takes ``''`` happily, so the check is here, not
+        in whichever page sends it."""
+        clean = str(name or '').strip()
+        if not clean:
+            raise ValidationError(
+                'A subject needs a name, so the old name was kept.')
+        if self.get_subject_node(node_id) is None:
+            raise SubjectNodeError(f"Subject node {node_id} not found")
+        with self.transaction():
+            self.execute(
+                "UPDATE subject_nodes SET name = ?, "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (clean, node_id),
+            )
+        return self.get_subject_node(node_id)
+
+    def set_subject_weight_range(
+        self,
+        node_id: int,
+        weight_low: Optional[float],
+        weight_high: Optional[float],
+        reason: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Set a subject's published weight band, percent of the whole exam.
+
+        The band is stored as written (#64: never rescaled, coverage is
+        reported elsewhere and never corrected). The write and its history
+        row are one transaction. This is what the weight editor's range
+        and single-value Apply do, through ``updateSubjectNode``.
+
+        Returns ``{'node_id', 'old_low', 'old_high', 'new_low', 'new_high'}``.
+        """
+        from ..exceptions import WeightValidationError
+
+        node = self.get_subject_node(node_id)
+        if node is None:
+            raise SubjectNodeError(f"Subject node {node_id} not found")
+        old_low, old_high = node.exam_weight_low, node.exam_weight_high
+        new_low = old_low if weight_low is None else float(weight_low)
+        new_high = old_high if weight_high is None else float(weight_high)
+        for value in (new_low, new_high):
+            if value is not None and not (0 <= float(value) <= 100):
+                raise WeightValidationError(
+                    'A weight is a percentage of the exam, from 0 to 100.')
+        if new_low is not None and new_high is not None and new_low > new_high:
+            raise WeightValidationError(
+                'The low end of a weight range cannot be above its high end.')
+
+        with self.transaction():
+            self.execute(
+                "UPDATE subject_nodes SET exam_weight_low = ?, "
+                "exam_weight_high = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?",
+                (new_low, new_high, node_id),
+            )
+            if new_low != new_high:
+                weight_value = ((new_low or 0) + (new_high or 0)) / 2
+                default_reason = (f"Weight range updated: {old_low}%-{old_high}%"
+                                  f" → {new_low}%-{new_high}%")
+            else:
+                weight_value = new_low
+                default_reason = f"Weight updated: {old_low}% → {new_low}%"
+            try:
+                self.execute("""
+                    INSERT INTO subject_node_weights (
+                        subject_node_id, weight_value, edited_by, edited_reason,
+                        previous_weight, change_type, affected_siblings
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, (node_id, weight_value, 'user', reason or default_reason,
+                      old_low or 0, 'manual_edit', '[]'))
+            except Exception as exc:  # the history row never blocks the write
+                if self.error_logger:
+                    self.error_logger.warning(
+                        f'Could not record weight history: {exc}',
+                        category=ErrorCategory.DATABASE)
+        return {'node_id': node_id, 'old_low': old_low, 'old_high': old_high,
+                'new_low': new_low, 'new_high': new_high}
+
+    def compute_parent_q_budget(self, parent_id: int, length_typical: int) -> int:
+        """The parent's integer question budget, for Q <-> % conversion.
+
+        Delegates to :meth:`get_effective_question_counts` -- never a second
+        walk (an earlier one fell back to ``length_typical`` on the first
+        uncategorised edge and made nested budgets absurd). A node with
+        several parents takes its largest budget, as the chips do.
+        ``length_typical`` is only the fallback for orphaned data.
+        """
+        exam_row = self.fetchone(
+            """
+            SELECT ec.id AS exam_context_id
+            FROM subject_nodes sn
+            JOIN exam_contexts ec ON ec.exam_name = sn.exam_context
+            WHERE sn.id = ?
+            """,
+            (parent_id,),
+        )
+        if not exam_row:
+            return length_typical
+        try:
+            counts = self.get_effective_question_counts(exam_row['exam_context_id'])
+        except Exception:
+            return length_typical
+        best_q: Optional[int] = None
+        for row in counts:
+            if row['child_id'] != parent_id:
+                continue
+            q = row['q_typical']
+            if q is None:
+                continue
+            if best_q is None or q > best_q:
+                best_q = q
+        return length_typical if best_q is None else int(best_q)
+
+    def _parent_q_typical(self, parent_id: int) -> Optional[int]:
+        """The parent's question budget, or None when the exam has no
+        length (``length_kind='unknown'``)."""
+        try:
+            parent_row = self.fetchone(
+                """
+                SELECT ec.length_kind AS length_kind,
+                       ec.length_typical AS length_typical
+                FROM subject_nodes sn
+                LEFT JOIN exam_contexts ec
+                    ON ec.exam_name = sn.exam_context
+                WHERE sn.id = ?
+                """,
+                (parent_id,),
+            )
+            if (parent_row
+                    and parent_row['length_kind'] not in (None, 'unknown')
+                    and parent_row['length_typical'] is not None):
+                return self.compute_parent_q_budget(
+                    parent_id, int(parent_row['length_typical']))
+        except Exception:
+            return None
+        return None
+
+    def set_explicit_edge_weight(
+        self,
+        edge_id: int,
+        value: float,
+        unit: str = '%',
+        reason: str = '',
+    ) -> Dict[str, Any]:
+        """A weight the student typed, on one edge (Stage 6's canonical write).
+
+        ``unit`` is ``'%'`` (the edge's ``relative_weight``) or ``'Q'`` (a
+        question count, converted against the parent's budget). The write
+        is anchored and tagged ``user_explicit``, and is mirrored onto
+        ``subject_nodes.relative_weight`` for the legacy read paths.
+
+        **The edge write and the mirror are one transaction** (#984 T4.0).
+        In the slot they were two, and a failing mirror was logged and
+        ignored, leaving the edge and the node disagreeing. Now a failing
+        mirror rolls the edge back with it. Siblings are never touched:
+        redistribution is Rebalance siblings, and only when asked (#447).
+
+        Raises ``ValidationError`` for a bad unit or a Q value with no
+        budget to convert against, ``WeightValidationError`` for a value
+        outside 0-100, ``SubjectNodeError`` for an unknown edge.
+        """
+        normalized_unit = (unit or '').strip()
+        if normalized_unit not in ('%', 'Q'):
+            raise ValidationError(f"unit must be '%' or 'Q' (got {unit!r})")
+        edge_row = self.fetchone(
+            "SELECT id, parent_id, child_id FROM subject_edges WHERE id = ?",
+            (edge_id,),
+        )
+        if edge_row is None:
+            raise SubjectNodeError(f'Subject edge {edge_id} not found')
+        parent_id = edge_row['parent_id']
+        child_id = edge_row['child_id']
+        parent_q_typical = self._parent_q_typical(parent_id)
+
+        if normalized_unit == 'Q':
+            if not parent_q_typical or parent_q_typical <= 0:
+                raise ValidationError(
+                    "Cannot interpret value as questions: the "
+                    "exam has no length_typical (length_kind="
+                    "'unknown') or the parent has no question "
+                    "budget. Use '%' instead."
+                )
+            computed_rw = (float(value) / float(parent_q_typical)) * 100.0
+        else:
+            computed_rw = float(value)
+
+        with self.transaction():
+            writer_result = self.update_edge_relative_weight(
+                edge_id,
+                computed_rw,
+                set_anchor=True,
+                source='user_explicit',
+                reason=reason or 'User-typed explicit value',
+            )
+            # The legacy mirror. subject_nodes.weight_source has a CHECK
+            # allowing only the original four values; 'user_explicit' is
+            # per-edge only, so the node records 'user_defined'.
+            self.execute(
+                """
+                UPDATE subject_nodes
+                SET relative_weight = ?,
+                    weight_source = CASE
+                        WHEN weight_source = 'official' THEN 'official'
+                        ELSE 'user_defined'
+                    END,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (computed_rw, child_id),
+            )
+
+        if parent_q_typical and parent_q_typical > 0:
+            applied_q = int(round(computed_rw * parent_q_typical / 100.0))
+        else:
+            applied_q = None
+        return {
+            'ok': True,
+            'edge_id': edge_id,
+            'child_id': child_id,
+            'parent_id': parent_id,
+            'applied_relative_weight': computed_rw,
+            'applied_question_count': applied_q,
+            'unit': normalized_unit,
+            'old_weight': writer_result.get('old_weight'),
+        }

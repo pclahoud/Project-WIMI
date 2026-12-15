@@ -702,7 +702,15 @@
         updateComposeFooter();
     }
 
+    /** The edited note's bubble belongs to that edit only. */
+    function dropEditMark() {
+        if (marksAvailable() && state.surface) {
+            window.AssistantMark.unmount('quick-note-edit-mark', state.surface);
+        }
+    }
+
     function showCompose() {
+        dropEditMark();
         selectTab('new');
         setStatus('');
         ensureEditor(null);
@@ -722,7 +730,8 @@
     }
 
     function startEdit(note) {
-        state.editing = { id: note.id, linked_subject_ids: (note.linked_subject_ids || []).slice() };
+        state.editing = { id: note.id, linked_subject_ids: (note.linked_subject_ids || []).slice(),
+                          content_html: note.content_html || '' };
         state.subjectIds = (note.linked_subject_ids || []).slice();
         destroyEditor();
         selectTab('new');
@@ -731,9 +740,124 @@
         renderChips(state.els.chips, state.subjectIds, 'quick-note-chip');
         renderWhere();
         updateComposeFooter();
+        drawEditMark(note.id);
+    }
+
+    // ------------------------------------------- the assistant's bubbles
+
+    // #1117 Wave 4 (owner's decisions 2 and 3): a note an assistant wrote,
+    // changed or put on an entry carries "Entered by the AI assistant",
+    // on its Your notes row and above the editor while it is being edited,
+    // until the student saves a change to it. assistant_mark.js draws it;
+    // without that script the dialog is exactly as before.
+
+    function marksAvailable() {
+        return typeof window.AssistantMark !== 'undefined';
+    }
+
+    async function loadNoteMarks() {
+        state.noteMarks = new Map();
+        if (!marksAvailable()) return;
+        const marks = await window.AssistantMark.fetchMarks('note', state.notes.map(n => n.id));
+        window.AssistantMark.byTarget(marks).forEach((list, id) => {
+            state.noteMarks.set(id, window.AssistantMark.newest(list));
+        });
+    }
+
+    function markOptions(mark, label) {
+        return {
+            fieldLabel: label,
+            confirm: window.AssistantMark.confirmFor(mark),
+            onUndone: (result, m) => afterMarkUndo(m),
+            onRefused: () => {}
+        };
+    }
+
+    /** A bubble inside a Your notes row's body; its presses stay its own. */
+    function mountRowMark(row, body, note) {
+        const mark = state.noteMarks && state.noteMarks.get(note.id);
+        if (!mark || !marksAvailable()) return;
+        const opts = markOptions(mark, 'this note');
+        opts.key = `quick-note-mark-${note.id}`;
+        opts.where = 'append';
+        const handle = window.AssistantMark.mount(body, mark, opts);
+        // The row's body opens the note for editing; Undo is not that.
+        if (handle) handle.element.addEventListener('click', (e) => e.stopPropagation());
+    }
+
+    /** Above the editor while one note is being edited. */
+    async function drawEditMark(noteId) {
+        if (!marksAvailable()) return;
+        window.AssistantMark.unmount('quick-note-edit-mark', state.surface);
+        const marks = await window.AssistantMark.fetchMarks('note', [noteId]);
+        if (!state.isOpen || !state.editing || state.editing.id !== noteId) return;
+        const mark = window.AssistantMark.newest(marks);
+        if (!mark) return;
+        const opts = markOptions(mark, 'this note');
+        opts.key = 'quick-note-edit-mark';
+        opts.where = 'before';
+        window.AssistantMark.mount(state.els.editorHost, mark, opts);
+    }
+
+    /** After a bubble's Undo: tell the page, and show what is there now. */
+    async function afterMarkUndo(mark) {
+        const id = Number(mark.target_id);
+        notify('Undone', 'The assistant\'s change was undone.', 'success');
+        let note = null;
+        if (mark.op !== 'note.create') {
+            try { note = await bridge().getNote(id); } catch (err) { note = null; }
+        }
+        if (!note) {
+            if (typeof state.options.onDeleted === 'function') {
+                try { state.options.onDeleted(id); } catch (err) { console.warn('QuickNote onDeleted failed', err); }
+            }
+        } else if (typeof state.options.onSaved === 'function') {
+            try { state.options.onSaved(note, { edited: id }); } catch (err) { console.warn('QuickNote onSaved failed', err); }
+        }
+        if (!state.isOpen) return;
+        if (state.editing && state.editing.id === id) {
+            if (note) {
+                const ret = state.editReturn;
+                startEdit(note);
+                state.editReturn = ret;
+            } else if (state.editReturn === 'close') {
+                close();
+            } else {
+                state.editing = null;
+                destroyEditor();
+                await showList();
+            }
+        } else if (state.view === 'list') {
+            await loadNotes();
+            renderList();
+        }
+    }
+
+    /** The student saved a change to note `id`: its bubbles go. */
+    async function noteEdited(id, contentChanged, subjectsChanged) {
+        if (!marksAvailable()) return;
+        if (contentChanged) await window.AssistantMark.edited('note', id, 'content_html');
+        if (subjectsChanged) await window.AssistantMark.edited('note', id, 'linked_subject_ids');
+        if (state.noteMarks) state.noteMarks.delete(id);
+        window.AssistantMark.unmount('quick-note-edit-mark', state.surface);
+    }
+
+    /**
+     * An assistant's change to a note, while the dialog shows Your notes
+     * and nothing typed is waiting: draw the list again. An open compose or
+     * edit is the student's and is left alone.
+     */
+    function listenForAssistantNotes() {
+        if (state.listening || !marksAvailable()) return;
+        state.listening = true;
+        window.AssistantMark.onApplied(['note'], () => {
+            if (!state.isOpen || state.view !== 'list' || state.busy) return;
+            loadNotes().then(renderList).catch(() => {});
+        });
     }
 
     async function showList() {
+        dropEditMark();
         selectTab('list');
         const { footerText, secondary, primary } = state.els;
         secondary.textContent = 'Close';
@@ -1019,7 +1143,7 @@
         if (pick.entries.length === 0) {
             setPickStatus(pick.widened
                 ? 'There are no entries in this exam yet.'
-                : 'No entries are tagged with this subject yet. Tick Show every entry in this exam to choose from all of them.');
+                : 'No entries are tagged with this subject yet. Check Show every entry in this exam to choose from all of them.');
             return;
         }
         // The session filter re-checks itself against the set it is applied
@@ -1133,6 +1257,7 @@
             state.notes = [];
             state.hasMore = false;
         }
+        await loadNoteMarks();
         const n = state.notes.length;
         // A count the dialog cannot vouch for says so: "50+" is honest where
         // "50" would state the page size as the total.
@@ -1203,6 +1328,7 @@
         actions.append(editBtn, deleteBtn);
 
         row.append(dateEl, body, actions);
+        mountRowMark(row, body, note);
         return row;
     }
 
@@ -1337,18 +1463,23 @@
         const content = editor.getContent() || {};
         const html = content.html || '';
         const ids = state.subjectIds.slice();
+        // What the save is: an edit of which note, or a new one (null).
+        const how = { edited: state.editing ? state.editing.id : null };
         setBusy(true);
         setStatus('');
         try {
             if (state.editing) {
                 const id = state.editing.id;
                 await bridge().updateEntryNote(id, { content_html: html, content_json: null });
-                if (!sameIds(state.editing.linked_subject_ids, ids)) {
+                const subjectsChanged = !sameIds(state.editing.linked_subject_ids, ids);
+                if (subjectsChanged) {
                     await bridge().updateNoteLinkedSubjects(id, ids);
                 }
+                // #1117 decision 3: what the student saved is theirs now.
+                await noteEdited(id, html !== state.editing.content_html, subjectsChanged);
                 const saved = { id: id, content_html: html, linked_subject_ids: ids };
                 notify('Note updated', 'Your changes are saved.', 'success');
-                if (typeof state.options.onSaved === 'function') state.options.onSaved(saved);
+                if (typeof state.options.onSaved === 'function') state.options.onSaved(saved, how);
                 if (state.editReturn === 'close') {
                     close();
                     return;
@@ -1370,7 +1501,7 @@
                 notify('Saved onto the entry',
                     `The note is on entry #${onEntry.id}${onEntry.session_name ? ', in ' + onEntry.session_name : ''}.`,
                     'success');
-                if (typeof state.options.onSaved === 'function') state.options.onSaved(note || null);
+                if (typeof state.options.onSaved === 'function') state.options.onSaved(note || null, how);
                 close();
             } else {
                 const note = await bridge().addNote({
@@ -1379,7 +1510,7 @@
                     linked_subject_ids: ids
                 });
                 notify('Saved as a note on its own', 'Find it under Your notes in Quick note.', 'success');
-                if (typeof state.options.onSaved === 'function') state.options.onSaved(note || null);
+                if (typeof state.options.onSaved === 'function') state.options.onSaved(note || null, how);
                 close();
             }
         } catch (err) {
@@ -1438,6 +1569,7 @@
         document.body.style.overflow = 'hidden';
         document.addEventListener('keydown', onDocumentKeydown);
         document.addEventListener('wimi:editor-shortcut', onEditorShortcut);
+        listenForAssistantNotes();
         // The count on the Your notes tab is live from the first paint.
         loadNotes().catch(() => {});
         const edit = state.options.edit;
@@ -1472,6 +1604,7 @@
         state.pick.token += 1;
         exitPicker({ quiet: true });
         destroyEditor();
+        dropEditMark();
         state.editing = null;
         state.subjectIds = [];
         state.chosenEntry = null;

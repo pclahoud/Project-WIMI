@@ -643,7 +643,7 @@
     margin-top: var(--space-xs);
 }
 
-/* #150: unticking "keep the images already in this profile" deletes image
+/* #150: unchecking "keep the images already in this profile" deletes image
    files with no undo, so that hint has to stop reading like a footnote. */
 .profile-import-mode-hint--warning {
     color: var(--text-primary);

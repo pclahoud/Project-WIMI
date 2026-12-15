@@ -6,7 +6,8 @@
  *
  *     const card = new DifficultyTimeCard({
  *         mount,                      // the element the card is drawn into
- *         scope: { examContextId, subjectId, primaryParentId },
+ *         scope: { examContextId, subjectId, primaryParentId,
+ *                  includeCorrect },      // #831: the page's switch
  *         onOpenEntries,              // optional (url, bucket, payload) => void
  *         tip, testid, tipTestid,     // optional; the dashboard's are defaults
  *         subtitle, emptyScope,       // optional; the dashboard's are defaults
@@ -46,6 +47,11 @@
     var DASHBOARD_TIP = 'Each mistake is placed by how hard you rated the question and how long you spent on it. Hard means rated 4 or 5, easy means 1 or 2. Fast means under your median time for this exam, which moves as you log more. Mistakes rated 3 sit in the middle, in no quadrant, and mistakes with no rating or no time are counted as not placed, so none is dropped. A mistake with two error types counts under both.';
 
     var SUBTITLE = 'Your mistakes on this exam, sorted by how hard you rated each question and how long you spent on it.';
+    // #831 (owner 2026-11-21): with Include correct answers checked the card
+    // counts every question, so its words say questions, not mistakes.
+    var SUBTITLE_WITH_CORRECT = 'Your questions on this exam, right and wrong, sorted by how hard you rated each one and how long you spent on it.';
+    var MISTAKE_WORDS = { one: 'mistake', many: 'mistakes' };
+    var QUESTION_WORDS = { one: 'question', many: 'questions' };
 
     var ROWS = [
         { key: 'hard', label: 'Hard', sub: 'rated 4–5', levels: [4, 5] },
@@ -79,8 +85,9 @@
         return n === 1 ? one : many;
     }
 
-    function mistakes(n) {
-        return n + ' ' + plural(n, 'mistake', 'mistakes');
+    /** "3 mistakes", or "3 questions" with the switch on (w from words()). */
+    function counted(n, w) {
+        return n + ' ' + plural(n, w.one, w.many);
     }
 
     function entries(n) {
@@ -123,6 +130,7 @@
         // subject's mistakes, not the exam's (Wave 4).
         this.tipTestid = options.tipTestid || 'analytics-info-difficulty-time';
         this.subtitle = options.subtitle || SUBTITLE;
+        this.subtitleWithCorrect = options.subtitleWithCorrect || SUBTITLE_WITH_CORRECT;
         // What "no mistakes yet" is about: "this exam" or "this subject".
         this.emptyScope = options.emptyScope || 'this exam';
         this.uid = 'dt-card-' + (++nextId);
@@ -155,8 +163,27 @@
         var icon = el('span', 'card-info-icon', 'i');
         icon.tabIndex = 0;
         icon.setAttribute('data-testid', this.tipTestid);
-        icon.setAttribute('aria-label', this.tip);
-        var tooltip = el('span', 'card-info-tooltip', this.tip);
+        // A tip is a sentence, or (the deep dive's, #831 comment 14474) a
+        // list of {q, a} pairs: each pair is drawn as its own line with the
+        // question in bold, built from nodes; the icon's name reads them in
+        // order.
+        var pairs = Array.isArray(this.tip) ? this.tip : null;
+        var spoken = pairs
+            ? pairs.map(function (p) { return p.q + ' ' + p.a; }).join(' ')
+            : this.tip;
+        icon.setAttribute('aria-label', spoken);
+        var tooltip;
+        if (pairs) {
+            tooltip = el('span', 'card-info-tooltip card-info-tooltip--qa');
+            pairs.forEach(function (p) {
+                var pair = el('span', 'card-info-tip-pair');
+                pair.appendChild(el('strong', 'card-info-tip-q', p.q));
+                pair.appendChild(document.createTextNode(' ' + p.a));
+                tooltip.appendChild(pair);
+            });
+        } else {
+            tooltip = el('span', 'card-info-tooltip', this.tip);
+        }
         tooltip.setAttribute('data-testid', this.tipTestid + '-tooltip');
         icon.appendChild(tooltip);
         head.appendChild(icon);
@@ -165,7 +192,9 @@
         var card = el('div', 'dt-card');
         card.setAttribute('data-testid', this.testid);
         card.setAttribute('aria-labelledby', title.id);
-        card.appendChild(el('p', 'dt-subtitle', this.subtitle));
+        this.subtitleEl = el('p', 'dt-subtitle', this.subtitle);
+        this.subtitleEl.setAttribute('data-testid', this.testid + '-subtitle');
+        card.appendChild(this.subtitleEl);
 
         var toolbar = el('div', 'dt-toolbar');
         var tabs = el('div', 'dt-tabs');
@@ -278,7 +307,10 @@
                 primaryParentId: this.scope.primaryParentId || null,
                 tagIds: sel.untagged ? [] : sel.tagIds.slice(),
                 untagged: sel.untagged,
-                match: sel.tagIds.length > 1 ? sel.match : 'any'
+                match: sel.tagIds.length > 1 ? sel.match : 'any',
+                // #831: off counts mistakes; on counts every entry, and the
+                // median follows the switch (owner 2026-11-19).
+                includeCorrect: this.scope.includeCorrect === true
             });
             if (seq !== this.requestSeq) return null;
             this.render(payload);
@@ -330,11 +362,11 @@
     }
 
     /** "3 Careless Mistake entries", "5 mistakes carrying any of these" ... */
-    function selectionPhrase(sel, n) {
+    function selectionPhrase(sel, n, w) {
         if (sel.mode === 'one') return n + ' ' + sel.names[0] + ' ' + plural(n, 'entry', 'entries');
-        if (sel.mode === 'untagged') return mistakes(n) + ' with no error type';
-        if (sel.mode === 'any') return mistakes(n) + ' carrying any of these';
-        return mistakes(n) + ' carrying all of these';
+        if (sel.mode === 'untagged') return counted(n, w) + ' with no error type';
+        if (sel.mode === 'any') return counted(n, w) + ' carrying any of these';
+        return counted(n, w) + ' carrying all of these';
     }
 
     function placedBuckets(payload) {
@@ -349,7 +381,16 @@
         return summary && summary.match ? summary.match.count : 0;
     }
 
+    /** The card's noun: mistakes, or questions while the switch is on. */
+    DifficultyTimeCard.prototype.words = function () {
+        return this.scope && this.scope.includeCorrect === true ? QUESTION_WORDS : MISTAKE_WORDS;
+    };
+
     DifficultyTimeCard.prototype.render = function (payload) {
+        if (this.subtitleEl) {
+            this.subtitleEl.textContent = this.words() === QUESTION_WORDS
+                ? this.subtitleWithCorrect : this.subtitle;
+        }
         this.payload = payload;
         this.renderQuadrants(payload);
         this.drawScatter(payload);
@@ -366,7 +407,7 @@
         if (!payload || !payload.total) {
             this.card.dataset.state = 'empty';
             this.card.dataset.selection = '';
-            this.replace(panel, el('p', 'dt-empty', 'No mistakes on ' + this.emptyScope +
+            this.replace(panel, el('p', 'dt-empty', 'No ' + this.words().many + ' on ' + this.emptyScope +
                 ' yet. Each one you log is placed here by its difficulty and its time spent.'));
             return;
         }
@@ -388,10 +429,13 @@
     DifficultyTimeCard.prototype.tooFewNote = function (median) {
         var have = median.timed_count || 0;
         var need = median.min_timed || 10;
+        // #831: with Include correct answers checked the median counts
+        // correct answers too, so the note names questions, not mistakes.
+        var what = this.words().many;
         var note = el('p', 'dt-note',
             'Fast and slow are measured against your median time, which needs at least ' +
-            need + ' mistakes with a time spent. This exam has ' + have +
-            ' so far, so the mistakes below are not split into quadrants yet.');
+            need + ' ' + what + ' with a time spent. This exam has ' + have +
+            ' so far, so the ' + what + ' below are not split into quadrants yet.');
         note.setAttribute('data-testid', this.testid + '-too-few');
         return note;
     };
@@ -399,7 +443,7 @@
     DifficultyTimeCard.prototype.allEqualNote = function (median) {
         var t = links().formatSeconds(median.label_seconds);
         var note = el('p', 'dt-note',
-            'Every timed mistake took the same time, ' + t +
+            'Every timed ' + this.words().one + ' took the same time, ' + t +
             ', so none is faster than your median and both fast cards are empty.');
         note.setAttribute('data-testid', this.testid + '-all-equal');
         return note;
@@ -475,6 +519,7 @@
      * mistake opens nothing, as a quadrant with no mistake does on All.
      */
     DifficultyTimeCard.prototype.quadrantBlock = function (payload, bucket, name, className, allShare) {
+        var w = this.words();
         var summary = bucketSummary(payload, bucket);
         var sel = selectionOf(payload);
         var total = summary.count;
@@ -504,20 +549,20 @@
                 placedMatch += matchCount(bucketSummary(payload, b));
             });
             var whose = {
-                one: 'of this type’s placed mistakes',
-                untagged: 'of the placed mistakes with no error type',
-                any: 'of the placed mistakes carrying any of these',
-                every: 'of the placed mistakes carrying all of these'
+                one: 'of this type’s placed ' + w.many,
+                untagged: 'of the placed ' + w.many + ' with no error type',
+                any: 'of the placed ' + w.many + ' carrying any of these',
+                every: 'of the placed ' + w.many + ' carrying all of these'
             }[sel.mode];
             share = placedMatch > 0
                 ? Math.round(100 * shown / placedMatch) + '% ' + whose
-                : 'No placed mistake matches';
+                : 'No placed ' + w.one + ' matches';
             block.appendChild(el('span', 'dt-quadrant-share', share));
             if (sel.mode === 'any') block.appendChild(this.pickedRows(payload, sel, summary, bucket));
         }
         if (shown > 0) {
             block.appendChild(el('span', 'dt-show', 'Show these entries'));
-            var said = sel.mode === 'all' ? mistakes(total) : shown + ' of ' + mistakes(total) + ' match';
+            var said = sel.mode === 'all' ? counted(total, w) : shown + ' of ' + counted(total, w) + ' match';
             block.setAttribute('aria-label', name + ': ' + said + ', ' + share + '. Show these entries');
         }
         return block;
@@ -525,9 +570,10 @@
 
     DifficultyTimeCard.prototype.quadrant = function (payload, bucket, rowKey) {
         var count = payload.buckets[bucket].count;
+        var w = this.words();
         var share = payload.placed > 0
-            ? Math.round(100 * count / payload.placed) + '% of placed mistakes'
-            : 'No placed mistakes yet';
+            ? Math.round(100 * count / payload.placed) + '% of placed ' + w.many
+            : 'No placed ' + w.many + ' yet';
         return this.quadrantBlock(payload, bucket, NAMES[bucket],
             'dt-quadrant dt-quadrant--' + rowKey, share);
     };
@@ -586,20 +632,21 @@
     };
 
     DifficultyTimeCard.prototype.footerAll = function (payload) {
+        var w = this.words();
         var footer = el('div', 'dt-footer');
         var middle = payload.buckets.middle.count;
         var notPlaced = payload.buckets.not_placed.count;
         footer.appendChild(this.footerLine(payload, 'middle', 'Rated 3:',
             middle === 0
-                ? 'no mistakes sit in the middle.'
-                : mistakes(middle) + ' ' + plural(middle, 'sits', 'sit') +
+                ? 'no ' + w.many + ' sit in the middle.'
+                : counted(middle, w) + ' ' + plural(middle, 'sits', 'sit') +
                   ' in the middle, neither hard nor easy, so ' +
                   plural(middle, 'it is', 'they are') + ' in no quadrant.',
             middle));
         footer.appendChild(this.footerLine(payload, 'not_placed', 'Not placed:',
             notPlaced === 0
-                ? 'none. Every mistake has a difficulty rating and a time spent.'
-                : mistakes(notPlaced) + ' ' + plural(notPlaced, 'has', 'have') +
+                ? 'none. Every ' + w.one + ' has a difficulty rating and a time spent.'
+                : counted(notPlaced, w) + ' ' + plural(notPlaced, 'has', 'have') +
                   ' no difficulty rating or no time spent.',
             notPlaced));
 
@@ -609,15 +656,15 @@
             untaggedPlaced += bucketSummary(payload, b).untagged;
         });
         var first = payload.median.available
-            ? placed + ' of ' + mistakes(payload.total) + ' placed.'
-            : placed + ' of ' + mistakes(payload.total) +
+            ? placed + ' of ' + counted(payload.total, w) + ' placed.'
+            : placed + ' of ' + counted(payload.total, w) +
               ' are rated hard or easy and timed, waiting for the split.';
         var sentences = [first,
-            'A mistake with two error types is counted under both, so a card’s error-type counts can add up to more than its total.'];
+            'A ' + w.one + ' with two error types is counted under both, so a card’s error-type counts can add up to more than its total.'];
         if (untaggedPlaced > 0) {
             sentences.push(untaggedPlaced === 1
-                ? '1 placed mistake has no error type.'
-                : untaggedPlaced + ' placed mistakes have no error type.');
+                ? '1 placed ' + w.one + ' has no error type.'
+                : untaggedPlaced + ' placed ' + w.many + ' have no error type.');
         }
         var accounting = el('p', 'dt-accounting', sentences.join(' '));
         accounting.setAttribute('data-testid', this.testid + '-accounting');
@@ -631,14 +678,15 @@
      * selection and land on these counts.
      */
     DifficultyTimeCard.prototype.footerSelected = function (payload, sel) {
+        var w = this.words();
         var footer = el('div', 'dt-footer');
         var middle = matchCount(payload.buckets.middle);
         var notPlaced = matchCount(payload.buckets.not_placed);
         footer.appendChild(this.footerLine(payload, 'middle', 'Rated 3:',
-            selectionPhrase(sel, middle) + ' ' + plural(middle, 'sits', 'sit') +
+            selectionPhrase(sel, middle, w) + ' ' + plural(middle, 'sits', 'sit') +
             ' in the middle band, in no quadrant.', middle));
         footer.appendChild(this.footerLine(payload, 'not_placed', 'Not placed:',
-            selectionPhrase(sel, notPlaced) + ' ' + plural(notPlaced, 'has', 'have') +
+            selectionPhrase(sel, notPlaced, w) + ' ' + plural(notPlaced, 'has', 'have') +
             ' no difficulty rating or no time spent.', notPlaced));
 
         var placedMatch = 0;
@@ -647,19 +695,19 @@
         });
         var allMatch = placedMatch + middle + notPlaced;
         var sentences = [payload.median.available
-            ? placedMatch + ' of ' + selectionPhrase(sel, allMatch) + ' placed.'
-            : placedMatch + ' of ' + selectionPhrase(sel, allMatch) +
+            ? placedMatch + ' of ' + selectionPhrase(sel, allMatch, w) + ' placed.'
+            : placedMatch + ' of ' + selectionPhrase(sel, allMatch, w) +
               ' are rated hard or easy and timed, waiting for the split.'];
         if (sel.mode === 'one') {
-            sentences.push('Each card shows how many of its mistakes carry this error type.');
+            sentences.push('Each card shows how many of its ' + w.many + ' carry this error type.');
         } else if (sel.mode === 'untagged') {
-            sentences.push('Each card shows how many of its mistakes have no error type yet; open one to go back and tag them.');
+            sentences.push('Each card shows how many of its ' + w.many + ' have no error type yet; open one to go back and tag them.');
         } else if (sel.mode === 'any') {
-            sentences.push('The coloured rows overlap: a mistake tagged both ' + sel.names[0] +
+            sentences.push('The colored rows overlap: a ' + w.one + ' tagged both ' + sel.names[0] +
                 ' and ' + sel.names[1] + ' counts in each row, and once in the large number.' +
-                ' With Match set to all, each card shows one number: mistakes carrying every picked type.');
+                ' With Match set to all, each card shows one number: ' + w.many + ' carrying every picked type.');
         } else {
-            sentences.push('Each card shows how many of its mistakes carry every picked type.');
+            sentences.push('Each card shows how many of its ' + w.many + ' carry every picked type.');
         }
         var accounting = el('p', 'dt-accounting', sentences.join(' '));
         accounting.setAttribute('data-testid', this.testid + '-accounting');
@@ -890,11 +938,12 @@
     /**
      * The list, from the last payload's `types` and `untagged_count`
      * (counts over every mistake in scope, whatever is picked) and the
-     * picker's own selection (ticks and colours, which change before the
+     * picker's own selection (check marks and colours, which change before the
      * next payload arrives). Rebuilt on every change; focus is put back
      * on the checkbox that had it.
      */
     DifficultyTimeCard.prototype.renderPickerList = function () {
+        var w = this.words();
         var self = this;
         var body = this.picker.body;
         var focusedKey = document.activeElement && body.contains(document.activeElement)
@@ -909,7 +958,7 @@
             payload.untagged_count || 0, {
                 checked: sel.untagged,
                 colour: sel.untagged ? 'var(--dt-series-1)' : null,
-                sub: 'Finds mistakes not tagged yet, so you can go back and tag them.',
+                sub: 'Finds ' + w.many + ' not tagged yet, so you can go back and tag them.',
                 className: 'dt-picker-option--untagged',
                 onChange: function (on) { self.toggleUntagged(on); }
             }));
@@ -917,7 +966,7 @@
 
         if (!types.length) {
             body.appendChild(el('p', 'dt-picker-empty',
-                'None of these mistakes has an error type yet.'));
+                'None of these ' + w.many + ' has an error type yet.'));
         }
         var groups = [];
         var byGroup = {};
@@ -961,10 +1010,10 @@
 
         var n = sel.tagIds.length;
         var note;
-        if (sel.untagged) note = 'Showing mistakes with no error type.';
-        else if (!n) note = 'Nothing picked: every mistake is shown. The first ' + SERIES_COUNT + ' types you pick get a colour each.';
-        else if (n <= SERIES_COUNT) note = n + ' picked. The first ' + SERIES_COUNT + ' get a colour each.';
-        else note = n + ' picked. With more than ' + SERIES_COUNT + ', every match is drawn in one colour.';
+        if (sel.untagged) note = 'Showing ' + w.many + ' with no error type.';
+        else if (!n) note = 'Nothing picked: every ' + w.one + ' is shown. The first ' + SERIES_COUNT + ' types you pick get a color each.';
+        else if (n <= SERIES_COUNT) note = n + ' picked. The first ' + SERIES_COUNT + ' get a color each.';
+        else note = n + ' picked. With more than ' + SERIES_COUNT + ', every match is drawn in one color.';
         this.picker.note.textContent = note;
 
         if (focusedKey) {
@@ -1012,6 +1061,7 @@
     }
 
     DifficultyTimeCard.prototype.legend = function (payload, sel) {
+        var w = this.words();
         var legend = el('div', 'dt-legend');
         legend.setAttribute('aria-hidden', 'true');
         function key(markClass, colour, text) {
@@ -1039,8 +1089,10 @@
                 sel.ids.forEach(function (id, i) { key('dt-legend-dot', sel.colour(id), sel.names[i]); });
             }
             if (sel.mode === 'any') key('dt-legend-dot dt-legend-dot--ring', null, 'Carries 2 or more of these');
-            key('dt-legend-dot dt-legend-dot--small', 'var(--dt-dot-nonmatch)', 'Other mistakes');
+            key('dt-legend-dot dt-legend-dot--small', 'var(--dt-dot-nonmatch)', 'Other ' + w.many);
         }
+        // #831 (owner 2026-11-21): a question answered right is a hollow dot.
+        if (w === QUESTION_WORDS) key('dt-legend-dot dt-legend-dot--hollow', null, 'A correct answer');
         if (payload.median.available) {
             key('dt-legend-median', null,
                 'Your median, ' + links().formatSeconds(payload.median.label_seconds));
@@ -1053,7 +1105,7 @@
         var self = this;
         this.scatterWidth = panel.clientWidth || 0;
         if (!payload || !payload.total) {
-            this.replace(panel, el('p', 'dt-empty', 'No mistakes on ' + this.emptyScope +
+            this.replace(panel, el('p', 'dt-empty', 'No ' + this.words().many + ' on ' + this.emptyScope +
                 ' yet. Each one you log is drawn here as a dot.'));
             return;
         }
@@ -1062,6 +1114,7 @@
             this.replace(panel, el('p', 'dt-error', 'This chart needs D3, which this page did not load.'));
             return;
         }
+        var w = this.words();
         var sel = selectionOf(payload);
         var drawn = (payload.entries || []).filter(function (e) { return e.bucket !== 'not_placed'; });
         var typeNames = {};
@@ -1071,7 +1124,8 @@
         var footer = el('div', 'dt-scatter-footer');
         footer.setAttribute('data-testid', this.testid + '-scatter-footer');
         footer.appendChild(el('p', null,
-            'One dot per mistake, on bands coloured by difficulty rating. Picking an error type colours the dots that carry it and draws the others smaller. Hover a dot to see its entry and its error types; click it to open it. Dots line up in columns at whole minutes because time is often entered that way, and dots with the same rating are spread a little up and down so fewer hide behind another.'));
+            'One dot per ' + w.one + ', on bands colored by difficulty rating.' +
+            (w === QUESTION_WORDS ? ' A filled dot is a mistake and a hollow one a correct answer.' : '') + ' Picking an error type colors the dots that carry it and draws the others smaller. Hover a dot to see its entry and its error types; click it to open it. Dots line up in columns at whole minutes because time is often entered that way, and dots with the same rating are spread a little up and down so fewer hide behind another.'));
 
         var matched = drawn.filter(function (e) { return e.matches; }).length;
         var ringed = sel.mode === 'any'
@@ -1088,7 +1142,7 @@
             sentences.push(matched + ' of the ' + D + ' dots carry at least one of the ' +
                 sel.ids.length + ' picked error types; ' + ringed + ' ' +
                 plural(ringed, 'carries', 'carry') + ' two or more and ' +
-                plural(ringed, 'is', 'are') + ' ringed, coloured by the first type ' +
+                plural(ringed, 'is', 'are') + ' ringed, colored by the first type ' +
                 plural(ringed, 'it carries', 'they carry') + '.');
         } else if (sel.mode === 'every') {
             sentences.push(matched + ' of the ' + D + ' dots carry all ' + sel.ids.length +
@@ -1096,11 +1150,11 @@
         }
         if (sel.mode !== 'all' && sel.mode !== 'untagged') {
             sentences.push(sel.ids.length > SERIES_COUNT
-                ? 'With more than ' + SERIES_COUNT + ' types picked, every match is drawn in one colour.'
-                : 'Up to ' + SERIES_COUNT + ' types get a colour each; pick a fifth and every match turns one colour.');
+                ? 'With more than ' + SERIES_COUNT + ' types picked, every match is drawn in one color.'
+                : 'Up to ' + SERIES_COUNT + ' types get a color each; pick a fifth and every match turns one color.');
         }
         var notDrawn = payload.total - D;
-        sentences.push(D + ' of ' + mistakes(payload.total) + ' shown.');
+        sentences.push(D + ' of ' + counted(payload.total, w) + ' shown.');
         if (notDrawn > 0) {
             sentences.push(notDrawn + ' ' + plural(notDrawn, 'has', 'have') +
                 ' no difficulty rating or no time spent and ' +
@@ -1117,13 +1171,13 @@
         counts.setAttribute('data-testid', this.testid + '-scatter-counts');
         footer.appendChild(counts);
         var keyboard = el('p', 'dt-keyboard-note',
-            'The dots cannot be reached with the keyboard. The Quadrants tab opens the same mistakes in the entry browser, a quadrant at a time.');
+            'The dots cannot be reached with the keyboard. The Quadrants tab opens the same ' + w.many + ' in the entry browser, a quadrant at a time.');
         keyboard.setAttribute('data-testid', this.testid + '-keyboard-note');
         footer.appendChild(keyboard);
 
         if (!D || !xMax) {
             parts.push(el('p', 'dt-empty',
-                'No mistake has both a difficulty rating and a time spent yet, so there is nothing to plot.'));
+                'No ' + w.one + ' has both a difficulty rating and a time spent yet, so there is nothing to plot.'));
             parts.push(footer);
             this.replace.apply(this, [panel].concat(parts));
             return;
@@ -1137,14 +1191,16 @@
         var x = d3.scaleLinear().domain([0, xMax]).range([MARGIN.left, MARGIN.left + plotW]);
         var yOf = function (rating) { return MARGIN.top + (5 - rating) * step + step / 2; };
 
-        var summary = 'Scatter plot of ' + mistakes(D) +
+        var correctDrawn = drawn.filter(function (e) { return e.is_correct; }).length;
+        var summary = 'Scatter plot of ' + counted(D, w) +
+            (w === QUESTION_WORDS ? ', ' + correctDrawn + ' of them correct answers drawn hollow' : '') +
             ': time spent across, difficulty rating up.' +
             (payload.median.available
                 ? ' A dashed line marks your median, ' +
                   links().formatSeconds(payload.median.label_seconds) + '.'
                 : '') +
             (sentences.length && sel.mode !== 'all' ? ' ' + sentences[0] : '') +
-            ' The Quadrants tab reaches these mistakes by keyboard.';
+            ' The Quadrants tab reaches these ' + w.many + ' by keyboard.';
 
         var wrap = el('div', 'dt-scatter-wrap');
         var svg = d3.create('svg')
@@ -1240,10 +1296,13 @@
         dots.forEach(function (dot) {
             var r = dot.kind === 'match' ? R_MATCH : dot.kind === 'nonmatch' ? R_NONMATCH : R_ALL;
             var circle = layer.append('circle')
-                .attr('class', 'dt-dot dt-dot--' + dot.kind + (dot.clipped ? ' dt-dot--clipped' : ''))
+                .attr('class', 'dt-dot dt-dot--' + dot.kind + (dot.clipped ? ' dt-dot--clipped' : '') +
+                      (dot.e.is_correct ? ' dt-dot--correct' : ''))
                 .attr('cx', dot.cx).attr('cy', dot.cy).attr('r', r)
                 .attr('data-entry-id', dot.e.id)
-                .style('fill', dot.colour);
+                .style('fill', dot.e.is_correct ? 'var(--bg-primary)' : dot.colour);
+            // A correct answer is hollow: its colour moves to the outline.
+            if (dot.e.is_correct) circle.style('stroke', dot.colour);
             if (dot.ringed) {
                 layer.append('circle').attr('class', 'dt-dot-ring')
                     .attr('data-entry-id', dot.e.id)
@@ -1273,7 +1332,7 @@
         var word = d ? d.labelFor(e.d) : '';
         var rating = (word ? word + ', rated ' : 'Rated ') + e.d;
         hover.appendChild(el('div', null, rating + ' · ' + links().formatSeconds(e.t) +
-            (e.is_draft ? ' · draft' : '')));
+            (e.is_correct ? ' · answered correctly' : '') + (e.is_draft ? ' · draft' : '')));
         var types = (e.tag_ids || []).map(function (id) { return typeNames[id] || ('Error type ' + id); });
         hover.appendChild(el('div', 'dt-hover-types', types.length ? types.join(', ') : 'No error type'));
         hover.appendChild(el('div', 'dt-hover-action', 'Click to open the entry'));

@@ -84,9 +84,10 @@ class SharedHelpersMixin:
         :meth:`_get_descendant_node_ids` for why the former
         "graph-primary (P2.5)" shortcut was removed. Same defect, same
         cause: the graph's ``HAS_CHILD`` edges and its cached
-        ``full_path`` property are both derived from
-        ``subject_nodes.parent_id`` by ``GraphMixin._etl_subjects``, a
-        column the polyhierarchy migration deprecated. A node whose
+        ``full_path`` property were both derived from
+        ``subject_nodes.parent_id`` by the graph's ETL, a column the
+        polyhierarchy migration deprecated. (The graph layer itself was
+        removed in #1007 Wave 0, 2026-11-15.) A node whose
         primary edge no longer matches its legacy ``parent_id`` (or whose
         ``parent_id`` is NULL because it was only ever attached via
         ``subject_edges``) got a stale path, or just its own bare name.
@@ -256,9 +257,9 @@ class SharedHelpersMixin:
         here.** This used to consult LadybugDB first (the "P2.5
         graph-primary" optimisation) and return its answer whenever the
         parent node existed in the graph. The graph's ``HAS_CHILD``
-        edges are built by ``GraphMixin._etl_subjects`` exclusively from
+        edges were built by its ETL exclusively from
         ``subject_nodes.parent_id`` — the legacy single-parent column the
-        polyhierarchy migration deprecated — and ``EdgesMixin`` performs
+        polyhierarchy migration deprecated — and ``EdgesMixin`` performed
         no graph dual-write at all. So a second parent added through
         ``add_parent``/``add_edge`` never reached the graph, and asking
         that parent for its descendants returned an **empty list**: the
@@ -270,10 +271,10 @@ class SharedHelpersMixin:
         (e.g. ``get_entries_paginated``'s subject filter, whose SQL is
         correct but was being fed a wrong id set). Reading
         ``subject_edges`` directly is the only source of truth; the cost
-        is one recursive CTE, which is not worth a wrong answer.
-        Re-enabling the shortcut requires rebuilding the ETL on
-        ``subject_edges`` *and* adding graph dual-writes to
-        ``EdgesMixin`` first.
+        is one recursive CTE, which is not worth a wrong answer. The
+        graph layer was removed entirely in #1007 Wave 0 (2026-11-15), so
+        there is no shortcut left to re-enable; this note is kept as the
+        record of why SQLite is the only read path.
 
         Uses UNION (not UNION ALL) so an accidental data cycle does not
         produce infinite recursion.
@@ -646,6 +647,9 @@ class SharedHelpersMixin:
             'explanation_json': entry.explanation_json,
             'notes_json': entry.notes_json,
             'is_draft': entry.is_draft,
+            'is_correct': entry.is_correct,
+            # #1117 Wave 3: made by an assistant, not yet gone through.
+            'assistant_review': entry.assistant_review,
             'draft_missing_fields': entry.draft_missing_fields,
             'completed_at': entry.completed_at.isoformat() if entry.completed_at else None,
             'created_at': entry.created_at.isoformat() if entry.created_at else None,
@@ -667,6 +671,10 @@ class SharedHelpersMixin:
                     'id': m.id,
                     'file_uuid': m.file_uuid,
                     'filename': m.user_filename or m.original_filename,
+                    # #1031: one caption per image, shared by every entry
+                    # it is on; None when it has none. The assistant reads
+                    # it here (get_entry_detail).
+                    'caption': m.caption,
                     'mime_type': m.mime_type
                 }
                 for m in (entry.media or [])

@@ -6,14 +6,17 @@
     <title>Exam Setup Wizard - WIMI</title>
     <link rel="stylesheet" href="../../css/styles.css">
     <link rel="stylesheet" href="../../css/wizard.css">
+    <link rel="stylesheet" href="../../css/bank_format_offer.css">
     <link rel="stylesheet" href="../../css/exam_type_selector.css">
     <link rel="stylesheet" href="../../css/dimension_editor.css">
     <link rel="stylesheet" href="../../css/tour.css">
     <link rel="stylesheet" href="../../css/first_axis_dialog.css">
+    <link rel="stylesheet" href="../../css/assistant_mark.css">
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../../js/escape.js"></script>
     <script src="../../js/api/_bridge.js"></script>
     <script src="../../js/api/_loader.js"></script>
+    <script src="../../js/ai_screen.js"></script>
     <script src="../../js/themes.js"></script>
     <script src="../../js/event_bus.js"></script>
     <script src="../../js/plugin_loader.js"></script>
@@ -67,8 +70,14 @@
                 </div>
             </div>
             
+            <!-- #1193 Wave 11: says when an assistant changed the exam being
+                 edited. A live region present from load, so the sentence
+                 written into it is announced; exam_wizard.js fills it. -->
+            <div class="wizard-assistant-notice" id="wizard-assistant-notice"
+                 role="status" data-testid="wizard-assistant-notice"></div>
+
             <!-- Wizard Content -->
-            <div class="wizard-content">
+            <div class="wizard-content" data-ai-screen-work>
                 <!-- Step 1: Exam Type Selection (NEW) -->
                 <div class="wizard-step active" id="step-1">
                     <h2 class="step-title">Choose Exam Type</h2>
@@ -262,16 +271,16 @@
                     </div>
 
                     <!-- #778 decision 9: a chosen colour per exam, drawn on the calendar's
-                         chips and legend. Optional: unticked means the calendar picks a
+                         chips and legend. Optional: unchecked means the calendar picks a
                          colour from the theme. -->
                     <div class="form-group">
                         <label class="checkbox-label">
                             <input type="checkbox" id="exam-color-enabled" data-testid="wizard-exam-color-enabled">
-                            <span>Give this exam a colour on the calendar <span class="optional">(optional)</span></span>
+                            <span>Give this exam a color on the calendar <span class="optional">(optional)</span></span>
                         </label>
                         <input type="color" id="exam-color" data-testid="wizard-exam-color-input"
-                               value="#2563eb" aria-label="Exam colour" disabled>
-                        <p class="form-help">Used for this exam's sessions on the calendar. Leave it unticked and the calendar chooses one from your theme.</p>
+                               value="#2563eb" aria-label="Exam color" disabled>
+                        <p class="form-help">Used for this exam's sessions on the calendar. Leave it unchecked and the calendar chooses one from your theme.</p>
                     </div>
 
                     <div class="form-group">
@@ -283,6 +292,49 @@
                             placeholder="Any additional notes..."
                         ></textarea>
                     </div>
+
+                    <!-- #831 Wave 4 (owner 2026-11-20): the question banks this
+                         exam is practiced with, the #989 list (question_source_exams).
+                         Optional: an exam with no banks is valid. Drawn by
+                         exam_wizard_banks.js; banks from the library, or a new
+                         one by name and address. The first is the exam's default
+                         in the browser pane. A bank with a confirmed results
+                         format on another exam offers to copy it (format only). -->
+                    <section class="form-group exam-banks" id="exam-banks"
+                             aria-labelledby="exam-banks-title" data-testid="wizard-exam-banks">
+                        <h3 class="exam-banks-title" id="exam-banks-title">Question banks <span class="optional">(optional)</span></h3>
+                        <p class="form-help" id="exam-banks-help">
+                            The question banks you practice this exam with. The first is the
+                            one the browser pane opens while you log a session. You can skip
+                            this and add banks later. Removing a bank here takes it off this
+                            exam only; the bank and its other exams stay.
+                        </p>
+                        <ol class="exam-banks-list" id="exam-banks-list" data-testid="wizard-exam-banks-list"></ol>
+                        <p class="form-help exam-banks-none" id="exam-banks-none">No banks on this exam yet.</p>
+                        <div class="exam-banks-add">
+                            <label for="exam-banks-pick">Add a bank from your library</label>
+                            <div class="exam-banks-row">
+                                <select id="exam-banks-pick" data-testid="wizard-exam-banks-pick"></select>
+                                <button type="button" class="btn btn-secondary" id="btn-exam-banks-add"
+                                        data-testid="wizard-exam-banks-add">Add</button>
+                            </div>
+                        </div>
+                        <div class="exam-banks-new">
+                            <label for="exam-banks-new-name">Or add a new bank</label>
+                            <div class="exam-banks-row">
+                                <input type="text" id="exam-banks-new-name" autocomplete="off"
+                                       placeholder="Bank name" data-testid="wizard-exam-banks-new-name">
+                                <input type="url" id="exam-banks-new-url" autocomplete="off"
+                                       spellcheck="false" placeholder="Web address (optional)"
+                                       aria-label="Web address of the new bank (optional)"
+                                       data-testid="wizard-exam-banks-new-url">
+                                <button type="button" class="btn btn-secondary" id="btn-exam-banks-new"
+                                        data-testid="wizard-exam-banks-new-add" disabled>Add new bank</button>
+                            </div>
+                        </div>
+                        <p class="form-error hidden" id="exam-banks-error" role="alert"
+                           data-testid="wizard-exam-banks-error"></p>
+                    </section>
 
                     <!-- #444: adding dimensions to an exam that already exists. In
                          edit mode the wizard opens here, and Back stays disabled so
@@ -342,8 +394,8 @@
                     <div class="options-help" style="margin-top: var(--space-md); padding: var(--space-md); background: var(--bg-secondary); border-radius: var(--radius-md); font-size: 0.9rem;">
                         <strong>Dimension Options:</strong>
                         <ul style="margin: var(--space-sm) 0 0 var(--space-md); padding: 0;">
-                            <li><strong>Required</strong> — User must tag every question in this dimension. Can't skip it.</li>
-                            <li><strong>Allow multiple selections</strong> — User can pick more than one option when tagging (checkboxes instead of radio buttons).</li>
+                            <li><strong>Required</strong> — Every question should carry a subject from this dimension. When an entry has none, the entry form says which dimension is missing. The entry still saves, so you can come back to it.</li>
+                            <li><strong>Allow multiple selections</strong> — An entry may carry more than one subject from this dimension. With it off, one is expected, and the entry form notes an entry that carries more. Subjects from every dimension are picked in the same search box either way.</li>
                         </ul>
                     </div>
                 </div>
@@ -351,18 +403,28 @@
                 <!-- Step 3/4: Hierarchy Levels (renamed from step-2) -->
                 <div class="wizard-step" id="step-3">
                     <h2 class="step-title">Subject Hierarchy</h2>
-                    <p class="step-description">
-                        Your study topics will be organized in a hierarchical structure. 
-                        The first 3 levels are always present.
+                    <p class="step-description" id="hierarchy-levels-description">
+                        These are the names of your subject tree's levels, from the top down.
+                        Type over a name to rename that level, or add a deeper level at the end.
+                        You can do either later too, with the exam's Edit button, and a rename
+                        then also renames the level on every subject already at it.
+                        Removing a level the exam has asks which level its subjects move to.
                     </p>
                     
-                    <div class="hierarchy-levels" id="hierarchy-levels">
+                    <div class="hierarchy-levels" id="hierarchy-levels" data-testid="wizard-hierarchy-levels">
                         <!-- Levels will be populated by JavaScript -->
                     </div>
+                    <ul class="removed-levels hidden" id="hierarchy-levels-removed"
+                        data-testid="wizard-removed-levels"></ul>
+                    <p class="form-error hidden" id="hierarchy-levels-error" role="alert"></p>
+                    <p class="form-help hidden" id="hierarchy-levels-locked"></p>
+                    <button type="button" class="btn btn-secondary" id="btn-add-level"
+                            data-testid="wizard-add-level">+ Add a deeper level</button>
                     
                     <div class="alert alert-info">
-                        <strong>💡 Tip:</strong> You can add deeper levels later if needed. 
-                        Custom levels beyond the default 5 will be displayed as "Daughter of [Parent Name]" in the interface.
+                        <strong>💡 Tip:</strong> The list names your levels; it does not create
+                        subjects, and it does not fix your tree's shape. A subject can sit at
+                        any depth, and you do not have to use every level.
                     </div>
                 </div>
                 
@@ -519,26 +581,12 @@
                 <div class="wizard-step" id="step-4">
                     <h2 class="step-title">Weight Calculation Settings</h2>
                     <p class="step-description">
-                        Configure how topic weights are calculated and balanced across your subject hierarchy.
+                        Choose how many decimal places a weight carries. WIMI never shares a weight out
+                        among siblings on its own: only the tree editor's Rebalance siblings
+                        button does that, when you press it.
                     </p>
                     
                     <div class="settings-card">
-                        <div class="setting-item">
-                            <div class="setting-info">
-                                <h3 class="setting-title">Autonomous Weight Balancing</h3>
-                                <p class="setting-description">
-                                    When enabled, editing one topic's weight automatically adjusts sibling weights to maintain 100%.
-                                    When disabled, you'll manually balance weights and see both relative and absolute percentages.
-                                </p>
-                            </div>
-                            <div class="setting-control">
-                                <label class="toggle">
-                                    <input type="checkbox" id="autonomous-balancing" data-testid="wizard-weight-autonomous-balancing-toggle" checked>
-                                    <span class="toggle-slider"></span>
-                                </label>
-                            </div>
-                        </div>
-                        
                         <div class="setting-item">
                             <div class="setting-info">
                                 <h3 class="setting-title">Weight Precision</h3>
@@ -560,32 +608,7 @@
                                 </div>
                             </div>
                         </div>
-                        
-                        <div class="setting-item">
-                            <div class="setting-info">
-                                <h3 class="setting-title">Balancing Algorithm</h3>
-                                <p class="setting-description">
-                                    <strong>Proportional:</strong> Distributes changes based on current sibling weights (preserves relative importance).<br>
-                                    <strong>Even:</strong> Distributes changes equally across all siblings (simpler behavior).
-                                </p>
-                            </div>
-                            <div class="setting-control">
-                                <div class="custom-select" id="balancing-algorithm-select" data-value="proportional" data-testid="wizard-weight-algorithm-select">
-                                    <div class="custom-select-trigger">
-                                        <span class="custom-select-value">Proportional (Recommended)</span>
-                                        <span class="custom-select-arrow">▾</span>
-                                    </div>
-                                    <div class="custom-select-options">
-                                        <div class="custom-select-option selected" data-value="proportional" data-testid="wizard-weight-algorithm-select-option-proportional">Proportional (Recommended)</div>
-                                        <div class="custom-select-option" data-value="even" data-testid="wizard-weight-algorithm-select-option-even">Even Distribution</div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <div class="algorithm-preview" id="algorithm-preview">
-                        <!-- Algorithm preview will be shown here -->
+
                     </div>
                 </div>
                 
@@ -615,6 +638,10 @@
                                 <div class="summary-item">
                                     <span class="summary-label">Exam Date</span>
                                     <span class="summary-value" id="summary-date" data-testid="wizard-step5-summary-date">-</span>
+                                </div>
+                                <div class="summary-item">
+                                    <span class="summary-label">Question Banks</span>
+                                    <span class="summary-value" id="summary-banks" data-testid="wizard-step5-summary-banks">None</span>
                                 </div>
                             </div>
                         </div>
@@ -646,16 +673,8 @@
                             <h3 class="summary-section-title">⚖️ Weight Settings</h3>
                             <div class="summary-grid">
                                 <div class="summary-item">
-                                    <span class="summary-label">Auto-Balancing</span>
-                                    <span class="summary-value" id="summary-balancing" data-testid="wizard-step5-summary-balancing">-</span>
-                                </div>
-                                <div class="summary-item">
                                     <span class="summary-label">Precision</span>
                                     <span class="summary-value" id="summary-precision" data-testid="wizard-step5-summary-precision">-</span>
-                                </div>
-                                <div class="summary-item">
-                                    <span class="summary-label">Algorithm</span>
-                                    <span class="summary-value" id="summary-algorithm" data-testid="wizard-step5-summary-algorithm">-</span>
                                 </div>
                             </div>
                         </div>
@@ -860,6 +879,12 @@ Tags:
          exam_wizard.js starts it on load and again on every wizard step. -->
     <script src="../../js/tour_steps.js"></script>
     <script src="../../js/tour.js"></script>
+    <!-- #831 Wave 4: the Exam Information step's question banks, and the
+         offer to copy a bank's results format from another exam. -->
+    <script src="../../js/bank_format_offer.js"></script>
+    <script src="../../js/exam_wizard_banks.js"></script>
+    <script src="../../js/assistant_mark.js"></script>
+    <script src="../../js/assistant_redraw.js"></script>
     <script src="../../js/exam_wizard.js"></script>
 </body>
 </html>

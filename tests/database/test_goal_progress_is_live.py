@@ -252,9 +252,13 @@ def test_reading_goals_does_not_write(seed):
     """Reads stay reads.
 
     Recomputing on read is only safe if it stays a read: ``get_user_goals``
-    is also called by the read-only ``wimi-db`` MCP server
-    (``src/mcp_server.py``), which would fail outright on a write. So the
-    fix recomputes rather than refreshing the stored row in place.
+    is also called by the ``wimi-db`` MCP server (``src/mcp_server.py``).
+    Until #984 Wave 0 that server opened profiles with ordinary read-write
+    connections, so this docstring's old claim that it "would fail outright
+    on a write" was false: a write would have succeeded silently. Since Wave
+    0 its connection carries ``read_only_authorizer`` and a write there is
+    refused, which is what makes this property load-bearing. So the fix
+    recomputes rather than refreshing the stored row in place.
     """
     db, exam_id = seed["db"], seed["exam_id"]
     db.set_weekly_goal(target_questions=TARGET, exam_context_id=exam_id)

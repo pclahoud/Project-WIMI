@@ -81,16 +81,11 @@
         return api._callBridge('getSubjectExamWeightAnalysis', JSON.stringify({
             examContextId: params.examContextId,
             dimensionId: params.dimensionId ?? null,
-            levelType: params.levelType || null
-        }));
-    };
-
-    api.getStudyEfficiencyTrends = async function(params) {
-        params = params || {};
-        if (!params.examContextId) throw new Error('examContextId is required');
-        return api._callBridge('getStudyEfficiencyTrends', JSON.stringify({
-            examContextId: params.examContextId,
-            weeks: params.weeks || 8
+            levelType: params.levelType || null,
+            // #998: the dashboard's Session kind filter.
+            sessionKind: params.sessionKind && params.sessionKind !== 'all' ? params.sessionKind : null,
+            // #831: the weight card's Include correct answers switch.
+            includeCorrect: params.includeCorrect === true
         }));
     };
 

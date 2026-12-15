@@ -292,3 +292,47 @@ class TagBridgeMixin:
             return serialize_response(
                 False, error=f'Failed to update tag description: {e}'
             )
+
+    @pyqtSlot(int, str, result=str)
+    @instrumented_slot
+    def renameTag(self, tag_id: int, new_name: str) -> str:
+        """
+        Rename an error type or a group (#1142).
+
+        One row in the shared library, so the new name shows on every exam
+        and entry. A blank, over-long or already-taken name is refused with
+        the domain's sentence (success=false); nothing changes.
+
+        Returns:
+            JSON response with {'id', 'name'}
+        """
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            tag = self.user_db.rename_tag(tag_id, new_name)
+            return serialize_response(True, data={'id': tag.id, 'name': tag.tag_name})
+        except TagError as e:
+            return serialize_response(False, error=str(e))
+        except Exception as e:
+            self._log_error(f'Error renaming tag: {e}', {'tag_id': tag_id})
+            return serialize_response(False, error=f'Failed to rename: {e}')
+
+    @pyqtSlot(int, result=str)
+    @instrumented_slot
+    def getTagRenameImpact(self, tag_id: int) -> str:
+        """
+        Where a rename would show, for the dialog (#1142).
+
+        Returns:
+            JSON response with {'exam_count', 'entry_count'}; for a group the
+            entries are those carrying any type in it.
+        """
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            return serialize_response(True, data=self.user_db.tag_rename_impact(tag_id))
+        except TagError as e:
+            return serialize_response(False, error=str(e))
+        except Exception as e:
+            self._log_error(f'Error reading rename impact: {e}', {'tag_id': tag_id})
+            return serialize_response(False, error=f'Failed to read usage: {e}')

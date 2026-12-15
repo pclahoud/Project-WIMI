@@ -60,8 +60,7 @@ class TestSubjectExamWeightAnalysis:
 
         assert 'subjects' in result
         assert 'quadrant_analysis' in result
-        assert 'efficiency_score' in result
-        assert 'efficiency_rating' in result
+        assert 'weight_statement' in result
         assert isinstance(result['subjects'], list)
         assert len(result['subjects']) > 0
 
@@ -75,8 +74,7 @@ class TestSubjectExamWeightAnalysis:
         result = user_db.get_subject_exam_weight_analysis(sample_exam['id'])
 
         assert result['subjects'] == []
-        assert result['efficiency_score'] == 0
-        assert result['efficiency_rating'] == 'No Data'
+        assert result['weight_statement']['kind'] == 'no_weights'
         assert result['total_mistakes'] == 0
 
     @pytest.mark.skip(
@@ -109,57 +107,6 @@ class TestSubjectExamWeightAnalysis:
         """Test that low-weight, balanced subjects are 'low-priority'."""
         quadrant = user_db._categorize_subject_quadrant(5.0, 5.0)
         assert quadrant == 'low-priority'
-
-
-class TestEfficiencyScoreCalculation:
-    """Test efficiency score calculation logic."""
-    
-    def test_perfect_alignment_gives_100(self, user_db):
-        """Test that perfect alignment yields score of 100."""
-        subjects = [
-            {'mistake_percentage': 50.0, 'exam_weight': 50.0},
-            {'mistake_percentage': 30.0, 'exam_weight': 30.0},
-            {'mistake_percentage': 20.0, 'exam_weight': 20.0}
-        ]
-        
-        score = user_db._calculate_efficiency_score(subjects)
-        assert score == 100.0
-    
-    def test_complete_mismatch_gives_low_score(self, user_db):
-        """Test that complete mismatch yields low score."""
-        subjects = [
-            {'mistake_percentage': 10.0, 'exam_weight': 50.0},
-            {'mistake_percentage': 50.0, 'exam_weight': 10.0},
-            {'mistake_percentage': 40.0, 'exam_weight': 40.0}
-        ]
-        
-        score = user_db._calculate_efficiency_score(subjects)
-        assert score < 80.0  # Should be penalized
-    
-    def test_empty_subjects_gives_zero(self, user_db):
-        """Test that empty subjects list gives 0."""
-        score = user_db._calculate_efficiency_score([])
-        assert score == 0
-    
-    def test_efficiency_rating_excellent(self, user_db):
-        """Test efficiency rating for excellent scores."""
-        assert user_db._get_efficiency_rating(90) == 'Excellent'
-        assert user_db._get_efficiency_rating(85) == 'Excellent'
-    
-    def test_efficiency_rating_good(self, user_db):
-        """Test efficiency rating for good scores."""
-        assert user_db._get_efficiency_rating(75) == 'Good'
-        assert user_db._get_efficiency_rating(70) == 'Good'
-    
-    def test_efficiency_rating_fair(self, user_db):
-        """Test efficiency rating for fair scores."""
-        assert user_db._get_efficiency_rating(60) == 'Fair'
-        assert user_db._get_efficiency_rating(50) == 'Fair'
-    
-    def test_efficiency_rating_needs_improvement(self, user_db):
-        """Test efficiency rating for poor scores."""
-        assert user_db._get_efficiency_rating(40) == 'Needs Improvement'
-        assert user_db._get_efficiency_rating(0) == 'Needs Improvement'
 
 
 @pytest.mark.skip(
@@ -209,26 +156,6 @@ class TestQuadrantAnalysis:
         
         assert total_subjects == total_in_quadrants
 
-
-class TestStudyEfficiencyTrends:
-    """Test efficiency trends over time."""
-    
-    def test_get_study_efficiency_trends_basic(self, user_db, sample_exam):
-        """Test basic efficiency trends retrieval."""
-        result = user_db.get_study_efficiency_trends(sample_exam['id'], weeks=8)
-        
-        assert 'weekly_scores' in result
-        assert 'current_score' in result
-        assert 'trend' in result
-        assert result['trend'] in ['improving', 'declining', 'stable']
-    
-    def test_trends_with_different_week_counts(self, user_db, sample_exam):
-        """Test trends with different time windows."""
-        result_4 = user_db.get_study_efficiency_trends(sample_exam['id'], weeks=4)
-        result_12 = user_db.get_study_efficiency_trends(sample_exam['id'], weeks=12)
-        
-        assert isinstance(result_4, dict)
-        assert isinstance(result_12, dict)
 
 
 # =============================================================================

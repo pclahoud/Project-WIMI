@@ -4,8 +4,8 @@ The Quick note dialog's **Subjects…** button opens ``chooseNoteSubjects`` on
 this page -- its own chooser over the exam's subjects, separate from the
 entry form's. It is the only way a student removes the page's subject from a
 new note, so its contract is what is measured here: Save resolves to the
-ticked ids, and Cancel and Escape resolve to nothing, leaving the chips as
-they were even after a box was unticked.
+checked ids, and Cancel and Escape resolve to nothing, leaving the chips as
+they were even after a box was unchecked.
 
 Also measured, because the chooser is a modal surface of its own over the
 Quick note dialog: Chromium hands it to assistive tech as a ``dialog`` named
@@ -116,7 +116,7 @@ def test_the_deep_dive_chooser_saves_the_ticked_subjects_and_cancel_keeps_the_ch
         assert behind["found"] and behind["ignored"], (
             f"{testid} behind the chooser is still in the accessibility tree: {behind!r}")
 
-    # ---- Control 1: untick, then Cancel -> the chips are unchanged -----
+    # ---- Control 1: uncheck, then Cancel -> the chips are unchanged -----
     _toggle(wimi_page, here, to=False)
     wimi_page.locator(testid="deep-dive-subject-chooser-cancel").click()
     assert poll(wimi_page, CHOOSER_GONE, timeout_ms=3000), "Cancel did not close the chooser"
@@ -125,7 +125,7 @@ def test_the_deep_dive_chooser_saves_the_ticked_subjects_and_cancel_keeps_the_ch
         "focus did not return to Subjects… after Cancel")
     assert wimi_page.eval_js(DIALOG_OPEN), "Cancel closed the Quick note dialog too"
 
-    # ---- Control 2: tick the other, then Escape -> unchanged -----------
+    # ---- Control 2: check the other, then Escape -> unchanged -----------
     _open_chooser(wimi_page)
     _toggle(wimi_page, other, to=True)
     chord(wimi_page, "Escape", ctrl=False, shift=False)
@@ -135,7 +135,7 @@ def test_the_deep_dive_chooser_saves_the_ticked_subjects_and_cancel_keeps_the_ch
     assert poll(wimi_page, FOCUS_ON_SUBJECTS, timeout_ms=3000), (
         "focus did not return to Subjects… after Escape")
 
-    # ---- Act: untick the page's subject, tick the other, Save ----------
+    # ---- Act: uncheck the page's subject, check the other, Save ----------
     _open_chooser(wimi_page)
     assert _box(wimi_page, here) is True and _box(wimi_page, other) is False, (
         "a cancelled chooser's changes were carried into the next one")
@@ -161,4 +161,4 @@ def test_the_deep_dive_chooser_saves_the_ticked_subjects_and_cancel_keeps_the_ch
     assert len(rows) == 1, f"expected one note on no entry, found {rows!r}"
     assert TEXT in (rows[0]["content_html"] or "")
     assert json.loads(rows[0]["linked_subject_ids"]) == [other], (
-        f"the note should carry only the subject ticked in the chooser: {rows[0]!r}")
+        f"the note should carry only the subject checked in the chooser: {rows[0]!r}")

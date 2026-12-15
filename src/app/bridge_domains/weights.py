@@ -6,9 +6,10 @@ from PyQt6.QtCore import pyqtSlot
 
 from app.bridge_test_instrumentation import instrumented_slot
 
-from ..bridge_helpers import serialize_response
+from ..bridge_helpers import include_correct_param, serialize_response
 from database.exceptions import (
-    WeightValidationError, WeightBalancingError, SubjectNodeError
+    WeightValidationError, WeightBalancingError, SubjectNodeError,
+    ValidationError,
 )
 
 
@@ -25,7 +26,11 @@ class WeightBridgeMixin:
         user_notes: str = ''
     ) -> str:
         """
-        Update a subject node's weight with automatic sibling balancing.
+        Update one subject node's weight. Siblings are never changed (#961).
+
+        Kept registered for plugins (``window.api``); no WIMI page calls it.
+        ``affected_sibling_ids`` is always empty and ``total_updates`` is 1.
+        Only **Rebalance siblings** redistributes a weight (#447).
 
         Args:
             node_id: ID of the subject node
@@ -494,10 +499,14 @@ class WeightBridgeMixin:
                 exam_context_id=exam_context_id,
                 dimension_id=int(dimension_id) if dimension_id is not None else None,
                 level_type=params.get('levelType') or None,
+                # #998: the dashboard's Session kind filter.
+                session_kind=params.get('sessionKind') or params.get('session_kind'),
+                # #831: the weight card's Include correct answers switch.
+                include_correct=include_correct_param(params),
             )
 
             if self.error_logger:
-                self.error_logger.info(f"[getSubjectExamWeightAnalysis] Analysis complete: {len(data.get('subjects', []))} subjects, efficiency: {data.get('efficiency_score', 0):.1f}")
+                self.error_logger.info(f"[getSubjectExamWeightAnalysis] Analysis complete: {len(data.get('subjects', []))} subjects, statement: {data.get('weight_statement', {}).get('kind')}")
 
             return serialize_response(True, data=data)
 
@@ -514,49 +523,6 @@ class WeightBridgeMixin:
                 },
             )
             return serialize_response(False, error=f'Failed to get weight analysis: {e}')
-
-    @pyqtSlot(str, result=str)
-    @instrumented_slot
-    def getStudyEfficiencyTrends(self, params_json: str) -> str:
-        """
-        Get study efficiency trends over time.
-
-        Args:
-            params_json: JSON with exam_context_id and optional weeks
-
-        Returns:
-            JSON response with efficiency trends
-        """
-        if self.error_logger:
-            self.error_logger.info(f"[getStudyEfficiencyTrends] Called with params_json: {params_json}")
-
-        if not self.user_db:
-            return serialize_response(False, error='No user database connected')
-
-        try:
-            params = json.loads(params_json) if params_json else {}
-            exam_context_id = params.get('examContextId') or params.get('exam_context_id')
-            weeks = params.get('weeks', 8)
-
-            if not exam_context_id:
-                return serialize_response(False, error='exam_context_id is required')
-
-            data = self.user_db.get_study_efficiency_trends(
-                exam_context_id=exam_context_id,
-                weeks=weeks
-            )
-
-            return serialize_response(True, data=data)
-
-        except Exception as e:
-            self._log_error(
-                f'Error getting efficiency trends: {e}',
-                {
-                    'params_json_len': len(params_json) if params_json else 0,
-                    'params_json_preview': (params_json or '')[:200],
-                },
-            )
-            return serialize_response(False, error=f'Failed to get efficiency trends: {e}')
 
     # ================================================================
     # Stage 3 (Hierarchical Weight Allocation): per-edge anchor / writer / parents
@@ -1081,142 +1047,26 @@ class WeightBridgeMixin:
         if not self.user_db:
             return serialize_response(False, error='No user database connected')
 
-        # Normalize and validate the unit upfront so callers get a clean
-        # error before we touch the DB.
-        normalized_unit = (unit or '').strip()
-        if normalized_unit not in ('%', 'Q'):
-            return serialize_response(
-                False,
-                error=f"unit must be '%' or 'Q' (got {unit!r})",
-            )
-
+        # The body is HierarchyMixin.set_explicit_edge_weight (#984 T4.0),
+        # so an accepted assistant proposal writes through the same code.
+        # The edge write and the subject_nodes mirror are now one
+        # transaction there.
         try:
-            # Resolve the edge so we know which parent to ask for
-            # ``q_typical``. Done in one query so we have parent_id +
-            # child_id in hand for downstream writes.
-            edge_row = self.user_db.fetchone(
-                "SELECT id, parent_id, child_id FROM subject_edges "
-                "WHERE id = ?",
-                (edge_id,),
-            )
-            if edge_row is None:
-                return serialize_response(
-                    False, error=f'Subject edge {edge_id} not found'
-                )
-
-            parent_id = edge_row['parent_id']
-            child_id = edge_row['child_id']
-
-            # Look up the parent's question budget. Reuses the helper
-            # introduced for Stage 5's ``getQuestionAllocation`` so we
-            # have one source of truth for "how big is this parent?".
-            parent_q_typical = None
-            try:
-                parent_row = self.user_db.fetchone(
-                    """
-                    SELECT ec.length_kind AS length_kind,
-                           ec.length_typical AS length_typical
-                    FROM subject_nodes sn
-                    LEFT JOIN exam_contexts ec
-                        ON ec.exam_name = sn.exam_context
-                    WHERE sn.id = ?
-                    """,
-                    (parent_id,),
-                )
-                if (
-                    parent_row
-                    and parent_row['length_kind'] not in (None, 'unknown')
-                    and parent_row['length_typical'] is not None
-                ):
-                    parent_q_typical = self._compute_parent_q_budget(
-                        parent_id, int(parent_row['length_typical'])
-                    )
-            except Exception:
-                # Defensive — if length lookup fails, we still let
-                # ``unit='%'`` through; ``unit='Q'`` will surface a
-                # clean error below.
-                parent_q_typical = None
-
-            # Convert Q → % when needed.
-            if normalized_unit == 'Q':
-                if not parent_q_typical or parent_q_typical <= 0:
-                    return serialize_response(
-                        False,
-                        error=(
-                            "Cannot interpret value as questions: the "
-                            "exam has no length_typical (length_kind="
-                            "'unknown') or the parent has no question "
-                            "budget. Use '%' instead."
-                        ),
-                    )
-                computed_rw = (float(value) / float(parent_q_typical)) * 100.0
-            else:
-                computed_rw = float(value)
-
-            # Write the edge value + anchor + source in one atomic call.
-            writer_result = self.user_db.update_edge_relative_weight(
-                edge_id,
-                computed_rw,
-                set_anchor=True,
-                source='user_explicit',
-                reason=reason or 'User-typed explicit value',
-            )
-
-            # Mirror onto subject_nodes.relative_weight for legacy
-            # read paths (chip render, analytics). Without this mirror
-            # the chip won't update post-write because the polyhierarchy
-            # cut-over to subject_edges is incomplete (Stage 10 will
-            # finish the drop). Mirrors the pattern in
-            # ``HierarchyMixin.update_subject_relative_weight`` and
-            # ``_write_rebalanced_edge_weight``.
-            #
-            # NOTE: ``subject_nodes.weight_source`` has a legacy CHECK
-            # constraint that only accepts the original four enum
-            # values; ``'user_explicit'`` is per-edge only. We mirror
-            # to ``'user_defined'`` (the closest legacy semantic — the
-            # user defined this value) so the constraint is satisfied
-            # without losing the "user touched it" signal.
-            try:
-                with self.user_db.transaction():
-                    self.user_db.execute(
-                        """
-                        UPDATE subject_nodes
-                        SET relative_weight = ?,
-                            weight_source = CASE
-                                WHEN weight_source = 'official' THEN 'official'
-                                ELSE 'user_defined'
-                            END,
-                            updated_at = CURRENT_TIMESTAMP
-                        WHERE id = ?
-                        """,
-                        (computed_rw, child_id),
-                    )
-            except Exception as mirror_err:
-                # Mirror failure shouldn't poison the success of the
-                # canonical edge write. Log and continue.
-                self._log_error(
-                    f'setExplicitWeight: mirror to subject_nodes failed: {mirror_err}',
-                    {'edge_id': edge_id, 'child_id': child_id},
-                )
-
-            # Compute the applied_question_count for the response.
-            if parent_q_typical and parent_q_typical > 0:
-                applied_q = int(round(computed_rw * parent_q_typical / 100.0))
-            else:
-                applied_q = None
+            result = self.user_db.set_explicit_edge_weight(
+                edge_id, value, unit, reason)
 
             try:
-                self.weightUpdated.emit(str(child_id))
+                self.weightUpdated.emit(str(result['child_id']))
             except Exception:
                 pass
 
             return serialize_response(True, data={
                 'ok': True,
                 'edge_id': edge_id,
-                'applied_relative_weight': computed_rw,
-                'applied_question_count': applied_q,
-                'unit': normalized_unit,
-                'old_weight': writer_result.get('old_weight'),
+                'applied_relative_weight': result['applied_relative_weight'],
+                'applied_question_count': result['applied_question_count'],
+                'unit': result['unit'],
+                'old_weight': result.get('old_weight'),
             })
 
         except WeightValidationError as e:
@@ -1230,11 +1080,16 @@ class WeightBridgeMixin:
                 'error_type': 'WeightValidationError',
             })
         except SubjectNodeError as e:
+            if str(e).startswith('Subject edge') and 'not found' in str(e):
+                return serialize_response(False, error=str(e))
             return json.dumps({
                 'success': False,
                 'error': str(e),
                 'error_type': 'SubjectNodeError',
             })
+        except ValidationError as e:
+            # A bad unit, or a Q value with no budget to convert against.
+            return serialize_response(False, error=str(e))
         except Exception as e:
             self._log_error(
                 f'setExplicitWeight failed: {e}',
@@ -1283,56 +1138,8 @@ class WeightBridgeMixin:
             Integer question budget. ``length_typical`` only as a
             last-resort fallback for orphaned / corrupted data.
         """
-        # Find the exam_context_id that owns this node. The legacy
-        # schema stores ``subject_nodes.exam_context`` as the exam's
-        # name string (not its ID); join through ``exam_contexts.exam_name``
-        # to recover the integer ID that ``get_effective_question_counts``
-        # accepts.
-        exam_row = self.user_db.fetchone(
-            """
-            SELECT ec.id AS exam_context_id
-            FROM subject_nodes sn
-            JOIN exam_contexts ec ON ec.exam_name = sn.exam_context
-            WHERE sn.id = ?
-            """,
-            (parent_id,),
-        )
-        if not exam_row:
-            return length_typical
-
-        try:
-            counts = self.user_db.get_effective_question_counts(
-                exam_row['exam_context_id']
-            )
-        except Exception:
-            # The Stage 5 walker can raise for missing exam contexts;
-            # fall back to the whole-exam budget so the UI still works.
-            return length_typical
-
-        # Pick the row that represents *this* node. ``get_effective_
-        # question_counts`` emits one row per edge plus one synthetic
-        # root row per System-level node (the bugfix 8890d8a added
-        # the root rows). In both shapes, ``child_id`` is the node id
-        # we care about.
-        #
-        # Polyhierarchy edge case: a node with multiple parent edges
-        # appears multiple times. Pick the largest q_typical so the Q
-        # segmented control sizes against the most generous parent
-        # context — matches the chip-stamping behavior of
-        # enrichNodesWithQuestionCounts (see tree_editor.js).
-        best_q: Optional[int] = None
-        for row in counts:
-            if row['child_id'] != parent_id:
-                continue
-            q = row['q_typical']
-            if q is None:
-                continue
-            if best_q is None or q > best_q:
-                best_q = q
-
-        if best_q is None:
-            return length_typical
-        return int(best_q)
+        # #984 T4.0: the walk is HierarchyMixin.compute_parent_q_budget.
+        return self.user_db.compute_parent_q_budget(parent_id, length_typical)
 
     # =====================================================================
     # Stage 7 — Interval-rounding feasibility report (read-only).

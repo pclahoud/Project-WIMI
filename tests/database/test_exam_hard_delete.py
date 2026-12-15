@@ -193,10 +193,35 @@ def test_a_free_note_tagged_with_a_deleted_subject_survives(user_db):
     assert user_db.get_entry_note(built["free_note"]) is not None
 
 
-def test_a_source_another_exam_still_uses_is_unfiled_not_deleted(user_db):
-    """Deleting it would fail on review_sessions' NO ACTION, or lose data."""
+# Question banks (#989). #873 deleted a bank filed under the exam's name, or
+# unfiled it when something still used it. Since m040 a bank is one row per
+# profile listed on exams through question_source_exams, keyed by id with ON
+# DELETE CASCADE: the delete takes this exam's links and never a bank.
+
+
+def _links(db, source_id):
+    return sorted(r["exam_context_id"] for r in db.fetchall(
+        "SELECT exam_context_id FROM question_source_exams"
+        " WHERE question_source_id = ?", (source_id,)))
+
+
+def test_the_premise_the_bank_is_listed_on_the_exam(user_db):
+    built = _build_exam(user_db, DOOMED)
+    assert _links(user_db, built["source"]) == [built["exam"].id]
+
+
+def test_a_bank_stays_in_the_library_linked_to_no_exam(user_db):
+    built = _build_exam(user_db, DOOMED)
+    _hard_delete(user_db, built["exam"].id)
+    bank = user_db.get_question_source(built["source"])
+    assert bank is not None, "#989: a permanent exam delete deleted a bank"
+    assert bank.exam_ids == [] and _links(user_db, built["source"]) == []
+
+
+def test_a_bank_another_exam_lists_keeps_that_link(user_db):
     built = _build_exam(user_db, DOOMED)
     other = user_db.create_exam_context(exam_name=KEPT)
+    user_db.add_question_source_to_exam(built["source"], other.id)
     user_db.create_review_session(exam_context_id=other.id, total_questions=1,
                                   total_incorrect=1,
                                   question_source_id=built["source"])
@@ -204,19 +229,17 @@ def test_a_source_another_exam_still_uses_is_unfiled_not_deleted(user_db):
 
     _hard_delete(user_db, built["exam"].id)
 
-    row = user_db.fetchone("SELECT exam_context FROM question_sources WHERE id = ?",
-                           (built["source"],))
-    assert row is not None, "a source still in use was deleted"
-    assert row["exam_context"] is None, (
-        "a source still in use stayed filed under the deleted name, so the "
-        "next exam of that name would inherit it")
+    assert _links(user_db, built["source"]) == [other.id]
+    assert [s.id for s in user_db.get_question_sources(exam_context_id=other.id)] \
+        == [built["source"]]
 
 
-def test_an_unused_source_filed_under_the_name_is_deleted(user_db):
+def test_the_next_exam_of_that_name_lists_no_bank(user_db):
     built = _build_exam(user_db, DOOMED)
     _hard_delete(user_db, built["exam"].id)
-    assert user_db.fetchone("SELECT 1 FROM question_sources WHERE id = ?",
-                            (built["source"],)) is None
+    again = user_db.create_exam_context(exam_name=DOOMED)
+    assert user_db.get_question_sources(exam_context_id=again.id) == []
+    assert user_db.get_question_sources(exam_context=DOOMED) == []
 
 
 def test_a_rename_into_a_deleted_exams_name_is_now_allowed(user_db):

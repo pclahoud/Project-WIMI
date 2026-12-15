@@ -115,7 +115,7 @@ def _expected(db, exam: int, tag_ids=(), untagged=False, match="any") -> dict:
 
 
 def _pick(page: WimiPage, keys: list, mode: str) -> None:
-    """Open the picker by a real click, tick ``keys`` by real clicks, Done."""
+    """Open the picker by a real click, check ``keys`` by real clicks, Done."""
     real_click(page, centre_of(page, BUTTON))
     assert poll(page, f"!document.querySelector('{POPOVER}').hidden", timeout_ms=5000), \
         "the picker did not open"
@@ -215,7 +215,7 @@ def test_one_type_three_types_and_the_quadrant_link(
         assert got[q]["rows"] == [f"{names[p['tag_id']]}={p['count']}"
                                   for p in s["match"]["per_type"]], (q, got[q])
     assert got["bold"] == 0, "a type name was parsed as markup in the rows"
-    assert "The coloured rows overlap" in got["accounting"], got["accounting"]
+    assert "The colored rows overlap" in got["accounting"], got["accounting"]
     assert got["middle"].startswith(
         f"Rated 3: {want['buckets']['middle']['match']['count']} mistake"), got["middle"]
 

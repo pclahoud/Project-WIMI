@@ -223,9 +223,14 @@ class TestExpiredPurgeHousekeeping:
         calls = []
         original = master_db.permanently_delete_expired_users
 
-        def recording():
-            calls.append(True)
-            return original()
+        # #1193 Wave 2b: the housekeeping passes on_purged, so a purged
+        # profile's plan-engine sign-in and folders go with it. The stand-in
+        # takes it; one written to the old no-argument signature raised a
+        # TypeError that the housekeeping's own try swallowed, so the purge
+        # looked uncalled.
+        def recording(**kwargs):
+            calls.append(kwargs)
+            return original(**kwargs)
 
         monkeypatch.setattr(
             master_db, 'permanently_delete_expired_users', recording
@@ -233,13 +238,14 @@ class TestExpiredPurgeHousekeeping:
 
         resolve()
         assert len(calls) == 1
+        assert callable(calls[0].get('on_purged'))
 
     def test_expired_purge_failure_does_not_block_launch(
         self, master_db, resolve, monkeypatch
     ):
         user = _make_user(master_db, "alpha")
 
-        def boom():
+        def boom(**kwargs):
             raise RuntimeError("simulated purge failure")
 
         monkeypatch.setattr(

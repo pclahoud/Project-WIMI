@@ -1,44 +1,28 @@
 /**
  * Subject vs Exam Weight Analysis Component
  *
- * Displays quadrant analysis and recommendations for aligning study time
- * with exam priorities. The efficiency score is DISABLED -- see below.
+ * Opens with a statement about where the student's mistakes sit against
+ * the exam's weights, then the quadrant analysis and recommendations.
+ *
+ * #146, option (d) (owner, 2026-11-17): the card used to carry a 0-100
+ * "efficiency score" and a rating band. It could not report a bad result,
+ * was hidden from 2026-10-05, and is retired. The statement replaces it;
+ * the database layer writes it (`_weight_statement` in
+ * `analytics_advanced.py`, `domains/_weight_statement.py`) and this file
+ * only draws its sentences, as text. Do not bring a score back without
+ * reopening #146.
+ *
+ * #831 Wave 3 (owner, 2026-11-17): the card has two views. **Points lost**
+ * ranks subjects by the exam points the student is likely losing, from new
+ * (logged) sessions only, and shows each as a band (`points_lost` in the
+ * payload, `domains/_points_lost.py`). **By mistakes** is everything above,
+ * unchanged, with #146's statement and the Include correct answers switch.
+ * Both views come in one payload, so switching costs no reload. The choice
+ * is remembered (`weight_card_view`, m049); until the student chooses, the
+ * card opens on By mistakes while the exam has no new session and on Points
+ * lost after. Points lost never sums its rows (#6) and never rescales a
+ * weight (#64).
  */
-
-/**
- * #146 -- the efficiency score is withdrawn from the product.
- *
- * It cannot report a bad result. On a realistic 15-row blueprint every
- * distribution a student could plausibly produce scores 88-99 and rates
- * **Excellent**; `Fair` and `Needs Improvement` are unreachable, and
- * perfect alignment scores 99.1 rather than 100 because real blueprints
- * do not total 100% and #64 forbids rescaling them. So the number was
- * telling every student they were doing well, including the ones who
- * were not.
- *
- * The owner's decision (2026-10-05) is **not** one of #146's five
- * proposed fixes: *"We have yet to discuss this. The feature should be
- * disabled for the time being."* So this is a hide, not a removal, and
- * one flag is the whole of it.
- *
- * What deliberately stays, so re-enabling is one word rather than a
- * reconstruction: `_calculate_efficiency_score`, `_get_efficiency_rating`
- * and `_build_efficiency_band` in `analytics_advanced.py`; the
- * `efficiency_score` / `efficiency_rating` / `efficiency_band` keys in the
- * payload; `user_preferences.efficiency_show_confidence_band` and m022;
- * and `renderEfficiencyValue`, `renderEfficiencyBandNote` and
- * `renderEfficiencyInfoIcon` below. Those three render nothing today and
- * are **not dead code to be swept** -- they are the other half of the
- * flag.
- *
- * The Settings control that chooses one-number-or-band is hidden in the
- * same change (`settings.html`), because with no score on the page it
- * would be a control over nothing -- the #289/#174 class of defect.
- *
- * Flip to `true` to restore it. `tests/test_efficiency_score_is_disabled.py`
- * will go red, which is the point: restoring it is a decision, not a drift.
- */
-const EFFICIENCY_SCORE_ENABLED = false;
 
 /** Subjects drawn per quadrant before "Show all" (owner, #817). */
 const QUADRANT_LIMIT = 5;
@@ -69,6 +53,55 @@ function bandAxisFor(subjects) {
     return {max, step, ticks};
 }
 
+/** Ranked Points lost rows drawn before "Show all" (#817's pattern). */
+const POINTS_LOST_LIMIT = 5;
+
+const VIEW_POINTS_LOST = 'points_lost';
+const VIEW_BY_MISTAKES = 'by_mistakes';
+
+/** The owner's approved sentence (#831 comment 14254). */
+const POINTS_LOST_EXPLANATION = "Ranked by how many exam points you're likely losing in each " +
+    "subject: your error rate there times the subject's share of the exam. Subjects with " +
+    "few questions are estimated partly from your overall accuracy.";
+
+/** Said wherever Points lost has nothing to rank yet (#831 Wave 3). */
+const START_LOGGING_TEXT = 'Points lost needs your correct answers too. Start a new ' +
+    'session and log every question in it, right or wrong.';
+
+/** A figure as the card prints it: one decimal at most. */
+function formatPct(value) {
+    const r = Math.round((Number(value) || 0) * 10) / 10;
+    return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+
+/** A band as the blueprint states it, ``6–10%``, or ``8%`` (#64). */
+function formatBand(low, high) {
+    const lo = formatPct(low);
+    const hi = formatPct(high);
+    return lo === hi ? `${lo}%` : `${lo}–${hi}%`;
+}
+
+function plural(n, one, many) {
+    return `${n} ${n === 1 ? one : many}`;
+}
+
+/** ``2026-11-02`` as a date in the student's own format. */
+function formatDay(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    if (!m) return '';
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+        .toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'});
+}
+
+/**
+ * The Points lost scale: from 0 to the largest band top on the card, rounded
+ * up to a step, the same rule as bandAxisFor, so a lost band and the band it
+ * comes from share one axis.
+ */
+function pointsAxisFor(rows) {
+    return bandAxisFor(rows.map(r => ({exam_weight_high: r.high})));
+}
+
 /** The four quadrants, in reading order. ``key`` is the payload's. */
 const QUADRANTS = [
     {key: 'priority', cls: 'priority', icon: '🔴', title: 'Priority (Focus Here)'},
@@ -82,11 +115,10 @@ class WeightAnalysis {
         this.container = document.getElementById(containerId);
         this.api = api;
         this.data = null;
-        // #133 -- student preference: draw the efficiency score as a
-        // band instead of a single number. Default off, and off is not a
-        // degraded mode: the "Weight Sources" card carries the same
-        // provenance information either way.
-        this.showConfidenceBand = false;
+        /** The remembered view (#831 Wave 3); undefined until read, null
+         *  when the student has not chosen. */
+        this.viewPref = undefined;
+        this.pointsLostExpanded = false;
 
         if (!this.container) {
             console.error(`Container #${containerId} not found`);
@@ -182,12 +214,14 @@ class WeightAnalysis {
      * @param {object} scope - Optional {dimensionId, levelType} (#820):
      *     list one dimension's subjects at one level. Empty lists every
      *     weighted subject, which is what an exam without dimensions gets.
+     *     Also sessionKind (#998) and includeCorrect (#831, mistakes only
+     *     unless true).
      */
     async load(examContextId, scope = {}) {
         // Only the newest load may draw: two quick picker changes must not
         // let the slower, older answer land last.
         const seq = (this.loadSeq = (this.loadSeq || 0) + 1);
-        const scopeKey = `${scope.dimensionId ?? ''}|${scope.levelType ?? ''}`;
+        const scopeKey = `${scope.dimensionId ?? ''}|${scope.levelType ?? ''}|${scope.sessionKind ?? ''}|${scope.includeCorrect === true}`;
         if (scopeKey !== this.scopeKey) this.expandedQuadrants = new Set();
         this.scopeKey = scopeKey;
         this.scope = scope;
@@ -200,31 +234,29 @@ class WeightAnalysis {
         }
         
         try {
+            if (this.viewPref === undefined) {
+                try {
+                    const pref = await this.api.getWeightCardView();
+                    this.viewPref = (pref && pref.view) || null;
+                } catch (e) {
+                    // The card still opens, on the default rule.
+                    console.warn('[WeightAnalysis] Could not read the remembered view:', e);
+                    this.viewPref = null;
+                }
+            }
             console.log('[WeightAnalysis] Calling API.getSubjectExamWeightAnalysis...');
             
             const data = await this.api.getSubjectExamWeightAnalysis({
                 examContextId,
                 dimensionId: scope.dimensionId ?? null,
                 levelType: scope.levelType || null,
+                sessionKind: scope.sessionKind || 'all',
+                // #831: the card's Include correct answers switch.
+                includeCorrect: scope.includeCorrect === true,
             });
             if (seq !== this.loadSeq) return;
             
             console.log('[WeightAnalysis] Data received:', data);
-
-            // #133. A failure here must not cost the student the whole
-            // analysis, so the band simply stays off.
-            try {
-                const prefs = await this.api.getUserPreferences();
-                this.showConfidenceBand = !!(
-                    prefs && prefs.efficiency_show_confidence_band
-                );
-            } catch (prefError) {
-                console.warn(
-                    '[WeightAnalysis] Could not read the efficiency band ' +
-                    'preference; showing a single number.', prefError
-                );
-                this.showConfidenceBand = false;
-            }
 
             if (!data || typeof data !== 'object') {
                 console.error('[WeightAnalysis] Invalid data received:', data);
@@ -252,13 +284,93 @@ class WeightAnalysis {
      */
     render() {
         if (!this.data || !this.data.subjects || this.data.subjects.length === 0) {
+            this.markView(null);
             this.renderEmpty();
             return;
         }
 
+        const view = this.currentView();
+        this.markView(view);
         this.container.innerHTML = `
             <div class="weight-analysis-layout">
-                ${this.renderEfficiencyHeader()}
+                <div class="weight-view-switch" role="radiogroup" aria-label="Weight analysis view"
+                     data-testid="weight-view-switch">
+                    <label class="weight-view-option">
+                        <input type="radio" name="weightAnalysisView" value="${VIEW_POINTS_LOST}"
+                               data-testid="weight-view-points-lost"${view === VIEW_POINTS_LOST ? ' checked' : ''}>
+                        <span>Points lost</span>
+                    </label>
+                    <label class="weight-view-option">
+                        <input type="radio" name="weightAnalysisView" value="${VIEW_BY_MISTAKES}"
+                               data-testid="weight-view-by-mistakes"${view === VIEW_BY_MISTAKES ? ' checked' : ''}>
+                        <span>By mistakes</span>
+                    </label>
+                </div>
+                <div class="weight-view-body" data-testid="weight-view-body" data-view="${view}"></div>
+            </div>
+        `;
+        this.container.querySelectorAll('input[name="weightAnalysisView"]').forEach(input => {
+            input.addEventListener('change', () => {
+                if (input.checked) this.chooseView(input.value);
+            });
+        });
+
+        const body = this.container.querySelector('.weight-view-body');
+        if (view === VIEW_POINTS_LOST) {
+            this.renderPointsLost(body);
+        } else {
+            this.renderByMistakes();
+        }
+    }
+
+    /** The view to draw: the student's choice, else By mistakes until the
+     *  exam has a new (logged) session and Points lost after (#831). */
+    currentView() {
+        if (this.viewPref === VIEW_POINTS_LOST || this.viewPref === VIEW_BY_MISTAKES) {
+            return this.viewPref;
+        }
+        const basis = this.data && this.data.points_lost && this.data.points_lost.basis;
+        return basis && basis.logged_sessions_on_exam > 0 ? VIEW_POINTS_LOST : VIEW_BY_MISTAKES;
+    }
+
+    /**
+     * Name the view on the section, so its stylesheet can hide the Include
+     * correct answers switch under Points lost, which always counts both
+     * (#289, #174: no control over nothing). An attribute rather than the
+     * switch's own `hidden`, because the dashboard may mount the switch
+     * after this draws.
+     */
+    markView(view) {
+        const section = this.container && this.container.closest('.weight-analysis-section');
+        if (!section) return;
+        if (view) section.dataset.weightView = view;
+        else delete section.dataset.weightView;
+    }
+
+    /** Switch views and remember the choice. A failed save keeps the view
+     *  for this visit; the next visit opens on the last saved one. */
+    async chooseView(view) {
+        if (view !== VIEW_POINTS_LOST && view !== VIEW_BY_MISTAKES) return;
+        this.viewPref = view;
+        this.render();
+        const again = this.container.querySelector(`input[name="weightAnalysisView"][value="${view}"]`);
+        if (again) again.focus();
+        try {
+            await this.api.setWeightCardView(view);
+        } catch (e) {
+            console.warn('[WeightAnalysis] Could not remember the view:', e);
+        }
+    }
+
+    /** By mistakes: #146's statement, the quadrants and recommendations. */
+    renderByMistakes() {
+        const body = this.container.querySelector('.weight-view-body');
+        const basis = this.data.points_lost && this.data.points_lost.basis;
+        const hint = basis && !(basis.logged_sessions_on_exam > 0)
+            ? `<p class="weight-view-hint" data-testid="weight-start-logging"></p>` : '';
+        body.innerHTML = `
+                ${hint}
+                <div class="weight-statement" data-testid="weight-statement"></div>
 
                 <!-- Main Content Grid -->
                 <div class="weight-content-grid">
@@ -271,11 +383,235 @@ class WeightAnalysis {
                         <div id="recommendations"></div>
                     </div>
                 </div>
-            </div>
         `;
+        const hintEl = body.querySelector('.weight-view-hint');
+        if (hintEl) hintEl.textContent = START_LOGGING_TEXT;
 
+        this.renderStatement();
         this.renderQuadrantAnalysis();
         this.renderRecommendations();
+    }
+
+    /**
+     * Points lost (#831 Wave 3): the explanation, the basis line, the ranked
+     * list and "Biggest unknowns". With nothing logged in a new session
+     * there is nothing to rank, and the view says how to start instead.
+     */
+    renderPointsLost(body) {
+        const pl = this.data.points_lost || {};
+        const basis = pl.basis || {};
+        const explanation = document.createElement('p');
+        explanation.className = 'points-lost-explanation';
+        explanation.dataset.testid = 'points-lost-explanation';
+        explanation.textContent = POINTS_LOST_EXPLANATION;
+
+        if (!(basis.questions > 0)) {
+            const empty = document.createElement('div');
+            empty.className = 'empty-state points-lost-empty';
+            empty.dataset.testid = 'points-lost-empty';
+            const p = document.createElement('p');
+            p.textContent = START_LOGGING_TEXT;
+            empty.appendChild(p);
+            body.replaceChildren(explanation, empty);
+            return;
+        }
+
+        const basisLine = document.createElement('p');
+        basisLine.className = 'points-lost-basis';
+        basisLine.dataset.testid = 'points-lost-basis';
+        const since = formatDay(basis.since);
+        basisLine.textContent =
+            `Based on ${plural(basis.questions, 'question', 'questions')} you logged in ` +
+            `${plural(basis.sessions, 'new session', 'new sessions')}` +
+            (since ? ` since ${since}` : '') +
+            `; ${basis.correct} of ${basis.questions} right overall. ` +
+            'Older sessions, which recorded only mistakes, are not counted.';
+
+        const grid = document.createElement('div');
+        grid.className = 'weight-content-grid';
+        grid.innerHTML = `
+                    <div class="quadrant-panel points-lost-panel">
+                        <h3 class="subsection-title" data-tour-anchor="analytics-points-lost-list">Likely points lost, most first</h3>
+                        <div class="points-lost-list" data-testid="points-lost-list"></div>
+                    </div>
+                    <div class="recommendations-panel">
+                        <h3 class="subsection-title" data-tour-anchor="analytics-points-lost-unknowns">Biggest unknowns</h3>
+                        <div class="points-lost-unknowns" data-testid="points-lost-unknowns"></div>
+                    </div>`;
+        body.replaceChildren(explanation, basisLine, grid);
+        this.renderPointsLostList(grid.querySelector('.points-lost-list'));
+        this.renderBiggestUnknowns(grid.querySelector('.points-lost-unknowns'));
+    }
+
+    renderPointsLostList(container) {
+        const pl = this.data.points_lost || {};
+        const rows = pl.rows || [];
+        const unranked = pl.unranked || [];
+        const axis = pointsAxisFor(rows);
+        const axisStyle = axis
+            ? ` style="--axis-step: ${((axis.step / axis.max) * 100).toFixed(3)}%"` : '';
+        const open = this.pointsLostExpanded;
+        const shown = open ? rows : rows.slice(0, POINTS_LOST_LIMIT);
+
+        let html = `<div class="quadrant-list"${axisStyle}><ol class="quadrant-subjects points-lost-rows">`;
+        shown.forEach(row => { html += this.renderPointsLostRow(row, axis); });
+        html += '</ol>';
+        if (rows.length > POINTS_LOST_LIMIT) {
+            html += `<button type="button" class="btn btn-secondary btn-sm points-lost-more"
+                             data-testid="points-lost-more" aria-expanded="${open}">${
+                        open ? `Show top ${POINTS_LOST_LIMIT}` : `Show all ${rows.length}`}</button>`;
+        }
+        if (axis) html += this.renderBandScale(axis);
+        html += '</div>';
+        if (unranked.length) {
+            html += `<details class="points-lost-unranked" data-testid="points-lost-unranked">
+                        <summary>No published weight (${unranked.length})</summary>
+                        <p class="points-lost-note">Practiced subjects with no weight on the exam's outline, so
+                           there is nothing to rank them by.</p>
+                        <ul class="points-lost-unranked-list">${unranked.map(u => `
+                            <li data-testid="points-lost-unranked-${Number(u.subject_id)}"><span class="subject-name">${
+                                WimiEscape.html(u.name)}</span> <span class="points-lost-count">${
+                                Number(u.correct)} of ${Number(u.attempts)} right</span></li>`).join('')}
+                        </ul>
+                     </details>`;
+        }
+        container.innerHTML = html;
+
+        const more = container.querySelector('button.points-lost-more');
+        if (more) {
+            more.addEventListener('click', () => {
+                this.pointsLostExpanded = !this.pointsLostExpanded;
+                this.renderPointsLostList(container);
+                const again = container.querySelector('button.points-lost-more');
+                if (again) again.focus();
+            });
+        }
+    }
+
+    /**
+     * One ranked subject: its name, how many it got right or its label, a
+     * bar with the subject's band and the share of it likely lost on the
+     * card's shared scale, and both in words. The bar is decoration; the
+     * words say everything it does.
+     */
+    renderPointsLostRow(row, axis) {
+        const sid = Number(row.subject_id);
+        const low = Number(row.low) || 0;
+        const high = Number(row.high) || 0;
+        const lostLow = Number(row.lost_low) || 0;
+        const lostHigh = Number(row.lost_high) || 0;
+        let count;
+        if (row.status === 'not_practiced') {
+            count = '<span class="points-lost-label" data-label="not_practiced">Not yet practiced</span>';
+        } else {
+            count = `${Number(row.correct)} of ${Number(row.attempts)} right`;
+            if (row.status === 'few_questions') {
+                count += ' <span class="points-lost-label" data-label="few_questions">Few questions</span>';
+            }
+        }
+        let note = '';
+        if (row.status === 'not_practiced') {
+            note = '<p class="points-lost-note">Estimated from your overall accuracy.</p>';
+        } else if (row.status === 'few_questions') {
+            note = '<p class="points-lost-note">Estimated partly from your overall accuracy.</p>';
+        }
+        let bar = '';
+        if (axis) {
+            const pct = v => Math.min(100, (v / axis.max) * 100).toFixed(3);
+            bar = `
+                        <div class="band-track" aria-hidden="true">
+                            <span class="band-mark points-lost-worth${low === high ? ' is-point' : ''}"
+                                  style="--band-left: ${pct(low)}%; --band-width: ${(pct(high) - pct(low)).toFixed(3)}%"></span>
+                            <span class="lost-mark${lostLow === lostHigh ? ' is-point' : ''}"
+                                  style="--band-left: ${pct(lostLow)}%; --band-width: ${(pct(lostHigh) - pct(lostLow)).toFixed(3)}%"></span>
+                        </div>`;
+        }
+        return `
+                    <li class="band-row points-lost-row" data-testid="points-lost-row-${sid}"
+                        data-status="${WimiEscape.html(String(row.status))}">
+                        <div class="band-row-head">
+                            <span class="band-row-name"><span class="subject-name">${WimiEscape.html(row.name)}</span>${this.renderSourceMarker(row)}</span>
+                            <span class="band-row-count">${count}</span>
+                        </div>${bar}
+                        <div class="subject-stats">
+                            <span class="points-lost-stat"><span class="lost-swatch" aria-hidden="true"></span>Likely losing ${formatBand(lostLow, lostHigh)} of the exam</span>
+                            <span class="band-stat-exam"><span class="band-swatch" aria-hidden="true"></span>worth ${formatBand(low, high)}</span>
+                        </div>${note}
+                    </li>
+                `;
+    }
+
+    /**
+     * "Biggest unknowns" (owner, #831, after comment 14378): the heaviest
+     * subjects with too few questions to judge, not yet practiced or with
+     * few questions, by weight band, as where to practice next. The
+     * database layer chooses them (``biggest_unknowns``); this only draws
+     * them. They repeat nothing from the ranked list's order, and a subject
+     * with no published weight is never among them.
+     */
+    renderBiggestUnknowns(container) {
+        const pl = this.data.points_lost || {};
+        const picks = pl.unknowns || [];
+        const few = Number(pl.few_below) || 5;
+        const lead = document.createElement('p');
+        lead.className = 'points-lost-note';
+        if (!picks.length) {
+            const empty = document.createElement('p');
+            empty.className = 'empty-message';
+            empty.dataset.testid = 'points-lost-unknowns-empty';
+            empty.textContent = `Every weighted subject here has at least ${few} ` +
+                'questions logged, enough for the list to judge it.';
+            container.replaceChildren(empty);
+            return;
+        }
+        lead.textContent = `The heaviest subjects with under ${few} questions logged, ` +
+            'too few to judge. Practice these next.';
+        const list = document.createElement('ol');
+        list.className = 'recommendations-list';
+        list.innerHTML = picks.map(r => {
+            const n = Number(r.attempts) || 0;
+            const message = r.status === 'not_practiced'
+                ? `Not yet practiced, worth ${formatBand(r.low, r.high)} of the exam`
+                : `Only ${plural(n, 'question', 'questions')} (${Number(r.correct) || 0} right), ` +
+                  `worth ${formatBand(r.low, r.high)} of the exam`;
+            return `
+                <li class="recommendation-item increase" data-testid="points-lost-unknown-${Number(r.subject_id)}"
+                    data-status="${r.status === 'not_practiced' ? 'not_practiced' : 'few_questions'}">
+                    <span class="rec-icon" aria-hidden="true">↑</span>
+                    <div class="rec-content">
+                        <div class="rec-subject">${WimiEscape.html(r.name)}</div>
+                        <div class="rec-message">${message}</div>
+                    </div>
+                </li>`;
+        }).join('');
+        container.replaceChildren(lead, list);
+    }
+
+    /**
+     * Where the mistakes sit against the exam's weights (#146, option d).
+     *
+     * One paragraph per sentence the database layer wrote, set as text and
+     * never as markup, because sentences carry subject names the student
+     * typed. A payload without a statement removes the container rather
+     * than leaving an empty box in the grid (#60's empty-boxes mistake).
+     */
+    renderStatement() {
+        const box = this.container.querySelector('.weight-statement');
+        if (!box) return;
+        const statement = this.data && this.data.weight_statement;
+        const sentences = (statement && Array.isArray(statement.sentences))
+            ? statement.sentences.filter(s => typeof s === 'string' && s) : [];
+        if (!sentences.length) {
+            box.remove();
+            return;
+        }
+        if (statement.kind) box.dataset.kind = statement.kind;
+        box.replaceChildren(...sentences.map(text => {
+            const p = document.createElement('p');
+            p.className = 'weight-statement-sentence';
+            p.textContent = text;
+            return p;
+        }));
     }
 
     /**
@@ -472,129 +808,6 @@ class WeightAnalysis {
 
         // Limit to top 5 recommendations
         return recommendations.slice(0, 5);
-    }
-
-    /**
-     * The score header, or nothing at all (#146).
-     *
-     * One early return rather than four scattered guards, so the
-     * disabled state is a single readable fact and the markup it would
-     * draw stays beside it for when the discussion happens.
-     *
-     * **Nothing is left behind when it returns ''.** No empty
-     * `.efficiency-header`, no placeholder, no greyed-out number -- the
-     * `.weight-analysis-layout` grid would space an empty child, which is
-     * the same mistake #60's proposal panel made with a `gap` over two
-     * empty boxes. A disabled feature occupies no pixels.
-     *
-     * @returns {string} HTML for the score header, or '' while disabled.
-     */
-    renderEfficiencyHeader() {
-        if (!EFFICIENCY_SCORE_ENABLED) {
-            return '';
-        }
-        return `
-                <!-- Efficiency Score Header -->
-                <div class="efficiency-header">
-                    <div class="efficiency-score-display">
-                        <span class="efficiency-label">EFFICIENCY SCORE${this.renderEfficiencyInfoIcon()}</span>
-                        <span class="efficiency-value ${this.getScoreClass(this.data.efficiency_score)}"
-                              data-testid="efficiency-score-value">
-                            ${this.renderEfficiencyValue()}
-                        </span>
-                        <span class="efficiency-rating">${this.data.efficiency_rating}</span>
-                        ${this.renderEfficiencyBandNote()}
-                    </div>
-                </div>
-        `;
-    }
-
-    /**
-     * The score, as one number or as a band (#133).
-     *
-     * Reached only when ``EFFICIENCY_SCORE_ENABLED`` (#146). Kept rather
-     * than deleted: it is the other half of the flag.
-     *
-     * Provenance is not part of the score's arithmetic in either
-     * direction -- Stage 9's confidence multiplier scaled a *penalty*,
-     * so a weight WIMI could not vouch for produced a higher score, and
-     * it was deleted. What remains is a presentation choice the student
-     * owns: one number, or the range the unverified weight mass allows.
-     * Both describe the same score.
-     *
-     * @returns {string} e.g. ``76/100`` or ``69-83/100``.
-     */
-    renderEfficiencyValue() {
-        const score = Math.round(this.data.efficiency_score);
-        const band = this.data.efficiency_band;
-        if (!this.showConfidenceBand || !band || !(band.half_width > 0)) {
-            return `${score}/100`;
-        }
-        // En dash, not a hyphen: the low bound can be a bare number and
-        // "69-83" reads as a subtraction at 2.6rem.
-        return `${Math.round(band.low)}\u2013${Math.round(band.high)}/100`;
-    }
-
-    /**
-     * One line saying where the band's width came from (#133).
-     *
-     * Only rendered with the band, because without it the sentence has
-     * nothing to explain. The number it quotes is the share of the
-     * exam's weight whose source is anything other than the published
-     * blueprint.
-     *
-     * @returns {string} HTML, or '' when the band is not shown.
-     */
-    renderEfficiencyBandNote() {
-        const band = this.data.efficiency_band;
-        if (!this.showConfidenceBand || !band || !(band.half_width > 0)) {
-            return '';
-        }
-        const pct = Math.round(band.unverified_weight_pct);
-        return (
-            `<span class="efficiency-band-note" ` +
-            `data-testid="efficiency-band-note">` +
-            `Weights covering about ${pct}% of this exam were typed or ` +
-            `derived rather than taken from a blueprint, so the score is ` +
-            `shown as a range.</span>`
-        );
-    }
-
-    /**
-     * The card's info affordance, mirroring the sunburst's (#6, #133).
-     *
-     * Same shape as ``analytics_dashboard.html``'s non-additive-arcs
-     * tooltip: markup text rather than a CSS ``::after`` so it is
-     * readable, and ``tabindex`` so it is reachable without a pointer.
-     * The short form lives here; the full explanation is at the setting.
-     *
-     * @returns {string} HTML for the icon and its tooltip.
-     */
-    renderEfficiencyInfoIcon() {
-        const text = this.showConfidenceBand
-            ? 'The range widens with how much of this exam\'s weight was '
-              + 'typed or derived rather than taken from the official '
-              + 'blueprint. The score is the same either way.'
-            : 'Some subject weights come from the official blueprint and '
-              + 'others were typed or derived. The score treats them '
-              + 'alike. Settings \u2192 Dashboard & Analytics can show it '
-              + 'as a range instead.';
-        return (
-            `<span class="efficiency-info-icon" tabindex="0" ` +
-            `data-testid="efficiency-confidence-info" ` +
-            `aria-label="${text}">i<span class="efficiency-info-tooltip" ` +
-            `data-testid="efficiency-confidence-tooltip">${text}</span></span>`
-        );
-    }
-
-    /**
-     * Get CSS class for efficiency score
-     */
-    getScoreClass(score) {
-        if (score >= 85) return 'score-excellent';
-        if (score >= 70) return 'score-good';
-        if (score >= 50) return 'score-fair';
-        return 'score-poor';
     }
 
     /**

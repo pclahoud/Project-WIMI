@@ -21,7 +21,10 @@ broken code. It cost:
   multi-parent subject silently took its canonical parent.
 
 Four rules were live; three were already dead. None of it was reachable by any
-test, because on the pinned stack (Chromium 130) the behaviour is correct.
+test, because on the then-pinned stack (Chromium 130) the behaviour is correct.
+WIMI moved to Chromium 140 in #993 (2026-11-12); whether 140 re-invalidates
+``:empty`` correctly has not been established, and this gate does not need it
+to be.
 
 The replacement
 ---------------
@@ -173,7 +176,7 @@ def main() -> int:
         "\nQtWebEngine 6.10 / Chromium 134 does not re-invalidate `:empty`: an\n"
         "element that gains its first child keeps the style it had while empty\n"
         "and renders at ZERO PIXELS, with no error. It cost #134 and #136, and\n"
-        "no test caught either because the pinned engine behaves correctly.\n"
+        "no test caught either because the then-pinned engine behaved correctly.\n"
         "\n"
         "Use `:not(:has(*))`, which invalidates correctly on both engines.\n"
         "\n"

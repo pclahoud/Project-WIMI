@@ -48,4 +48,14 @@
         return api._callBridge('updateTagDescription', tagId, description || '');
     };
 
+    /** Rename a type or a group (#1142). Rejects with the refusal's sentence. */
+    api.renameTag = async function(tagId, newName) {
+        return api._callBridge('renameTag', tagId, newName || '');
+    };
+
+    /** {exam_count, entry_count}: where a rename of `tagId` would show. */
+    api.getTagRenameImpact = async function(tagId) {
+        return api._callBridge('getTagRenameImpact', tagId);
+    };
+
 })(window._wimiApi);

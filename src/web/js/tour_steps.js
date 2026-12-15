@@ -37,7 +37,7 @@
  * `(window.WIMI_TOUR_STEPS || {})[page] || []`, and an empty array drawn as a tour is the
  * two-empty-boxes-and-a-gap mistake in another file.
  *
- * 117 step(s) across 9 page(s).
+ * 123 step(s) across 9 page(s).
  */
 window.WIMI_TOUR_STEPS = {
   "dashboard": [
@@ -165,7 +165,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "exam-wizard",
       "anchor": "template-card",
-      "text": "A template brings the exam's axes and the names of its tree levels, and no subjects at all. Whichever you pick, your new exam starts with an empty subject tree that you fill yourself, and keeps the template's level names: nothing in WIMI renames a level afterwards.",
+      "text": "A template brings the exam's axes and the names of its tree levels, and no subjects at all. Whichever you pick, your new exam starts with an empty subject tree that you fill yourself. The level names are a starting point: the Subject Hierarchy step, now or later from the exam's Edit button, renames them.",
       "chapter": "the_first_hour",
       "chapter_title": "Your first hour",
       "section": "Step 3. Put at least one subject in it",
@@ -174,7 +174,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "exam-wizard",
       "anchor": "wizard-step1-type-multi",
-      "text": "Several axes describe the same pool of questions from different angles rather than dividing it between them, so each axis's weights run to about a hundred per cent on its own. WIMI never adds them together, and there is no combined figure anywhere in the app.",
+      "text": "Several axes describe the same pool of questions from different angles rather than dividing it between them, so each axis's weights run to about a hundred percent on its own. WIMI never adds them together, and there is no combined figure anywhere in the app.",
       "chapter": "dimensions",
       "chapter_title": "Dimensions, and questions with several axes",
       "section": "The axes overlap, and that is the point",
@@ -320,7 +320,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "tree-editor",
       "anchor": "tree-weight-anchor",
-      "text": "The box shows whether this value is anchored now, and Apply leaves it the way the box says. Anchored, Rebalance siblings never moves it; unticked, it joins the share a rebalance may divide. Applying a value never changes any other sibling.",
+      "text": "The box shows whether this value is anchored now, and Apply leaves it the way the box says. Anchored, Rebalance siblings never moves it; unchecked, it joins the share a rebalance may divide. Applying a value never changes any other sibling.",
       "chapter": "weights",
       "chapter_title": "Weights: what a percentage means here",
       "section": "The Anchor box",
@@ -329,11 +329,11 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "tree-editor",
       "anchor": "tree-weight-confidence",
-      "text": "This colour says where the weight came from, not how you are doing. Green is official, yellow derived from official, and orange everything else, including every imported weight. No count, chart or analysis in WIMI treats the three differently.",
+      "text": "This color says where the weight came from, not how you are doing. Green is official, yellow derived from official, and orange everything else, including every imported weight. No count, chart or analysis in WIMI treats the three differently.",
       "chapter": "weights",
       "chapter_title": "Weights: what a percentage means here",
-      "section": "The coloured badge in the weight panel",
-      "link": "help_weights.html#the-coloured-badge-in-the-weight-panel"
+      "section": "The colored badge in the weight panel",
+      "link": "help_weights.html#the-colored-badge-in-the-weight-panel"
     },
     {
       "page": "tree-editor",
@@ -410,7 +410,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "tree-editor",
       "anchor": "tree-delete-promote",
-      "text": "Ticked, these children move to the top level instead of being archived with their parent. Restoring the parent later does not file them back underneath: moving them was your choice, and restore leaves it alone.",
+      "text": "Checked, these children move to the top level instead of being archived with their parent. Restoring the parent later does not file them back underneath: moving them was your choice, and restore leaves it alone.",
       "chapter": "archive_and_restore",
       "chapter_title": "Archiving a subject, and getting it back",
       "section": "Keeping the children",
@@ -456,15 +456,6 @@ window.WIMI_TOUR_STEPS = {
     },
     {
       "page": "session-setup",
-      "anchor": "session-questions-incorrect",
-      "text": "This decides how many entry slots the next screen gives you, and the form counts \"Entry 3 of 12\" against it. If you miscounted, + Add Entries in the form's header asks for more.",
-      "chapter": "logging_a_mistake",
-      "chapter_title": "Logging a mistake",
-      "section": "What this screen is",
-      "link": "help_logging_a_mistake.html#what-this-screen-is"
-    },
-    {
-      "page": "session-setup",
       "anchor": "session-card-continue",
       "text": "A session you left unfinished is not lost: reopening it takes you to its first unfinished entry rather than to the first one, so a half-written block is picked up where you stopped.",
       "chapter": "logging_a_mistake",
@@ -474,12 +465,21 @@ window.WIMI_TOUR_STEPS = {
     },
     {
       "page": "session-setup",
+      "anchor": "session-card-counted",
+      "text": "A session that logs every question counts these from its entries, right and wrong, drafts included, so they change as you log and as you delete an entry. Nothing here was typed; Edit has no numbers to change.",
+      "chapter": "logging_a_mistake",
+      "chapter_title": "Logging a mistake",
+      "section": "What a card counts",
+      "link": "help_logging_a_mistake.html#what-a-card-counts"
+    },
+    {
+      "page": "session-setup",
       "anchor": "session-card-logged",
       "text": "Logged counts an entry once it is finished, not when its slot is first saved as a draft, so a block with a slot written for every mistake can still read 7/10. A session set up with 0 incorrect has nothing to log and reads Complete straight away.",
       "chapter": "logging_a_mistake",
       "chapter_title": "Logging a mistake",
-      "section": "What Logged counts",
-      "link": "help_logging_a_mistake.html#what-logged-counts"
+      "section": "What a card counts",
+      "link": "help_logging_a_mistake.html#what-a-card-counts"
     },
     {
       "page": "session-setup",
@@ -493,7 +493,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "session-setup",
       "anchor": "session-card-export-ids",
-      "text": "Export IDs collects the Question ID / Reference you typed on each of this session's entries, so you can paste them into a question bank to redo them. An entry with none is skipped, and WIMI tells you how many were.",
+      "text": "Export IDs collects the Question ID / Reference you typed on this session's entries, so you can paste them into a question bank to redo them. It starts on Mistakes only; All questions adds the ones you got right. An entry with none is skipped, and WIMI tells you how many were.",
       "chapter": "logging_a_mistake",
       "chapter_title": "Logging a mistake",
       "section": "Export IDs",
@@ -501,17 +501,17 @@ window.WIMI_TOUR_STEPS = {
     },
     {
       "page": "session-setup",
-      "anchor": "session-edit-incorrect",
-      "text": "Lowering this below the number of entries already logged does not hide the extra ones. WIMI asks you to tick that many, and Confirm Removal deletes them for good before the session is saved.",
+      "anchor": "session-edit-entries",
+      "text": "Delete on a row asks once, in the row, and then removes that entry for good. This list is the only way to delete an entry from a session: no number in Edit ever deletes one.",
       "chapter": "logging_a_mistake",
       "chapter_title": "Logging a mistake",
-      "section": "Changing a session's numbers",
-      "link": "help_logging_a_mistake.html#changing-a-session-s-numbers"
+      "section": "Editing a session, and deleting an entry",
+      "link": "help_logging_a_mistake.html#editing-a-session-and-deleting-an-entry"
     },
     {
       "page": "session-setup",
       "anchor": "session-card-delete",
-      "text": "Delete removes the session and every entry in it, drafts included, and there is no undo. A note or image first added on one of those entries goes too, from every other entry that reuses it.",
+      "text": "Delete removes the session and every entry in it, drafts included, and there is no undo. A note another entry also uses stays on that entry; an image first added on one of these entries goes from every entry using it.",
       "chapter": "logging_a_mistake",
       "chapter_title": "Logging a mistake",
       "section": "Deleting a session",
@@ -566,12 +566,39 @@ window.WIMI_TOUR_STEPS = {
     },
     {
       "page": "entry-form",
+      "anchor": "entry-form-result",
+      "text": "Result says whether you got this question right. Correct makes the primary subject the only required field, and the answers and written fields become optional. A new question starts as Incorrect.",
+      "chapter": "logging_a_mistake",
+      "chapter_title": "Logging a mistake",
+      "section": "A question you got right",
+      "link": "help_logging_a_mistake.html#a-question-you-got-right"
+    },
+    {
+      "page": "entry-form",
+      "anchor": "entry-form-got-it-right-button",
+      "text": "Got it right saves this question as one you got right, with the subject you picked and any Question ID, difficulty or time, and opens the next empty slot. Ctrl+Shift+G does the same from anywhere, the written fields included.",
+      "chapter": "logging_a_mistake",
+      "chapter_title": "Logging a mistake",
+      "section": "A question you got right",
+      "link": "help_logging_a_mistake.html#a-question-you-got-right"
+    },
+    {
+      "page": "entry-form",
+      "anchor": "entry-form-finish-session-button",
+      "text": "A session that logs every question is finished only here. It is refused while any entry is still a draft, and opens the first one. If every question you logged is a mistake, WIMI asks whether you got the rest right first.",
+      "chapter": "logging_a_mistake",
+      "chapter_title": "Logging a mistake",
+      "section": "Finishing a session",
+      "link": "help_logging_a_mistake.html#finishing-a-session"
+    },
+    {
+      "page": "entry-form",
       "anchor": "entry-form-add-entries-button",
       "text": "+ Add Entries raises this session's Questions Incorrect by the number you give and reopens a finished session, and Logged on the session card counts against the new figure. Leaving the extra slots empty does not take it back; Edit on the session card lowers it.",
       "chapter": "logging_a_mistake",
       "chapter_title": "Logging a mistake",
-      "section": "Adding entries",
-      "link": "help_logging_a_mistake.html#adding-entries"
+      "section": "Adding entries to an older session",
+      "link": "help_logging_a_mistake.html#adding-entries-to-an-older-session"
     },
     {
       "page": "entry-form",
@@ -585,7 +612,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "entry-form",
       "anchor": "entry-form-media-attach-existing-button",
-      "text": "+ Add existing lists only images whose own subjects include one of this entry's primary subjects: secondary subjects, parents and children do not count. For any other image, including one from another exam, use Browse Existing Images, which searches all your images by file name.",
+      "text": "+ Add existing lists only images whose own subjects include one of this entry's primary subjects: secondary subjects, parents and children do not count. For any other image, including one from another exam, use Browse Existing Images, which searches all your images by file name or caption.",
       "chapter": "logging_a_mistake",
       "chapter_title": "Logging a mistake",
       "section": "Reusing an image",
@@ -684,7 +711,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "entry-form",
       "anchor": "entry-form-question-bank-button",
-      "text": "The named buttons in the pane's toolbar are your own question banks, one for every bank you have given a web address, most recently opened first. A bank gets its address in Settings, Question Banks, never at session setup.",
+      "text": "The named buttons in the pane's toolbar are your own question banks: while you are logging a session, the banks listed on that session's exam, most recently opened first. A bank gets its address in Settings, Question Banks, or when you add it at session setup.",
       "chapter": "question_bank_pane",
       "chapter_title": "Your question bank beside the form",
       "section": "The shortcut buttons",
@@ -711,7 +738,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "entry-form",
       "anchor": "entry-form-question-bank-button",
-      "text": "WIMI never reads the page in the pane. Nothing from a question or its explanation is copied into an entry, so what ends up in your entries is only what you typed.",
+      "text": "WIMI, your assistant, reads or clicks in the pane only if you let it, with switches in Settings, WIMI that are off until you turn them on. Otherwise the only text that leaves it is text you select and send to WIMI yourself.",
       "chapter": "question_bank_pane",
       "chapter_title": "Your question bank beside the form",
       "section": "What the pane does not do",
@@ -740,7 +767,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "entry-browser",
       "anchor": "browser-drafts-toggle",
-      "text": "An unfinished entry sits in this list beside the finished ones, and no setting hides it. You got the question wrong, so the mistake counts everywhere in WIMI except a weekly goal.",
+      "text": "An unfinished entry sits in this list beside the finished ones, and no setting hides it. A draft mistake is still a question you got wrong, so it counts everywhere in WIMI except a weekly goal.",
       "chapter": "goals_and_drafts",
       "chapter_title": "Goals, and why drafts do not count toward them",
       "section": "Drafts count everywhere else",
@@ -758,7 +785,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "entry-browser",
       "anchor": "browser-search-input",
-      "text": "Search is literal: what you type has to appear as a run of characters, with no fuzzy matching and no \"did you mean\". A bare word searches your reflection, your explanation, both answers and your subject names at once.",
+      "text": "Search is literal: what you type has to appear as a run of characters, with no fuzzy matching and no \"did you mean\". A bare word searches your reflection, your explanation, both answers, your subject names and your images' captions at once.",
       "chapter": "finding_an_entry",
       "chapter_title": "Finding an entry again",
       "section": "The search box",
@@ -776,7 +803,16 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "entry-browser",
       "anchor": "browser-subject-apply",
-      "text": "Each filter panel does nothing until you press its Apply button. Ticking boxes and closing the panel changes nothing, which is deliberate, because the subject tree is something you click around in before you have decided.",
+      "text": "Each filter panel does nothing until you press its Apply button. Checking boxes and closing the panel changes nothing, which is deliberate, because the subject tree is something you click around in before you have decided.",
+      "chapter": "finding_an_entry",
+      "chapter_title": "Finding an entry again",
+      "section": "The filters",
+      "link": "help_finding_an_entry.html#the-filters"
+    },
+    {
+      "page": "entry-browser",
+      "anchor": "browser-filter-result",
+      "text": "Result starts on Mistakes and remembers your last choice. All adds the questions you logged as answered correctly; Correct shows only those. A link from an analytics card sets it to match what the card counted.",
       "chapter": "finding_an_entry",
       "chapter_title": "Finding an entry again",
       "section": "The filters",
@@ -785,7 +821,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "entry-browser",
       "anchor": "browser-filter-tags",
-      "text": "Ticking several error types finds entries carrying any one of them, not only entries carrying all of them, so a second tick widens the list rather than narrowing it.",
+      "text": "Checking several error types finds entries carrying any one of them, not only entries carrying all of them, so checking a second widens the list rather than narrowing it.",
       "chapter": "finding_an_entry",
       "chapter_title": "Finding an entry again",
       "section": "Tags",
@@ -859,11 +895,11 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "analytics",
       "anchor": "analytics-sunburst-centre",
-      "text": "The centre is a count of your entries and each arc counts the entries rolling up through one branch, so the arcs add up to more than the centre whenever a subject sits under several parents. Eleven entries can correctly draw arcs of 5, 6 and 3.",
+      "text": "The center is a count of your entries and each arc counts the entries rolling up through one branch, so the arcs add up to more than the center whenever a subject sits under several parents. Eleven entries can correctly draw arcs of 5, 6 and 3.",
       "chapter": "two_screens_one_subject",
       "chapter_title": "Why two screens can disagree about one subject",
-      "section": "The sunburst's centre and its rings do not match either",
-      "link": "help_two_screens_one_subject.html#the-sunburst-s-centre-and-its-rings-do-not-match-either"
+      "section": "The sunburst's center and its rings do not match either",
+      "link": "help_two_screens_one_subject.html#the-sunburst-s-center-and-its-rings-do-not-match-either"
     },
     {
       "page": "analytics",
@@ -922,11 +958,11 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "analytics",
       "anchor": "analytics-cross-dim-legend",
-      "text": "Colours run from none to the most mistakes in any cell on screen, so the reddest cell is the worst one here, not a fixed amount, and drilling down recolours everything. A grey cell, marked Insufficient data in this key, has no entries at all; no figure is being held back.",
+      "text": "Colors run from none to the most mistakes in any cell on screen, so the reddest cell is the worst one here, not a fixed amount, and drilling down recolors everything. A gray cell, marked Insufficient data in this key, has no entries at all; no figure is being held back.",
       "chapter": "reading_the_analytics",
       "chapter_title": "Reading the analytics dashboard",
-      "section": "The colours",
-      "link": "help_reading_the_analytics.html#the-colours"
+      "section": "The colors",
+      "link": "help_reading_the_analytics.html#the-colors"
     },
     {
       "page": "analytics",
@@ -949,11 +985,29 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "analytics",
       "anchor": "analytics-source-trend",
-      "text": "Trend compares how many entries you logged from a bank per month, recently against earlier, over about six months, by the day you typed them. It is a count, not a rate: practising less from a bank reads as Better just as surely as missing less, and practising more reads as Worse.",
+      "text": "Trend compares how many entries you logged from a bank per month, recently against earlier, over about six months, by the day you typed them. It is a count, not a rate: practicing less from a bank reads as Better just as surely as missing less, and practicing more reads as Worse.",
       "chapter": "reading_the_analytics",
       "chapter_title": "Reading the analytics dashboard",
       "section": "Question banks compared",
       "link": "help_reading_the_analytics.html#question-banks-compared"
+    },
+    {
+      "page": "analytics",
+      "anchor": "analytics-points-lost-list",
+      "text": "Points lost ranks your weighted subjects by how much of the exam you are likely losing in each: your error rate there times its published weight, shown as a band. It reads only new sessions, where you log right answers too.",
+      "chapter": "reading_the_analytics",
+      "chapter_title": "Reading the analytics dashboard",
+      "section": "Points lost",
+      "link": "help_reading_the_analytics.html#points-lost"
+    },
+    {
+      "page": "analytics",
+      "anchor": "analytics-points-lost-unknowns",
+      "text": "Biggest unknowns names up to three heavy subjects with too few questions to judge, heaviest first. They are where to practice next, because how you would do there is still a guess.",
+      "chapter": "reading_the_analytics",
+      "chapter_title": "Reading the analytics dashboard",
+      "section": "Points lost",
+      "link": "help_reading_the_analytics.html#points-lost"
     },
     {
       "page": "analytics",
@@ -1014,7 +1068,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "calendar",
       "anchor": "cal-legend",
-      "text": "One colour per exam. Give an exam its own colour in its wizard, or let the calendar choose one of four from your theme. Plans with no exam are grey.",
+      "text": "One color per exam. Give an exam its own color in its wizard, or let the calendar choose one of four from your theme. Plans with no exam are gray.",
       "chapter": "planning_sessions",
       "chapter_title": "Planning sessions on the calendar",
       "section": "When a day passes",
@@ -1025,7 +1079,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "settings",
       "anchor": "settings-question-banks",
-      "text": "This panel is the only place a question bank's web address lives. The Add Question Source dialog at session setup never asks for one, so a source you made there has no address until you type it here.",
+      "text": "Every question bank has a row here. Type a web address, click away, and it is saved at once; the address is what earns the bank a shortcut in the browser pane. The exams under each row are the exams it is listed on.",
       "chapter": "question_bank_pane",
       "chapter_title": "Your question bank beside the form",
       "section": "Giving a question bank an address",
@@ -1043,7 +1097,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "settings",
       "anchor": "settings-sync-enable",
-      "text": "Ticking this links the profile to a folder there and then, without Save, and copies nothing into it yet. Nothing syncs by itself afterwards: your profile reaches the folder only when you press Send this device's copy, and the link belongs to this computer, not to the profile.",
+      "text": "Checking this links the profile to a folder there and then, without Save, and copies nothing into it yet. Nothing syncs by itself afterwards: your profile reaches the folder only when you press Send this device's copy, and the link belongs to this computer, not to the profile.",
       "chapter": "folder_sync",
       "chapter_title": "Keeping one profile on two computers",
       "section": "Setting it up",
@@ -1070,11 +1124,11 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "settings",
       "anchor": "settings-appearance-primary-color-picker",
-      "text": "Choose the theme first and the colour second, because picking a theme overwrites both of your colours with its own pair. Your colour then wins over the theme on every page, until you change theme again.",
+      "text": "Choose the theme first and the color second, because picking a theme overwrites both of your colors with its own pair. Your color then wins over the theme on every page, until you change theme again.",
       "chapter": "settings",
       "chapter_title": "Settings, and what each one changes",
-      "section": "Your two colours",
-      "link": "help_settings.html#your-two-colours"
+      "section": "Your two colors",
+      "link": "help_settings.html#your-two-colors"
     },
     {
       "page": "settings",
@@ -1088,7 +1142,7 @@ window.WIMI_TOUR_STEPS = {
     {
       "page": "settings",
       "anchor": "settings-mcp-server-enabled",
-      "text": "This switch and the port belong to this computer, not to your profile, so a profile exported or synced to another computer does not turn the server on there. Ticking it starts the server when you press Save, and WIMI starts it again each time it opens while the box stays ticked.",
+      "text": "This switch and the port belong to this computer, not to your profile, so a profile exported or synced to another computer does not turn the server on there. Checking it starts the server when you press Save, and WIMI starts it again each time it opens while the box stays checked.",
       "chapter": "settings",
       "chapter_title": "Settings, and what each one changes",
       "section": "MCP Server",

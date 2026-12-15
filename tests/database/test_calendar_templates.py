@@ -65,7 +65,7 @@ def test_exam_less_templates_are_unique_among_themselves(db, exam):
     ({"name": "  "}, "needs a name"),
     ({"name": "x", "default_start_time": "8:30"}, "HH:MM"),
     ({"name": "x", "default_duration_minutes": 2000}, "between 1 and 1440"),
-    ({"name": "x", "default_questions": 0}, "above zero"),
+    ({"name": "x", "default_questions": 0}, "between 1 and 1000"),
     ({"name": "x", "exam_context_id": 555}, "not one of this profile's exams"),
 ])
 def test_refusals_are_sentences(db, kwargs, fragment):

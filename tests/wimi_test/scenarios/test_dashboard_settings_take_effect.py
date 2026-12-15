@@ -4,7 +4,7 @@ Six controls in Settings -> Dashboard & Analytics were stored and read by
 nothing. By decision on #504:
 
 * the four ``show_*`` boxes are **master switches**, each hiding a fixed group
-  of charts for every exam, and the per-exam Chart Visibility ticks can hide
+  of charts for every exam, and the per-exam Chart Visibility checkboxes can hide
   a chart as well -- neither can show what the other hides;
 * ``analytics_detail_level`` is Summary / Detailed / Advanced over the same
   charts;
@@ -23,6 +23,7 @@ import json
 
 import pytest
 
+from _helpers.analytics_ready import goto_analytics
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
@@ -82,7 +83,7 @@ def _seed(db, entries: int = 2):
 
 def _open(page: WimiPage, exam_id: int) -> None:
     page.eval_js("window.__wimiPrevDoc = true")
-    page.goto("analytics", query={"exam": exam_id})
+    goto_analytics(page, query={"exam": exam_id})
     assert _poll(page, "typeof window.__wimiPrevDoc === 'undefined'", True) is True
     assert _poll(page, READY, True) is True, "the analytics dashboard never finished loading"
 

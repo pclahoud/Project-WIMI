@@ -121,7 +121,7 @@ def test_apply_pending_resets_both_and_stamps_the_ledger(fresh_conn):
 def test_the_reset_is_unconditional_including_a_deliberate_choice(fresh_conn):
     """The decision, pinned so nobody "improves" it into a conditional.
 
-    A student who picked Summary, or who ticked the break box, is reset too.
+    A student who picked Summary, or who checked the break box, is reset too.
     That is deliberate: there is no ``updated_at`` on this table, so a
     deliberate ``'detailed'`` cannot be distinguished from an untouched one, and
     a reset that fired only on the old defaults would leave the outcome

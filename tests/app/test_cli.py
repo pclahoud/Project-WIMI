@@ -237,7 +237,10 @@ def test_the_runtime_hook_is_what_marks_a_test_build():
 def test_only_the_test_variant_of_each_spec_includes_the_hook(spec):
     """One spec, two variants: the hook must be conditional on TEST_BUILD alone.
 
-    #144's invariant, and still exactly that. The assertion is now by
+    #144's invariant, and still exactly that. (2026-11-15, #1007 Wave 3: the
+    relations flag below is retired and the specs no longer read it, so the
+    loop over its two values now shows that a stale setting changes nothing.)
+    The assertion is now by
     **execution** rather than by the text of one line, because #60 added a
     second, orthogonal flag (``WIMI_BUILD_RELATIONS``) and ``runtime_hooks`` is
     therefore built by appending rather than by a single conditional

@@ -16,9 +16,9 @@ next one along. Two edges of that walk were wrong before #82:
 * **Unknown vocabulary.** ``except ValueError: pass`` fell through to the
   literal ``'System'`` default at the ``create_subject_node`` call. A
   parent whose ``level_type`` is not in ``hierarchy_level_definitions`` —
-  an imported outline carrying ``Section / Domain / Skill``, or a level
-  renamed through ``update_hierarchy_level`` without back-filling
-  ``subject_nodes.level_type`` — put a child of ``Domain`` at
+  an imported outline carrying ``Section / Domain / Skill`` (a renamed
+  level stopped being a route here with #449, which moves the subjects
+  with the rename) — put a child of ``Domain`` at
   ``'System'``, silently substituting the app's vocabulary for the
   user's. Per the decision on #82 (comment #1065) the honest answer is to
   *repeat* the parent's level: there is no derivable "one below Domain".
@@ -41,6 +41,7 @@ import pytest
 
 from app.bridge import DatabaseBridge
 from database.master_db import MasterDatabase
+from database.proposal_ops_content import register_all
 from database.user_db import UserDatabase
 
 
@@ -101,7 +102,8 @@ def _parent(user_db: UserDatabase, exam, level_type: str) -> int:
     ).id
 
 
-@pytest.fixture(params=['createSubjectNode', 'createSubjectNodeWithWeight'])
+@pytest.fixture(params=['createSubjectNode', 'createSubjectNodeWithWeight',
+                        'subject.create'])
 def create_slot(request) -> str:
     """Both "create a subject" slots, run through the same assertions.
 
@@ -114,7 +116,13 @@ def create_slot(request) -> str:
     over the pair is what stops them drifting apart again: a change to
     either that the other does not get fails here rather than in a
     plugin.
+
+    #1159 adds the assistant's ``subject.create`` op as a third: it derives
+    through the same ``derive_child_level_type``, and all three are held to
+    the same rule here.
     """
+    if request.param == 'subject.create':
+        register_all()
     return request.param
 
 
@@ -126,6 +134,8 @@ def _add_child(
     slot: str = 'createSubjectNode',
 ) -> dict:
     """Create a child the way the UI does when it omits ``level_type``."""
+    if slot == 'subject.create':
+        return _create_through_the_op(bridge, exam, {'parent_id': parent_id, 'name': name})
     payload = {
         'exam_context_id': exam.id,
         'name': name,
@@ -137,6 +147,18 @@ def _add_child(
     response = json.loads(getattr(bridge, slot)(json.dumps(payload)))
     assert response['success'] is True, response
     return response['data']
+
+
+def _create_through_the_op(bridge: DatabaseBridge, exam, fields: dict) -> dict:
+    """File and apply an assistant ``subject.create``; return ``{'id': ...}``."""
+    db = bridge.user_db
+    filed = db.create_proposal('subject.create', {'exam_context_id': exam.id, **fields})
+    db.apply_proposals([filed['proposal_id']])
+    row = db.fetchone(
+        "SELECT id FROM subject_nodes WHERE name = ? AND status = 'active'",
+        (fields['name'],))
+    assert row is not None, f"subject.create made no {fields['name']!r}"
+    return {'id': row['id']}
 
 
 def _stored_level(user_db: UserDatabase, node_id: int) -> str:
@@ -197,15 +219,17 @@ def test_child_of_unknown_vocabulary_repeats_the_parent(
     )
 
 
-def test_a_renamed_level_does_not_reset_children_to_system(
+def test_a_renamed_level_carries_its_subjects_and_the_derivation_follows(
     bridge, user_db, exam, create_slot
 ):
-    """The reachable route to unknown vocabulary, not just an import.
+    """A rename moves the subjects with it, so a child is still one level down (#449).
 
-    ``update_hierarchy_level`` renames ``hierarchy_level_definitions``
-    without back-filling ``subject_nodes.level_type``
-    (``src/database/domains/hierarchy.py``), so every existing node is
-    instantly carrying a name the list no longer has.
+    Before #449 ``update_hierarchy_level`` renamed the definition alone, so
+    the parent kept a name the list no longer had and its child repeated
+    that stale name. The owner's decision (2026-11-11) is that a rename
+    renames the level on the subjects already at it, in one transaction,
+    so the parent now reads the new name and the derivation finds it in
+    the list and takes the next level along.
     """
     parent = _parent(user_db, exam, 'Subsystem')
     level = next(
@@ -214,15 +238,21 @@ def test_a_renamed_level_does_not_reset_children_to_system(
     )
     user_db.update_hierarchy_level(level.id, level_name='Organ System')
 
+    assert _stored_level(user_db, parent) == 'Organ System'
     child = _add_child(bridge, exam, parent, "Child of a renamed level", create_slot)
 
-    assert _stored_level(user_db, child['id']) == 'Subsystem'
+    assert _stored_level(user_db, child['id']) == 'Topic'
 
 
 def test_explicit_level_type_still_wins(bridge, user_db, exam, create_slot):
     """The derivation only fires when the caller omits the field."""
     parent = _parent(user_db, exam, 'System')
 
+    if create_slot == 'subject.create':
+        made = _create_through_the_op(bridge, exam, {
+            'name': "Explicitly a Topic", 'parent_id': parent, 'level_type': 'Topic'})
+        assert _stored_level(user_db, made['id']) == 'Topic'
+        return
     response = json.loads(getattr(bridge, create_slot)(json.dumps({
         'exam_context_id': exam.id,
         'name': "Explicitly a Topic",
@@ -245,6 +275,10 @@ def test_a_root_with_no_parent_keeps_the_System_default(
     is what both slots did before and still do. Asserted so the shared
     helper returning ``None`` cannot start meaning something else.
     """
+    if create_slot == 'subject.create':
+        made = _create_through_the_op(bridge, exam, {'name': "A root subject"})
+        assert _stored_level(user_db, made['id']) == 'System'
+        return
     response = json.loads(getattr(bridge, create_slot)(json.dumps({
         'exam_context_id': exam.id,
         'name': "A root subject",
@@ -284,3 +318,97 @@ def test_both_slots_agree_on_every_configured_level(bridge, user_db, exam):
                 f"{_stored_level(user_db, weighted['id'])!r} through "
                 f"createSubjectNodeWithWeight"
             )
+
+
+# ==================== #1159: the one list, inserted levels, the axis skip
+
+def _in_axis(user_db, exam, name, level, dimension_id, parent_id=None) -> int:
+    return user_db.create_subject_node(
+        exam_context=exam.exam_name, name=name, level_type=level,
+        dimension_id=dimension_id, parent_id=parent_id,
+    ).id
+
+
+def test_an_inserted_level_is_the_next_one_down(bridge, user_db, exam, create_slot):
+    """#1159 decision 1: a level inserted after Topic is what Topic steps to."""
+    wanted = [{'id': l.id, 'name': l.level_name}
+              for l in user_db.get_hierarchy_levels(exam.id)]
+    wanted.insert(3, {'id': None, 'name': 'Detail'})
+    user_db.sync_hierarchy_levels(exam.id, wanted)
+    parent = _parent(user_db, exam, 'Topic')
+
+    child = _add_child(bridge, exam, parent, "Child of Topic", create_slot)
+
+    assert _stored_level(user_db, child['id']) == 'Detail'
+
+
+def test_a_level_used_only_by_another_axis_is_skipped(
+    bridge, user_db, exam, create_slot
+):
+    """#1159 decision 7, first half. Kills "never skip"."""
+    systems = user_db.create_dimension(exam.id, 'Systems', 1)
+    tasks = user_db.create_dimension(exam.id, 'Tasks', 2)
+    parent = _in_axis(user_db, exam, 'Cardio topic', 'Topic', systems)
+    _in_axis(user_db, exam, 'Task topic', 'Topic', tasks)
+    _in_axis(user_db, exam, 'A task statement', 'Subtopic', tasks)
+
+    child = _add_child(bridge, exam, parent, "Child in Systems", create_slot)
+
+    assert _stored_level(user_db, child['id']) == 'Child', (
+        "Subtopic is used only by the Tasks axis, so a child in Systems steps "
+        "over it (#1159 decision 7).")
+
+
+def test_a_level_nobody_uses_yet_is_not_skipped(bridge, user_db, exam, create_slot):
+    """#1159 decision 7, second half. Kills "skip whatever this axis does not use"."""
+    systems = user_db.create_dimension(exam.id, 'Systems', 1)
+    tasks = user_db.create_dimension(exam.id, 'Tasks', 2)
+    parent = _in_axis(user_db, exam, 'Cardio topic', 'Topic', systems)
+    _in_axis(user_db, exam, 'Task topic', 'Topic', tasks)
+
+    child = _add_child(bridge, exam, parent, "Child in Systems", create_slot)
+
+    assert _stored_level(user_db, child['id']) == 'Subtopic'
+
+
+def test_a_level_used_by_both_axes_is_not_skipped(bridge, user_db, exam, create_slot):
+    systems = user_db.create_dimension(exam.id, 'Systems', 1)
+    tasks = user_db.create_dimension(exam.id, 'Tasks', 2)
+    parent = _in_axis(user_db, exam, 'Cardio topic', 'Topic', systems)
+    _in_axis(user_db, exam, 'Valves', 'Subtopic', systems, parent)
+    _in_axis(user_db, exam, 'A task statement', 'Subtopic', tasks)
+
+    child = _add_child(bridge, exam, parent, "Another child", create_slot)
+
+    assert _stored_level(user_db, child['id']) == 'Subtopic'
+
+
+def test_a_parent_level_matches_the_list_without_case(
+    bridge, user_db, exam, create_slot
+):
+    parent = _parent(user_db, exam, 'topic')
+
+    child = _add_child(bridge, exam, parent, "Child of lower-case topic", create_slot)
+
+    assert _stored_level(user_db, child['id']) == 'Subtopic'
+
+
+def test_the_tree_editors_suggestion_is_the_same_derivation(bridge, user_db, exam):
+    """``suggestChildLevel`` (the Add Child modal) answers what a create stores."""
+    systems = user_db.create_dimension(exam.id, 'Systems', 1)
+    tasks = user_db.create_dimension(exam.id, 'Tasks', 2)
+    parent = _in_axis(user_db, exam, 'Cardio topic', 'Topic', systems)
+    _in_axis(user_db, exam, 'A task statement', 'Subtopic', tasks)
+    domain = _parent(user_db, exam, 'Domain')
+
+    for parent_id, expected in ((parent, 'Child'), (domain, 'Domain')):
+        payload = json.loads(bridge.suggestChildLevel(parent_id))
+        assert payload['success'] is True, payload
+        assert payload['data']['level_type'] == expected
+        child = _add_child(bridge, exam, parent_id, f"made under {parent_id}")
+        assert _stored_level(user_db, child['id']) == expected
+
+
+def test_the_suggestion_for_a_missing_parent_is_refused(bridge):
+    payload = json.loads(bridge.suggestChildLevel(987654))
+    assert payload['success'] is False

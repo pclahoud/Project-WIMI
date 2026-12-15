@@ -78,6 +78,9 @@ def url_to_request(params: dict) -> dict:
         request["counted_subject_id"] = int(params["counted_subject"])
         if "counted_parent" in params:
             request["counted_parent_id"] = int(params["counted_parent"])
+    # #831 Wave 2: the Result filter, from the link's is_correct.
+    if params.get("is_correct") in ("0", "1"):
+        request["is_correct"] = params["is_correct"] == "1"
     return request
 
 
@@ -270,15 +273,46 @@ def test_the_link_carries_the_picker_and_the_scope(world):
         "time_max": str(m).removesuffix(".0"),
         "tags": f"{world['a']},{world['b']}",
         "tag_mode": "all",
+        # #831 Wave 2: the card's switch, off, so the browser lands on mistakes.
+        "is_correct": "0",
     }
     untagged = exam.quadrants(untagged=True)
     assert dt_entry_browser_params(untagged, "not_placed") == {
-        "exam": str(exam.id), "missing": "difficulty,time", "untagged": "1"}
+        "exam": str(exam.id), "missing": "difficulty,time", "untagged": "1",
+        "is_correct": "0"}
     assert dt_entry_browser_params(untagged, "middle") == {
         "exam": str(exam.id), "difficulty": "3", "time_min": "0",
-        "untagged": "1"}
+        "untagged": "1", "is_correct": "0"}
     one = exam.quadrants(tag_ids=[world["a"]], match="all")
     assert "tag_mode" not in dt_entry_browser_params(one, "total"), (
         "with one type, all and any are the same filter; send the default")
     with pytest.raises(ValueError):
         dt_entry_browser_params(payload, "everything")
+
+
+def test_the_link_carries_the_cards_include_correct_switch(tmp_path):
+    """#831 Wave 2: with the card's switch on, the link asks for every result
+    (``all``), and the browser then lands on the card's count, correct
+    answers included; with it off it asks for mistakes. Always sent, so the
+    browser's remembered Result filter cannot move a link."""
+    db = UserDatabase(tmp_path / "w2.db", user_id=1, username="w2")
+    try:
+        exam = db.create_exam_context(exam_name="W2 Links", exam_description="")
+        subject = db.create_subject_node(exam_context="W2 Links", name="S", level_type="System")
+        session = db.create_review_session(
+            exam_context_id=exam.id, total_questions=None, total_incorrect=None,
+            totals_source="logged")
+        for correct in (False, True, True):
+            db.create_question_entry(
+                session.id, "" if correct else "A", "" if correct else "B",
+                reflection=None if correct else "r", explanation=None if correct else "e",
+                primary_subject_ids=[subject.id], is_correct=correct)
+        db.conn.commit()
+        bridge = DatabaseBridge(master_db=None, user_db=db)
+        for include, expected, flag in ((False, 1, "0"), (True, 3, "all")):
+            payload = db.get_difficulty_time_quadrants(exam.id, include_correct=include)
+            params = dt_entry_browser_params(payload, "total")
+            assert params["is_correct"] == flag, params
+            assert browser_total(bridge, params) == expected == len(payload["entries"])
+    finally:
+        db.close()

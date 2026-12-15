@@ -21,6 +21,7 @@ import json
 import pytest
 
 from _helpers.anki_settings import poll_true
+from _helpers.analytics_ready import goto_analytics
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
@@ -52,7 +53,7 @@ def test_a_quadrant_shows_its_top_five_and_toggles_the_rest(
             exam_context=exam.exam_name, name=f'Weight {n}', level_type='System',
             exam_weight_low=n, exam_weight_high=n + 1, weight_source='user_defined')
 
-    wimi_page.goto('analytics')
+    goto_analytics(wimi_page)
     assert wimi_page.eval_js(_LOAD % exam.id, await_promise=True) == 'ok'
     assert poll_true(wimi_page, f"{NAMES} !== '[]'"), 'the quadrant list never drew'
 

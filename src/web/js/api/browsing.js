@@ -12,8 +12,14 @@
         return api._callBridge('getEntryWithContext', entryId);
     };
 
-    api.getRelatedSubjects = async function(subjectId, examContextId, limit) {
-        return api._callBridge('getRelatedSubjects', subjectId, examContextId, limit || 4);
+    // includeCorrect (#831): the panel's Include correct answers switch.
+    // Omitted, the three-argument slot counts mistakes only.
+    api.getRelatedSubjects = async function(subjectId, examContextId, limit, includeCorrect) {
+        if (includeCorrect === undefined) {
+            return api._callBridge('getRelatedSubjects', subjectId, examContextId, limit || 4);
+        }
+        return api._callBridge('getRelatedSubjects', subjectId, examContextId, limit || 4,
+                               includeCorrect === true);
     };
 
     api.searchEntriesFulltext = async function(query, examContextId, limit) {

@@ -21,6 +21,7 @@ from datetime import date
 
 import pytest
 
+from _helpers.analytics_ready import goto_analytics
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
@@ -82,7 +83,7 @@ def _seed(db):
 
 
 def _load(page: WimiPage, exam_id: int, before: str = '') -> dict:
-    page.goto('analytics')
+    goto_analytics(page)
     return json.loads(page.eval_js(_LOAD_JS % (exam_id, before, SECTION),
                                    await_promise=True))
 

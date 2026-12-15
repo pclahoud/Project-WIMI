@@ -20,6 +20,7 @@ from .domains import (
     HierarchyMixin,
     EdgesMixin,
     RelationsMixin,
+    SubjectNeighbourhoodMixin,
     TagsMixin,
     SessionsMixin,
     TimerMixin,
@@ -36,10 +37,13 @@ from .domains import (
     SubjectImportMixin,
     SubjectRestoreMixin,
     PluginDataMixin,
-    GraphMixin,
     AssessmentsMixin,
     CalendarMixin,
     AnkiMixin,
+    ProposalsMixin,
+    AssistantConversationsMixin,
+    AssistantMemoriesMixin,
+    AssistantLoopsMixin,
 )
 
 # Re-export exceptions and models so that existing ``from .user_db import …``
@@ -56,7 +60,6 @@ from app_logging import ErrorLogger, ErrorLevel, ErrorCategory, ErrorContext
 
 
 class UserDatabase(
-    GraphMixin,
     SchemaMigrationMixin,
     SharedHelpersMixin,
     PreferencesMixin,
@@ -64,10 +67,15 @@ class UserDatabase(
     AssessmentsMixin,
     CalendarMixin,
     AnkiMixin,
+    ProposalsMixin,
+    AssistantConversationsMixin,
+    AssistantMemoriesMixin,
+    AssistantLoopsMixin,
     ExamContextMixin,
     HierarchyMixin,
     EdgesMixin,
     RelationsMixin,
+    SubjectNeighbourhoodMixin,
     TagsMixin,
     SessionsMixin,
     TimerMixin,
@@ -100,6 +108,8 @@ class UserDatabase(
         username: str,
         error_logger: Optional[ErrorLogger] = None,
         device_id: Optional[str] = None,
+        read_only: bool = False,
+        proposal_writer: bool = False,
     ):
         """
         Initialize user database.
@@ -117,6 +127,19 @@ class UserDatabase(
                 ``UNKNOWN_DEVICE_ID`` — fine for a test or a short-lived
                 verify-open, wrong for a profile a student is actually
                 using, so every production open passes one.
+            read_only: Open for the MCP server (#984 Wave 0). The
+                connection carries ``read_only_authorizer``, so nothing on
+                it can write the file, and the open makes none of the writes
+                below: no migrations (a profile behind or ahead of this
+                binary raises ``ProfileSchemaMismatchError`` instead), no
+                m021 device-row claim, no ANALYZE; ``close()``
+                skips ``PRAGMA optimize``. The ``_ensure_phase*_schema``
+                helpers become no-ops, because the version check has already
+                proved the schema current.
+            proposal_writer: The MCP server's proposal-writer connection
+                (#984 Wave 1): opened as ``read_only`` is, but its
+                authorizer also allows INSERT into the two proposal tables.
+                See ``BaseDatabase``.
         """
         self.user_id = user_id
         self.username = username
@@ -124,7 +147,13 @@ class UserDatabase(
         self._device_id = device_id or UNKNOWN_DEVICE_ID
 
         # Initialize database connection
-        super().__init__(db_path)
+        super().__init__(db_path, read_only=read_only,
+                         proposal_writer=proposal_writer)
+
+        if self._read_only:
+            with self.closing_on_failed_init():
+                self._check_schema_is_current()
+            return
 
         # Everything from here on is post-connect work, and all of it can
         # raise: a failing migration, a checksum divergence that reached
@@ -172,9 +201,6 @@ class UserDatabase(
                         category=ErrorCategory.DATABASE,
                     )
 
-            # Initialize graph database (LadybugDB) — optional, never crashes
-            self._init_graph()
-
             # Give the query planner something to work with, last (#218).
             #
             # Last on purpose: it has to follow the migration runner above,
@@ -190,7 +216,24 @@ class UserDatabase(
             # one query it makes slower.
             self.write_planner_statistics()
 
-    def close(self) -> None:
-        """Close all database connections (SQLite and graph)."""
-        self._close_graph()
-        super().close()
+    def _check_schema_is_current(self) -> None:
+        """Read-only open: refuse a profile whose migrations differ from ours.
+
+        Reads ``schema_migrations`` and nothing else; never creates it. A
+        file with no such table predates the runner and is ``behind``.
+        """
+        from .exceptions import ProfileSchemaMismatchError
+        from .migrations.user import MIGRATIONS as USER_MIGRATIONS
+        expected = {m.version for m in USER_MIGRATIONS}
+        has_table = self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='schema_migrations'"
+        ).fetchone()
+        applied = set()
+        if has_table:
+            applied = {row[0] for row in self.conn.execute(
+                "SELECT version FROM schema_migrations")}
+        missing = expected - applied
+        unknown = {v for v in applied - expected if v > max(expected)}
+        if missing or unknown:
+            raise ProfileSchemaMismatchError(missing, unknown)

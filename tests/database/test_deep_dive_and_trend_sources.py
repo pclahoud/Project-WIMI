@@ -329,9 +329,11 @@ class TestDeepDiveSiblingsRemoved:
 class TestSubjectAnalyticsTrend:
     """``get_subject_analytics`` → ``trend``.
 
-    Non-aggregating: both sub-queries pin ``esm.subject_node_id = ?`` with no
-    descendant CTE, so §5.4 does not apply and ``mapping_type`` is the whole
-    criterion. The arrow feeds Top Subjects and ``get_patterns_and_insights``.
+    Since #973 the arrow is computed over the same entries as the count
+    beside it -- the subject's branch, from the walk Top system uses -- and
+    that walk reads primary tags only. These tests use a lone subject, so the
+    branch is the subject. The arrow feeds Top Subjects and
+    ``get_patterns_and_insights``.
     """
 
     def _trend_for(self, user_db, subject_id, exam_context_id):

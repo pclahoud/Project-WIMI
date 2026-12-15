@@ -254,10 +254,6 @@
     border-color: var(--border-medium);
 }
 
-.hierarchy-level.required {
-    border-left: 3px solid var(--color-primary);
-}
-
 .level-order {
     width: 1.75rem;
     height: 1.75rem;
@@ -272,22 +268,41 @@
     flex-shrink: 0;
 }
 
-.hierarchy-level.required .level-order {
-    background: var(--color-primary);
-    color: var(--text-inverse);
-}
-
-.level-info {
+.level-name-input {
     flex: 1;
+    min-width: 0;
 }
 
-.level-name {
+.level-remove {
+    flex-shrink: 0;
+}
+
+/* A removed saved level and the question of where its subjects go (#1159). */
+.removed-levels {
+    list-style: none;
+    margin: 0 0 var(--space-md);
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+}
+
+.removed-level {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-md);
+    border: 1px dashed var(--border-medium);
+    border-radius: var(--radius-md);
+}
+
+.removed-level-name {
     font-weight: var(--font-weight-medium);
-    color: var(--text-primary);
 }
 
-.level-badge {
-    margin-left: var(--space-sm);
+#btn-add-level {
+    margin-bottom: var(--space-lg);
 }
 
 .badge-required {
@@ -349,37 +364,6 @@
 .setting-control select {
     width: auto;
     min-width: 12.5rem;
-}
-
-
-/* =========================================================================
-   Algorithm Preview
-   ========================================================================= */
-
-.algorithm-preview {
-    margin-top: var(--space-lg);
-    padding: var(--space-lg);
-    background: var(--bg-secondary);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-light);
-}
-
-.preview-title {
-    font-weight: var(--font-weight-semibold);
-    margin-bottom: var(--space-md);
-    color: var(--text-primary);
-}
-
-.preview-example {
-    font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
-    color: var(--text-secondary);
-    line-height: var(--line-height-relaxed);
-}
-
-.preview-highlight {
-    color: var(--color-primary-text);
-    font-weight: var(--font-weight-medium);
 }
 
 
@@ -1132,4 +1116,44 @@
 
 .exam-length-cat-help {
     margin-top: var(--space-md);
+}
+
+/* The Exam Information step's question banks (#831 Wave 4). */
+.exam-banks-title {
+    margin: 0 0 var(--space-xs);
+    font-size: var(--font-size-md);
+    color: var(--text-primary);
+}
+
+.exam-banks-list {
+    margin: 0 0 var(--space-sm);
+    padding-left: var(--space-lg);
+}
+
+.exam-banks-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-xs) var(--space-sm);
+    margin-bottom: var(--space-xs);
+    color: var(--text-primary);
+}
+
+.exam-banks-note {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+}
+
+.exam-banks-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    align-items: center;
+    margin: var(--space-xs) 0 var(--space-sm);
+}
+
+.exam-banks-row input,
+.exam-banks-row select {
+    flex: 1 1 12rem;
+    min-width: 0;
 }

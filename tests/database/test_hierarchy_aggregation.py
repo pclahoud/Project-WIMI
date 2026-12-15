@@ -915,11 +915,12 @@ class TestGetSubjectAnalyticsAggregation:
             assert 'total_mistake_count' in result
 
     def test_subject_analytics_aggregates_children(self, db_with_subject_hierarchy):
-        """Test that subjects with direct entries include child counts in total.
+        """Every subject an entry reaches is ranked, tagged or not (#973).
 
-        Note: get_subject_analytics() only returns subjects that have at least
-        one direct entry (due to JOIN). Parent nodes with 0 direct entries but
-        children with entries are not included in results.
+        Until #973 get_subject_analytics() returned only subjects with at
+        least one direct entry, so Topic 1 and System A were absent although
+        Subtopic X's five entries sit beneath both. Owner's option 1: they
+        appear, with 0 direct and the branch's 5 distinct entries.
         """
         data = db_with_subject_hierarchy
         db = data['db']
@@ -939,11 +940,11 @@ class TestGetSubjectAnalyticsAggregation:
         assert by_id[nodes['system_b'].id]['mistake_count'] == 2
         assert by_id[nodes['system_b'].id]['total_mistake_count'] == 2
 
-        # Note: Topic 1 and System A have 0 direct entries, so they don't
-        # appear in results. This is current expected behavior - only subjects
-        # with at least one direct entry are returned.
-        assert nodes['topic'].id not in by_id
-        assert nodes['system'].id not in by_id
+        # Topic 1 and System A carry no entry of their own; the untagged
+        # Topic 1 passes Subtopic X's entries through to System A.
+        for key in ('topic', 'system'):
+            assert by_id[nodes[key].id]['mistake_count'] == 0
+            assert by_id[nodes[key].id]['total_mistake_count'] == 5
 
     def test_subject_analytics_sorted_by_total_when_aggregating(self, db_with_subject_hierarchy):
         """Test that results are sorted by total_mistake_count when include_children=True."""

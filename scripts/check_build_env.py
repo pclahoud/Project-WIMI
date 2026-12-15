@@ -48,36 +48,17 @@ Exit codes:
 for inspecting a machine you are not about to build on. Never wire it into a
 build script — a guard that cannot stop the build is the comment it replaced.
 
-The relations variant (#60)
----------------------------
-WIMI ships two artifacts per platform (owner's decision, 2026-10-04): the
-default one, and a larger one carrying the relation-extraction runtime. The
-flag is ``WIMI_BUILD_RELATIONS=1`` (``--relations`` here), orthogonal to
-``WIMI_BUILD_VARIANT``.
-
-**The default mode is unchanged and must stay green on a machine with no
-torch.** That is not a nicety — it is the whole reason the runtime went into
-its own requirements file instead of ``requirements-prod.txt``. Adding it there
-would have made this gate demand torch for everybody's build, and both build
-scripts refuse to build on a mismatch.
-
-When the flag IS set, two further things are checked:
-
-5. **``requirements-relations.txt`` is satisfied**, the same way the prod pins
-   are.
-6. **torch is the CPU build.** Not "torch imports" — the CPU build
-   specifically. The #60 spike measured ``gliner2[local]`` resolving from PyPI
-   and pulling 5.6 GB, 3.2 GB of it NVIDIA CUDA libraries, on a machine with
-   no NVIDIA GPU, against 863 MB from ``--index-url
-   https://download.pytorch.org/whl/cpu``. A maintainer who installed the
-   default wheel would ship several gigabytes of GPU libraries that can never
-   execute, and nothing would notice. #135's shape exactly, which is why it is
-   a gate and not a note.
+The relations variant is retired (#1007 Wave 3, 2026-11-15)
+------------------------------------------------------------
+This gate used to take ``--relations`` (or ``WIMI_BUILD_RELATIONS=1``) and then
+also verify ``requirements-relations.txt``, that torch was the CPU build, and
+that GLiNER2 imported. The local relation-extraction model and its build are
+gone -- Find related topics asks the student's assistant -- so there is one
+artifact and one check, the one the default build always had.
 """
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from importlib import metadata
@@ -85,15 +66,6 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REQUIREMENTS = PROJECT_ROOT / "requirements-prod.txt"
-
-# The relation-extraction runtime, checked only when the relations flag is set
-# (#60). Deliberately a separate file: see the module docstring.
-RELATIONS_REQUIREMENTS = PROJECT_ROOT / "requirements-relations.txt"
-
-# Distributions that exist only to serve a GPU. Their presence means the
-# installed torch came from the default PyPI index rather than the CPU one, and
-# they are where the 3.2 GB in the #60 spike went.
-GPU_DIST_PREFIXES = ("nvidia", "triton", "pytorch-triton")
 
 # Minimum supported Python, from docs/BUILD_WINDOWS.md ("Python 3.11+"), and
 # the highest version actually exercised. Above the tested ceiling is a warning
@@ -103,6 +75,10 @@ GPU_DIST_PREFIXES = ("nvidia", "triton", "pytorch-triton")
 # measured a DEFAULT Windows artifact built on 3.14.4 -- 300 frozen scenarios,
 # 0 failed, plus #144's refusal on a real release build. Strong evidence, and
 # it covers one variant on one platform on one machine.
+#
+# 2026-11-15 (#1007 Wave 3): the relations artifact this paragraph is about
+# is retired, so the reason below is history; macOS on 3.14 is still
+# unmeasured, which is reason enough to leave the ceiling where it is.
 #
 # This is a single global constant, so raising it to (3, 14) would silence the
 # note for the RELATIONS artifact too -- which has never been built on 3.14
@@ -126,30 +102,66 @@ MAX_TESTED_PYTHON = (3, 13)
 #
 # Update this ONLY alongside a deliberate PyQt6-WebEngine-Qt6 bump, and re-read
 # #134/#136 first: moving off 130 means `:empty` no longer controls `display`
-# correctly, and that must be fixed before the bump, not after.
-EXPECTED_CHROMIUM_MAJOR = 130
+# correctly, and that must be fixed before the bump, not after. That was done:
+# `check_css_empty_selector.py` keeps `:empty` out of every first-party
+# stylesheet, so the move to 140 (#993, Qt 6.11.2) did not wait on it.
+EXPECTED_CHROMIUM_MAJOR = 140
 
-# A `name==version` line, ignoring comments, extras and environment markers.
+# A `name==version` line, ignoring comments and extras.
 PIN_RE = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*==\s*([A-Za-z0-9._+!-]+)\s*$")
 
+# A pin for one platform only (#1193 Wave 2: `pywinpty` is Windows-only).
+# Only a `sys_platform` marker is understood. Any other marker is refused by
+# `parse_pins` rather than skipped, because a pin this script silently
+# ignores is a comment (the #135 lesson).
+MARKER_RE = re.compile(
+    r"""^\s*sys_platform\s*(==|!=)\s*["']([A-Za-z0-9_]+)["']\s*$""")
+
+
+# The plan engines' packages (#1193 Wave 5): the Claude Agent SDK and its
+# sniffio everywhere, pywinpty (the guided sign-in's console) on Windows only.
+# Each is imported inside a function, so PyInstaller builds WITHOUT a word
+# when one is absent and the frozen WIMI fails on its first plan turn or
+# sign-in. `check_pins` already refuses a pinned package that is not
+# installed; this refuses requirements-prod.txt losing the pin itself, which
+# would turn that check off for the package without anything going red.
+# name -> the sys.platform it is required on, or None for every platform.
+REQUIRED_PINS = {
+    "claude-agent-sdk": None,
+    "sniffio": None,
+    "pywinpty": "win32",
+}
 
 def _normalise(name: str) -> str:
     """PEP 503 normalisation, so PyQt6_sip and pyqt6-sip compare equal."""
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def parse_pins(path: Path) -> dict[str, str]:
-    """Return ``{normalised_name: version}`` for every ``==`` pin in *path*.
+def parse_pins(path: Path, platform: str | None = None) -> dict[str, str]:
+    """Return ``{normalised_name: version}`` for every ``==`` pin in *path*
+    that applies on *platform* (``sys.platform`` when omitted).
 
     Lines using ``>=`` or any other operator are deliberately skipped: they are
-    not claims about an exact version, so there is nothing to verify.
+    not claims about an exact version, so there is nothing to verify. A pin
+    with a ``sys_platform`` marker counts only where the marker holds; any
+    other marker raises ``ValueError``.
     """
+    platform = sys.platform if platform is None else platform
     pins: dict[str, str] = {}
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        match = PIN_RE.match(line)
+        requirement, _, marker = line.partition(";")
+        if marker.strip():
+            found = MARKER_RE.match(marker)
+            if found is None:
+                raise ValueError(
+                    f"{path.name}: only a sys_platform marker is understood: {line!r}")
+            operator, value = found.groups()
+            if (platform == value) != (operator == "=="):
+                continue
+        match = PIN_RE.match(requirement)
         if match:
             pins[_normalise(match.group(1))] = match.group(2)
     return pins
@@ -180,8 +192,8 @@ def _satisfies(actual: str, expected: str) -> bool:
 
     This is a correctness fix rather than a relaxation: a pin that DOES name a
     local label is still compared in full, so ``==2.14.1+cpu`` would reject
-    ``2.14.1+cu124``. And it buys nothing for CPU-ness -- that claim is
-    ``check_relations_runtime``'s job, because a version string is not a build.
+    ``2.14.1+cu124``. (The torch pin this was written for left with the
+    relations build, #1007 Wave 3; the rule is PEP 440's and stays.)
     """
     if actual == expected:
         return True
@@ -320,9 +332,8 @@ def check_python(problems: list[str], notes: list[str]) -> None:
             f"Python {pretty} is newer than the highest tested version "
             f"{MAX_TESTED_PYTHON[0]}.{MAX_TESTED_PYTHON[1]}. The DEFAULT "
             f"artifact has been built and driven on 3.14.4 on Windows (#365: "
-            f"300 scenarios frozen, 0 failed). The RELATIONS artifact has not "
-            f"been built on 3.14 anywhere, and neither has macOS, so above the "
-            f"ceiling is still untested for those."
+            f"300 scenarios frozen, 0 failed). macOS has not been built on "
+            f"3.14, so above the ceiling is still untested there."
         )
     print(f"  python  {pretty:<12} (supported {MIN_PYTHON[0]}.{MIN_PYTHON[1]}"
           f"-{MAX_TESTED_PYTHON[0]}.{MAX_TESTED_PYTHON[1]})")
@@ -332,10 +343,9 @@ def check_pins(problems: list[str], requirements: Path = REQUIREMENTS,
                install_hint: str | None = None) -> None:
     """Verify every ``==`` pin in *requirements* against what is installed.
 
-    Parameterised by file so the relations requirements go through the same
-    check as the prod ones rather than a second implementation (#60). The
-    default argument keeps every existing caller and the default build path
-    byte-identical in behaviour.
+    Parameterised by file so a second requirements file could go through the
+    same check rather than a second implementation. Only the prod file is
+    checked since the relations file went (#1007 Wave 3).
     """
     if not requirements.exists():
         problems.append(f"{requirements} is missing; nothing to check against.")
@@ -366,6 +376,22 @@ def check_pins(problems: list[str], requirements: Path = REQUIREMENTS,
         else:
             print(f"  {name:<24} {actual}")
 
+
+def check_required_pins(problems: list[str], requirements: Path = REQUIREMENTS,
+                        platform: str | None = None) -> None:
+    """Refuse a requirements file that no longer pins a package in
+    :data:`REQUIRED_PINS` for *platform* (``sys.platform`` when omitted)."""
+    platform = sys.platform if platform is None else platform
+    if not requirements.exists():
+        return  # check_pins reports the missing file
+    pins = parse_pins(requirements, platform=platform)
+    for name, only_on in sorted(REQUIRED_PINS.items()):
+        if only_on is not None and only_on != platform:
+            continue
+        if _normalise(name) not in pins:
+            problems.append(
+                f"{requirements.name} does not pin {name}, which the plan engines "
+                f"need in a frozen build (#1193). Pin it with `==`.")
 
 def check_runtime_qt(problems: list[str]) -> None:
     """Ask the loaded libraries, not the package metadata.
@@ -443,128 +469,6 @@ def check_runtime_qt(problems: list[str]) -> None:
         )
 
 
-def preload_msvc_runtime() -> None:
-    """Load the newest msvcp140.dll before Qt, as app.main does (#367)."""
-    src = str(PROJECT_ROOT / "src")
-    if src not in sys.path:
-        sys.path.insert(0, src)
-    from app.msvc_runtime import preload_newest  # noqa: PLC0415
-
-    print(f"  MSVC runtime             {preload_newest(force=True).describe()}")
-
-
-CPU_INDEX_HINT = (
-    "pip install -r requirements-relations.txt "
-    "--index-url https://download.pytorch.org/whl/cpu "
-    "--extra-index-url https://pypi.org/simple"
-)
-
-
-def check_relations_runtime(problems: list[str], notes: list[str]) -> None:
-    """Is the relation-extraction runtime present, and is torch the CPU build?
-
-    Only called when the relations flag is set. Two separate claims, and the
-    second is the one with teeth:
-
-    * ``torch.version.cuda`` is the authoritative in-process signal and is
-      ``None`` on a CPU build on every platform. It is preferred over the
-      version string because macOS CPU wheels carry no ``+cpu`` label, so the
-      label is not a portable test (see ``_satisfies``).
-    * **No ``nvidia-*`` or ``triton`` distribution may be installed.** This is
-      not redundant with the first check -- it is the one that measures the
-      cost. It is where the #60 spike's 3.2 GB went, those wheels are what
-      PyInstaller would collect into the artifact, and they can be sitting in
-      the environment from an earlier default-index install even when the
-      currently-imported torch reports no CUDA.
-
-    Importing torch costs about 1.5 s (measured) and happens only on the
-    relations path, so the default build pays nothing for this function
-    existing.
-    """
-    print("Relations runtime (#60)\n")
-    check_pins(problems, RELATIONS_REQUIREMENTS, install_hint=CPU_INDEX_HINT)
-    print()
-
-    # The GPU-wheel scan first: it needs no import, and if torch itself will
-    # not load the scan is still the more actionable of the two findings.
-    gpu_dists: list[tuple[str, str]] = []
-    for dist in metadata.distributions():
-        name = dist.metadata["Name"]
-        if not name:
-            continue
-        if _normalise(name).startswith(GPU_DIST_PREFIXES):
-            gpu_dists.append((name, dist.version))
-
-    if gpu_dists:
-        listed = ", ".join(f"{n}=={v}" for n, v in sorted(gpu_dists))
-        print(f"  GPU wheels               {len(gpu_dists)} FOUND")
-        problems.append(
-            f"{len(gpu_dists)} GPU-only distribution(s) are installed: {listed}. "
-            f"That means torch came from the default PyPI index, not the CPU "
-            f"one. The #60 spike measured this as 5.6 GB with 3.2 GB of CUDA "
-            f"libraries on a machine with no NVIDIA GPU, against 863 MB from "
-            f"the CPU index -- and PyInstaller would collect them into the "
-            f"artifact, where they can never execute. Reinstall with:\n"
-            f"      {CPU_INDEX_HINT}"
-        )
-    else:
-        print("  GPU wheels               none installed")
-
-    try:
-        import torch  # noqa: PLC0415 -- deliberately not at module scope
-    except Exception as exc:
-        problems.append(
-            f"The relations flag is set but torch will not import: {exc}. "
-            f"The relations artifact cannot be built from this environment.\n"
-            f"      {CPU_INDEX_HINT}"
-        )
-        return
-
-    cuda = torch.version.cuda
-    hip = getattr(torch.version, "hip", None)
-    print(f"  torch                    {torch.__version__}")
-    print(f"  torch.version.cuda       {cuda}")
-    print(f"  torch.version.hip        {hip}")
-
-    if cuda is not None or hip is not None:
-        problems.append(
-            f"torch reports an accelerator build (cuda={cuda!r}, hip={hip!r}); "
-            f"the relations artifact must bundle the CPU build. Several "
-            f"gigabytes of GPU libraries that can never execute would ship, "
-            f"and nothing downstream would report it -- #135's shape. "
-            f"Reinstall with:\n      {CPU_INDEX_HINT}"
-        )
-
-    # The claim that actually matters, and the one this gate used to miss
-    # entirely (#364). Everything above establishes that torch is present and
-    # is the CPU build; none of it establishes that the thing the feature
-    # exists to construct can be constructed.
-    #
-    # It could not. `gliner2==2.0.0` declares `peft` only under its `local`
-    # extra while `requirements-relations.txt` pinned bare `gliner2`, and
-    # `gliner2/training/trainer.py` does an unconditional `from peft import
-    # PeftModel` on the INFERENCE path. So `from gliner2 import GLiNER2` raised
-    # ModuleNotFoundError in a venv built exactly as instructed -- on macOS and,
-    # reproduced, on Linux -- and this gate exited 0 on both, because a pin
-    # check compares names and versions and an import check imports.
-    #
-    # Importing the class is what a build is for. It costs ~10 s on this path
-    # only, which the default build never takes.
-    try:
-        from gliner2 import GLiNER2  # noqa: F401, PLC0415
-    except Exception as exc:
-        problems.append(
-            f"torch is fine, but the extraction model's own package will not "
-            f"import: {type(exc).__name__}: {exc}\n"
-            f"      A relations artifact built from here would ship a feature "
-            f"that cannot construct a model -- the failure reaching the student "
-            f"on first use, in the build they took the larger download for "
-            f"(#364). Reinstall with:\n      {CPU_INDEX_HINT}"
-        )
-    else:
-        print("  gliner2                  GLiNER2 imports")
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Verify the build environment matches requirements-prod.txt.",
@@ -575,55 +479,21 @@ def main() -> int:
         help="Report mismatches but always exit 0. For inspection only; never "
              "wire this into a build script.",
     )
-    parser.add_argument(
-        "--relations",
-        action="store_true",
-        default=os.environ.get("WIMI_BUILD_RELATIONS") == "1",
-        help="also verify requirements-relations.txt and that torch is the CPU "
-             "build (#60). Defaults to on when WIMI_BUILD_RELATIONS=1, which "
-             "is what the build scripts export, so neither script needs to "
-             "pass it.",
-    )
     args = parser.parse_args()
 
     problems: list[str] = []
     notes: list[str] = []
 
     print("Build environment check (#135)\n")
-    # Say which artifact is being checked. Without this line a reader cannot
-    # tell a green default run from a green relations run, and they are
-    # different claims about different artifacts (#60).
-    print(f"  artifact{'':<8} "
-          f"{'relations (torch bundled)' if args.relations else 'default (no torch)'}")
     check_provenance(notes)
     check_interpreter(problems, notes)
     check_python(problems, notes)
     print()
     check_pins(problems)
+    check_required_pins(problems)
     print()
-    if args.relations:
-        # Before check_runtime_qt imports Qt, exactly as app.main does (#367).
-        # The gate must test the configuration the app runs, and the app
-        # preloads; leaving it out here would fail every relations check on
-        # Windows. Do NOT instead move the torch import above the Qt one --
-        # that would pass while hiding the defect this preload exists for.
-        preload_msvc_runtime()
     check_runtime_qt(problems)
     print()
-
-    if args.relations:
-        check_relations_runtime(problems, notes)
-        print()
-    else:
-        # Stated rather than silent: the default artifact deliberately does not
-        # have the relation-extraction runtime, so its absence is not a finding
-        # and must not read as one.
-        print("Relations runtime (#60)\n")
-        print("  not checked -- this is the default artifact, which ships "
-              "without it by design.")
-        print("  Pass --relations (or WIMI_BUILD_RELATIONS=1) to build the "
-              "other one.")
-        print()
 
     for note in notes:
         print(f"NOTE: {note}")
@@ -631,13 +501,7 @@ def main() -> int:
         print()
 
     if not problems:
-        if args.relations:
-            print("OK: environment matches requirements-prod.txt and "
-                  "requirements-relations.txt,")
-            print("    and torch is the CPU build. Safe to build the relations "
-                  "artifact.")
-        else:
-            print("OK: environment matches requirements-prod.txt. Safe to build.")
+        print("OK: environment matches requirements-prod.txt. Safe to build.")
         return 0
 
     print(f"MISMATCH: {len(problems)} problem(s) found.\n")

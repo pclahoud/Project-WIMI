@@ -10,6 +10,7 @@
     <script src="../js/escape.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <!-- No plugin_loader.js: this page runs without a user context -->
 </head>
@@ -179,7 +180,7 @@
                     </label>
                     <!-- #150: a .wimi exported without media carries no images,
                          so replacing with one used to delete every image the
-                         profile had and put nothing back. Ticked by default. -->
+                         profile had and put nothing back. Checked by default. -->
                     <label class="profile-modal-checkbox">
                         <input type="checkbox" id="importReplaceKeepMedia" data-testid="profile-import-replace-keep-media" checked>
                         <span>Keep the images already in this profile</span>
@@ -240,6 +241,7 @@
 
     <!-- Scripts -->
     <script src="../js/modal_dialog.js"></script>
+    <script src="../js/toast.js"></script>
     <script src="../js/profile_select.js"></script>
 </body>
 </html>

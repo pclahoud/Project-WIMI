@@ -9,7 +9,27 @@ from ..exceptions import ValidationError
 from ..models import SubjectNode, Tag
 from app_logging import ErrorCategory
 
+#: Entries whose images carry a caption matching one LIKE parameter (#1031
+#: decision 4). ACTIVE attachments only: an image is shared (decision 1), and
+#: a caption match must return the entries the student would see it on, not
+#: an entry it was removed from. Search is a finding surface (#13), so this
+#: counts nothing.
+CAPTION_MATCH_SQL = """
+    SELECT emm.question_entry_id
+    FROM entry_media_mapping emm
+    JOIN entry_media em ON em.id = emm.media_id
+    WHERE emm.is_active = 1 AND em.caption LIKE ?
+"""
+
 logger = logging.getLogger('wimi.graph')
+
+
+#: The order an assistant's entries are worked through in (#1117 Wave 3):
+#: the order it made them, session by session. The entry browser's
+#: *From the assistant, to review* filter and its "Start with the first"
+#: both use it, so the first one offered is the first one listed.
+REVIEW_ORDER_SQL = ("rs.date_encountered ASC, qe.review_session_id ASC,"
+                    " qe.entry_order ASC, qe.id ASC")
 
 
 class EntriesMixin:
@@ -25,6 +45,34 @@ class EntriesMixin:
     }
 
     VALID_ASSIGNMENT_TYPES = {'primary', 'secondary'}
+
+    @staticmethod
+    def _counts_toward_completion(is_draft: bool, is_correct: bool) -> bool:
+        """THE one rule for whether an entry counts toward a session's
+        ``entries_completed`` (#831): a finished mistake. A correct entry is
+        never a draft, so without the second half every one would count as a
+        finished mistake and complete a session early."""
+        return not is_draft and not is_correct
+
+    @staticmethod
+    def _coerce_is_correct(value: Any) -> bool:
+        """``is_correct`` as a bool; refuses anything but a bool or 0/1."""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value)
+        raise ValidationError(
+            f"Whether an entry was answered correctly is true or false, not {value!r}")
+
+    def _refuse_correct_in_typed_session(self, session, is_correct: bool) -> None:
+        """Older (``typed``) sessions stay mistake-only (#831, owner
+        2026-11-17): their totals are what the student typed, and a correct
+        entry in one would disagree with them. Refused with a sentence."""
+        if is_correct and session.totals_source != 'logged':
+            raise ValidationError(
+                "This session records only the questions you got wrong, so an "
+                "entry answered correctly cannot be added to it; start a new "
+                "session to log every question")
 
     def create_question_entry(
         self,
@@ -42,10 +90,21 @@ class EntriesMixin:
         notes_json: Optional[str] = None,
         primary_subject_ids: Optional[List[int]] = None,
         secondary_subject_ids: Optional[List[int]] = None,
-        tag_ids: Optional[List[int]] = None
+        tag_ids: Optional[List[int]] = None,
+        is_correct: bool = False,
+        assistant_review: bool = False,
     ) -> 'QuestionEntry':
         """
         Create a new question entry.
+
+        ``is_correct`` (#831) records a question answered correctly. Such an
+        entry is never a draft once it has a primary subject, does not count
+        toward the session's finished mistakes, and is refused in an older
+        (``typed``) session, which stays mistake-only.
+
+        ``assistant_review`` (#1117, m057) is set by the assistant's
+        operations only: the entry is a draft, whatever it contains, until
+        the student goes through it (:meth:`finish_assistant_review`).
 
         Args:
             review_session_id: ID of the review session
@@ -81,6 +140,9 @@ class EntriesMixin:
         if perceived_difficulty is not None and not (1 <= perceived_difficulty <= 5):
             raise ValidationError("Perceived difficulty must be between 1 and 5")
 
+        is_correct = self._coerce_is_correct(is_correct)
+        self._refuse_correct_in_typed_session(session, is_correct)
+
         # Determine entry order
         row = self.fetchone("""
             SELECT COALESCE(MAX(entry_order), 0) + 1 as next_order
@@ -93,19 +155,30 @@ class EntriesMixin:
         from ..models import missing_required_fields
         missing_fields = missing_required_fields(
             user_answer, correct_answer, reflection, explanation,
-            has_primary_subject=bool(primary_subject_ids))
-        is_draft = bool(missing_fields)
+            has_primary_subject=bool(primary_subject_ids),
+            is_correct=is_correct)
+        from ..models import entry_is_draft
+        is_draft = entry_is_draft(missing_fields, assistant_review)
 
         try:
             with self.transaction():
-                cursor = self.execute("""
+                # is_correct is named only when true, so a mistake is the
+                # column's default (m048) and a pre-m048 build in a migration
+                # test can still create entries.
+                correct_col = ", is_correct" if is_correct else ""
+                correct_mark = ", 1" if is_correct else ""
+                # The same for assistant_review (m057).
+                if assistant_review:
+                    correct_col += ", assistant_review"
+                    correct_mark += ", 1"
+                cursor = self.execute(f"""
                     INSERT INTO question_entries (
                         review_session_id, entry_order, question_id,
                         user_answer, correct_answer, perceived_difficulty,
                         time_spent_seconds, reflection, explanation, notes,
                         reflection_json, explanation_json, notes_json,
-                        is_draft, draft_missing_fields, completed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        is_draft, draft_missing_fields, completed_at{correct_col}
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{correct_mark})
                 """, (
                     review_session_id, entry_order, question_id,
                     user_answer, correct_answer, perceived_difficulty,
@@ -150,8 +223,8 @@ class EntriesMixin:
                             VALUES (?, ?)
                         """, (entry_id, tag_id))
 
-                # Update session entries_completed if not draft
-                if not is_draft:
+                # A finished mistake counts toward the session (#831).
+                if self._counts_toward_completion(is_draft, is_correct):
                     self.increment_session_entries_completed(review_session_id)
 
                 if self.error_logger:
@@ -159,28 +232,6 @@ class EntriesMixin:
                         f"Created question entry (ID: {entry_id}, draft: {is_draft})",
                         category=ErrorCategory.DATABASE
                     )
-
-            # Graph dual-write (after SQLite commit)
-            def _graph_write():
-                self._graph_execute(
-                    "MERGE (e:Entry {sqlite_id: $id})",
-                    {"id": entry_id}
-                )
-                if primary_subject_ids:
-                    for sid in primary_subject_ids:
-                        self._graph_execute(
-                            "MATCH (e:Entry {sqlite_id: $eid}), (s:Subject {sqlite_id: $sid}) "
-                            "CREATE (e)-[:TAGGED_TO {mapping_type: 'primary'}]->(s)",
-                            {"eid": entry_id, "sid": sid}
-                        )
-                if secondary_subject_ids:
-                    for sid in secondary_subject_ids:
-                        self._graph_execute(
-                            "MATCH (e:Entry {sqlite_id: $eid}), (s:Subject {sqlite_id: $sid}) "
-                            "CREATE (e)-[:TAGGED_TO {mapping_type: 'secondary'}]->(s)",
-                            {"eid": entry_id, "sid": sid}
-                        )
-            self._dual_write_graph("create_question_entry", _graph_write)
 
             return self.get_question_entry(entry_id)
 
@@ -285,13 +336,19 @@ class EntriesMixin:
             if not (1 <= kwargs['perceived_difficulty'] <= 5):
                 raise ValidationError("Perceived difficulty must be between 1 and 5")
 
+        if 'is_correct' in kwargs:
+            kwargs['is_correct'] = self._coerce_is_correct(kwargs['is_correct'])
+            if kwargs['is_correct'] and not entry.is_correct:
+                self._refuse_correct_in_typed_session(
+                    self.get_review_session(entry.review_session_id), True)
+
         updates = []
         params = []
 
         allowed_fields = {
             'question_id', 'user_answer', 'correct_answer', 'perceived_difficulty',
             'time_spent_seconds', 'reflection', 'explanation', 'notes',
-            'reflection_json', 'explanation_json', 'notes_json'
+            'reflection_json', 'explanation_json', 'notes_json', 'is_correct',
         }
 
         for field, value in kwargs.items():
@@ -385,72 +442,134 @@ class EntriesMixin:
                         VALUES (?, ?)
                     """, (entry_id, tag_id))
 
-            # Re-evaluate draft status
-            updated_entry = self.get_question_entry(entry_id)
-            was_draft = entry.is_draft
-            is_now_draft = not updated_entry.can_complete or len(updated_entry.primary_subjects) == 0
-
-            missing_fields = updated_entry.get_missing_required_fields()
-            if len(updated_entry.primary_subjects) == 0:
-                missing_fields.append('primary_subjects')
-
-            self.execute("""
-                UPDATE question_entries
-                SET is_draft = ?, draft_missing_fields = ?, completed_at = ?
-                WHERE id = ?
-            """, (
-                is_now_draft,
-                json.dumps(missing_fields) if missing_fields else None,
-                None if is_now_draft else (entry.completed_at or datetime.now()).isoformat(),
-                entry_id
-            ))
-
-            # Update session entries_completed if draft status changed, in
-            # both directions (#462): an entry that stops being complete comes
-            # back off the count, as delete_question_entry already does.
-            if was_draft and not is_now_draft:
-                self.increment_session_entries_completed(entry.review_session_id)
-            elif not was_draft and is_now_draft:
-                self.execute("""
-                    UPDATE review_sessions
-                    SET entries_completed = MAX(0, entries_completed - 1)
-                    WHERE id = ?
-                """, (entry.review_session_id,))
-                # A session is completed only while every entry in it is
-                # finished (#714): one that now has a draft is back in
-                # progress, so its card offers Continue to that draft.
-                self.execute("""
-                    UPDATE review_sessions
-                    SET session_status = 'in_progress', completed_at = NULL
-                    WHERE id = ? AND session_status = 'completed'
-                """, (entry.review_session_id,))
-
-        # Graph dual-write for subject mapping changes (after SQLite commit)
-        if primary_subject_ids is not None or secondary_subject_ids is not None:
-            def _graph_write():
-                # Delete all existing TAGGED_TO edges for this entry
-                self._graph_execute(
-                    "MATCH (e:Entry {sqlite_id: $eid})-[r:TAGGED_TO]->() DELETE r",
-                    {"eid": entry_id}
-                )
-                # Re-create based on new mappings
-                if primary_subject_ids is not None:
-                    for sid in primary_subject_ids:
-                        self._graph_execute(
-                            "MATCH (e:Entry {sqlite_id: $eid}), (s:Subject {sqlite_id: $sid}) "
-                            "CREATE (e)-[:TAGGED_TO {mapping_type: 'primary'}]->(s)",
-                            {"eid": entry_id, "sid": sid}
-                        )
-                if secondary_subject_ids is not None:
-                    for sid in secondary_subject_ids:
-                        self._graph_execute(
-                            "MATCH (e:Entry {sqlite_id: $eid}), (s:Subject {sqlite_id: $sid}) "
-                            "CREATE (e)-[:TAGGED_TO {mapping_type: 'secondary'}]->(s)",
-                            {"eid": entry_id, "sid": sid}
-                        )
-            self._dual_write_graph("update_question_entry", _graph_write)
+            self._rederive_draft_status(entry)
 
         return self.get_question_entry(entry_id)
+
+    def _rederive_draft_status(self, entry: 'QuestionEntry') -> None:
+        """Derive ``is_draft`` again for ``entry`` (its state BEFORE the
+        write) from the row as it is now, and keep the session's count and
+        status in step. Call inside a transaction. The one definition
+        (#462, ``entry_is_draft``) knows a correct entry needs only a
+        subject (#831) and an assistant's entry waits for the student
+        (#1117)."""
+        from ..models import entry_is_draft, missing_required_fields
+        entry_id = entry.id
+        updated_entry = self.get_question_entry(entry_id)
+        was_draft = entry.is_draft
+        missing_fields = missing_required_fields(
+            updated_entry.user_answer, updated_entry.correct_answer,
+            updated_entry.reflection, updated_entry.explanation,
+            has_primary_subject=bool(updated_entry.primary_subjects),
+            is_correct=updated_entry.is_correct)
+        is_now_draft = entry_is_draft(missing_fields, updated_entry.assistant_review)
+
+        self.execute("""
+            UPDATE question_entries
+            SET is_draft = ?, draft_missing_fields = ?, completed_at = ?
+            WHERE id = ?
+        """, (
+            is_now_draft,
+            json.dumps(missing_fields) if missing_fields else None,
+            None if is_now_draft else (entry.completed_at or datetime.now()).isoformat(),
+            entry_id
+        ))
+
+        # Update session entries_completed if whether the entry counts
+        # changed, in both directions (#462): an entry that stops being a
+        # finished mistake comes back off the count, as
+        # delete_question_entry already does. The rule is #831's.
+        was_counted = self._counts_toward_completion(was_draft, entry.is_correct)
+        now_counted = self._counts_toward_completion(
+            is_now_draft, updated_entry.is_correct)
+        if now_counted and not was_counted:
+            self.increment_session_entries_completed(entry.review_session_id)
+        elif was_counted and not now_counted:
+            self.execute("""
+                UPDATE review_sessions
+                SET entries_completed = MAX(0, entries_completed - 1)
+                WHERE id = ?
+            """, (entry.review_session_id,))
+        if not was_draft and is_now_draft:
+            # A session is completed only while every entry in it is
+            # finished (#714): one that now has a draft is back in
+            # progress, so its card offers Continue to that draft.
+            self.execute("""
+                UPDATE review_sessions
+                SET session_status = 'in_progress', completed_at = NULL
+                WHERE id = ? AND session_status = 'completed'
+            """, (entry.review_session_id,))
+
+    def finish_assistant_review(self, entry_id: int) -> 'QuestionEntry':
+        """The student has gone through an entry an assistant made (#1117,
+        owner's decision 4): clear ``assistant_review`` and derive
+        ``is_draft`` again, so the entry is a draft now only if it is
+        missing something. The entry form's own Save calls this (Wave 3);
+        an autosave does not. A no-op on an entry that is not waiting.
+
+        The first such Save of an entry from a block of results also writes
+        what that block would remember for its bank (owner 2026-11-25,
+        "Once I Save one"; ``write_block_memory_on_save``), in the same
+        transaction."""
+        from ..exceptions import QuestionEntryNotFoundError
+        entry = self.get_question_entry(entry_id)
+        if not entry:
+            raise QuestionEntryNotFoundError(f"Question entry {entry_id} not found")
+        if not entry.assistant_review:
+            return entry
+        with self.transaction():
+            self.execute(
+                "UPDATE question_entries SET assistant_review = 0 WHERE id = ?",
+                (entry_id,))
+            self._rederive_draft_status(entry)
+            self.write_block_memory_on_save(entry_id, entry.review_session_id)
+        return self.get_question_entry(entry_id)
+
+    def count_assistant_review_entries(
+            self, exam_context_id: Optional[int] = None) -> Dict[str, Any]:
+        """How many entries an assistant made that the student has not yet
+        gone through (#1117 Wave 3), on one exam or on all of them, and the
+        first of them in :data:`REVIEW_ORDER_SQL`:
+        ``{'count': N, 'first': {'entry_id', 'review_session_id'} | None}``."""
+        where = "rs.user_id = ? AND qe.assistant_review = 1"
+        params: List[Any] = [self.user_id]
+        if exam_context_id is not None:
+            where += " AND rs.exam_context_id = ?"
+            params.append(int(exam_context_id))
+        row = self.fetchone(
+            f"SELECT COUNT(*) AS n FROM question_entries qe JOIN review_sessions rs"
+            f" ON rs.id = qe.review_session_id WHERE {where}", tuple(params))
+        first = self.fetchone(
+            f"SELECT qe.id, qe.review_session_id FROM question_entries qe"
+            f" JOIN review_sessions rs ON rs.id = qe.review_session_id"
+            f" WHERE {where} ORDER BY {REVIEW_ORDER_SQL} LIMIT 1", tuple(params))
+        return {'count': int(row['n']) if row else 0,
+                'first': ({'entry_id': first['id'],
+                           'review_session_id': first['review_session_id']}
+                          if first else None)}
+
+    def set_entry_primary_parent(
+        self,
+        entry_id: int,
+        subject_node_id: int,
+        primary_parent_id: Optional[int],
+    ) -> int:
+        """Set (or clear, with ``None``) which parent an entry's subject is
+        filed under (POLYHIERARCHY_MIGRATION §3.3 / §5.4).
+
+        The entry form's Tag context pill writes this through
+        ``setPrimaryParentForEntry``; an accepted entry proposal writes it
+        for every multi-parent primary subject (Stage 9 polish: never NULL
+        on a new entry). Returns the number of mapping rows changed.
+        """
+        with self.transaction():
+            cursor = self.execute(
+                "UPDATE entry_subject_mappings "
+                "SET primary_parent_id = ? "
+                "WHERE question_entry_id = ? AND subject_node_id = ?",
+                (primary_parent_id, entry_id, subject_node_id),
+            )
+            return cursor.rowcount
 
     def delete_question_entry(self, entry_id: int) -> bool:
         """
@@ -473,31 +592,18 @@ class EntriesMixin:
             # this entry is freed if another entry still holds it and deleted
             # if this was its only attachment. The column's own ON DELETE SET
             # NULL (m036) would leave the second kind as an unreachable orphan.
-            released = self.release_notes_from_entries([entry_id])
+            self.release_notes_from_entries([entry_id])
 
             # Delete will cascade to mappings, tags, media via FK constraints
             self.execute("DELETE FROM question_entries WHERE id = ?", (entry_id,))
 
-            # Decrement session entries_completed if entry was complete
-            if not entry.is_draft:
+            # Decrement session entries_completed if it was a finished mistake
+            if self._counts_toward_completion(entry.is_draft, entry.is_correct):
                 self.execute("""
                     UPDATE review_sessions
                     SET entries_completed = MAX(0, entries_completed - 1)
                     WHERE id = ?
                 """, (entry.review_session_id,))
-
-        # Graph dual-write (after SQLite commit)
-        def _graph_write():
-            self._graph_execute(
-                "MATCH (e:Entry {sqlite_id: $eid}) DETACH DELETE e",
-                {"eid": entry_id}
-            )
-            for note_id in released['deleted_note_ids']:
-                self._graph_execute(
-                    "MATCH (n:Note {sqlite_id: $nid}) DETACH DELETE n",
-                    {"nid": note_id}
-                )
-        self._dual_write_graph("delete_question_entry", _graph_write)
 
         return True
 
@@ -560,6 +666,23 @@ class EntriesMixin:
 
         return results
 
+    def count_subject_search_matches(self, exam_context_id: int,
+                                     query: str) -> int:
+        """How many subjects ``search_subjects`` would match with no limit.
+
+        The same predicate as ``search_subjects``; the MCP server reports it
+        as a page's ``total`` (#984 Wave 0).
+        """
+        exam_config = self.get_exam_context_config(exam_context_id)
+        if not exam_config:
+            return 0
+        row = self.fetchone("""
+            SELECT COUNT(*) AS n
+            FROM subject_nodes
+            WHERE exam_context = ? AND status = 'active' AND name LIKE ?
+        """, (exam_config.exam_name, f"%{query}%"))
+        return int(row['n']) if row else 0
+
     def get_entries_paginated(
         self,
         exam_context_id: Optional[int] = None,
@@ -584,6 +707,9 @@ class EntriesMixin:
         untagged: bool = False,
         counted_subject_id: Optional[int] = None,
         counted_parent_id: Optional[int] = None,
+        session_kind: Optional[str] = None,
+        is_correct: Optional[bool] = None,
+        assistant_review: Optional[bool] = None,
     ) -> Tuple[List['QuestionEntry'], int]:
         """
         Get paginated entries with comprehensive filtering.
@@ -618,6 +744,20 @@ class EntriesMixin:
                 for this subject (primary-only, its subtree reading). (#898)
             counted_parent_id: The deep dive's parent context for
                 ``counted_subject_id``.
+            session_kind: The kind of the entry's session (#998):
+                ``'practice'``, ``'practice_exam'``, ``'unspecified'``
+                (sessions with no kind recorded), or ``None``/``'all'``.
+            is_correct: The entry browser's Result filter (#831 Wave 2):
+                ``False`` mistakes only, ``True`` correct answers only,
+                ``None`` both. A finding view, so the default is both; the
+                page sends its own remembered choice.
+            assistant_review: ``True`` only the entries an assistant made
+                that the student has not yet gone through (#1117 Wave 3,
+                *From the assistant, to review*); ``False`` none of them;
+                ``None`` both. With ``True`` the list is in the order the
+                assistant made them -- session by session, oldest session
+                first, then entry order -- whatever ``sort_by`` says, so a
+                batch of 40 is worked through in the order it was logged.
 
         **The #898 filters land on exactly what the difficulty and time card
         counts.** *Rated* and *timed* are read here as
@@ -691,6 +831,13 @@ class EntriesMixin:
         if session_id is not None:
             conditions.append("qe.review_session_id = ?")
             params.append(session_id)
+
+        # Session kind filter (#998). The one definition shared with the
+        # analytics dashboard's filter, so Unspecified is IS NULL in both.
+        kind_sql, kind_params = self.session_kind_condition(session_kind)
+        if kind_sql:
+            conditions.append(kind_sql)
+            params.extend(kind_params)
 
         # Subject filter.
         #
@@ -838,6 +985,16 @@ class EntriesMixin:
             conditions.append("qe.is_draft = ?")
             params.append(is_draft)
 
+        # Result filter (#831 Wave 2): right or wrong.
+        if is_correct is not None:
+            conditions.append("qe.is_correct = ?")
+            params.append(1 if self._coerce_is_correct(is_correct) else 0)
+
+        # From the assistant, to review (#1117 Wave 3, m057).
+        if assistant_review is not None:
+            conditions.append("qe.assistant_review = ?")
+            params.append(1 if assistant_review else 0)
+
         # Search filter - searches in entry text fields AND associated subject names
         #
         # Deliberately no mapping_type filter (decided, not overlooked). This
@@ -859,9 +1016,10 @@ class EntriesMixin:
                      FROM entry_subject_mappings esm
                      JOIN subject_nodes sn ON esm.subject_node_id = sn.id
                      WHERE sn.name LIKE ?
-                 ))
+                 )
+                 OR qe.id IN (""" + CAPTION_MATCH_SQL + """))
             """)
-            params.extend([search_term] * 6)
+            params.extend([search_term] * 7)
 
         # Field-specific filters
         if field_filters:
@@ -924,6 +1082,8 @@ class EntriesMixin:
             'subject_asc': 'qe.created_at DESC'  # Will be improved with subject join
         }
         order_clause = sort_mapping.get(sort_by, sort_mapping['date_desc'])
+        if assistant_review:
+            order_clause = REVIEW_ORDER_SQL
 
         # Count total
         count_query = f"""
@@ -973,9 +1133,9 @@ class EntriesMixin:
         """
         from ..models import QuestionEntry
 
-        row = self.fetchone("""
+        row = self.fetchone(f"""
             SELECT qe.*,
-                   rs.session_name, rs.date_encountered, rs.total_questions, rs.total_incorrect,
+                   rs.session_name, rs.date_encountered, {self.session_totals_select('rs')},
                    ec.id AS exam_context_id, ec.exam_name, ec.exam_description,
                    qs.source_name, qs.source_type
             FROM question_entries qe
@@ -1006,8 +1166,8 @@ class EntriesMixin:
                 'id': entry.review_session_id,
                 'name': row['session_name'],
                 'date': row['date_encountered'],
-                'total_questions': row['total_questions'],
-                'total_incorrect': row['total_incorrect']
+                'total_questions': row['counted_total_questions'],
+                'total_incorrect': row['counted_total_incorrect']
             },
             'exam': {
                 # The id the detail page scopes Related Topics, subject-name
@@ -1028,7 +1188,8 @@ class EntriesMixin:
         self,
         subject_id: int,
         exam_context_id: int,
-        limit: int = 4
+        limit: int = 4,
+        include_correct: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Get related subjects for the 'Related Topics to Review' panel.
@@ -1081,6 +1242,12 @@ class EntriesMixin:
           node (``create_question_entry`` dedups defensively for exactly
           this reason).
 
+        **Questions answered correctly are counted only with
+        ``include_correct``** (#831): the panel ranks mistakes by default,
+        and since the owner's decision of 2026-11-19 it has its own
+        remembered *Include correct answers* switch (view key
+        ``entry_detail.related_topics``).
+
         ``is_draft`` is deliberately NOT filtered — see the ledger in
         ``docs/planning/ENTRY_COUNT_AUDIT.md``; picking a side belongs to
         that decision, not to this fix.
@@ -1090,6 +1257,8 @@ class EntriesMixin:
             exam_context_id: Exam context — scopes the entry counts, and
                 gates the early return
             limit: Maximum results
+            include_correct: count questions answered correctly too (the
+                panel's switch); off counts mistakes only
 
         Returns:
             List of related subjects with entry counts
@@ -1197,6 +1366,8 @@ class EntriesMixin:
                   AND esm.mapping_type = 'primary'
                   AND rs.user_id = ?
                   AND rs.exam_context_id = ?
+                  -- #831: mistakes only unless the panel's switch is on.
+                  {self.correct_and(include_correct)}
             ) AS entry_count
             FROM subject_nodes sn
             WHERE sn.id IN ({placeholders})
@@ -1262,10 +1433,11 @@ class EntriesMixin:
                     FROM entry_subject_mappings esm
                     JOIN subject_nodes sn ON esm.subject_node_id = sn.id
                     WHERE sn.name LIKE ?
-                )
+                ) OR
+                qe.id IN (""" + CAPTION_MATCH_SQL + """)
             )
         """
-        params = [self.user_id] + [search_term] * 7
+        params = [self.user_id] + [search_term] * 8
 
         if exam_context_id:
             sql += " AND rs.exam_context_id = ?"
@@ -1340,6 +1512,31 @@ class EntriesMixin:
 
         return entries
 
+    def count_entries_for_exam(self, exam_context_id: int) -> int:
+        """Count the entries logged on one exam, drafts included (#686).
+
+        The dashboard exam card's "N logged" figure. It read
+        ``len(get_recent_questions(...))`` until #686, which counted the
+        ``question_analyses`` table -- a table nothing in the application
+        writes -- and was capped at 50, so the card read "0 logged" on every
+        profile WIMI created. Entries live in ``question_entries``, scoped to
+        an exam through their review session.
+
+        Drafts are counted: a draft is a mistake that happened with its
+        reflection unfinished, and #12's policy is that drafts count
+        everywhere except goals.
+        """
+        row = self.fetchone(
+            """
+            SELECT COUNT(*) AS n
+            FROM question_entries qe
+            JOIN review_sessions rs ON qe.review_session_id = rs.id
+            WHERE rs.user_id = ? AND rs.exam_context_id = ?
+            """,
+            (self.user_id, exam_context_id),
+        )
+        return int(row['n']) if row else 0
+
     def get_entry_statistics(
         self,
         exam_context_id: Optional[int] = None
@@ -1379,6 +1576,21 @@ class EntriesMixin:
             tuple(params)
         )
         drafts = draft_row['count'] if draft_row else 0
+
+        # Correct answers (#831 Wave 2): the entry browser's header shows
+        # them beside the drafts. ``incorrect`` is the rest of ``total``.
+        correct_row = self.fetchone(
+            f"SELECT COUNT(*) as count {base_query} AND qe.is_correct = 1",
+            tuple(params)
+        )
+        correct = correct_row['count'] if correct_row else 0
+
+        # #1117 Wave 3: made by an assistant and not yet gone through.
+        review_row = self.fetchone(
+            f"SELECT COUNT(*) as count {base_query} AND qe.assistant_review = 1",
+            tuple(params)
+        )
+        to_review = review_row['count'] if review_row else 0
 
         # Entries this week
         week_row = self.fetchone(
@@ -1422,6 +1634,9 @@ class EntriesMixin:
             'total': total,
             'drafts': drafts,
             'completed': total - drafts,
+            'correct': correct,
+            'incorrect': total - correct,
+            'to_review': to_review,
             'this_week': this_week,
             'this_month': this_month,
             'by_difficulty': by_difficulty,
@@ -1458,17 +1673,17 @@ class EntriesMixin:
         * **The graph-first shortcut is gone.** It asked LadybugDB for the
           entry ids and returned that answer whenever it was non-empty,
           which bypassed the SQL above entirely — including the §5.4
-          predicate. ``GraphMixin._etl_subjects`` builds ``HAS_CHILD``
-          exclusively from the legacy ``subject_nodes.parent_id`` column and
-          ``EdgesMixin`` performs no graph dual-write, so the graph cannot
-          see a second parent and answers every polyhierarchy question with
-          the legacy single-parent one. ``_graph_read_ready`` defaults to
-          True, so the shortcut fired in production. Same defect, same
-          cause and same resolution as the one recorded on
+          predicate. The graph's ETL built ``HAS_CHILD`` exclusively from
+          the legacy ``subject_nodes.parent_id`` column and ``EdgesMixin``
+          performed no graph dual-write, so the graph could not see a
+          second parent and answered every polyhierarchy question with the
+          legacy single-parent one. Its read-ready flag defaulted to True,
+          so the shortcut fired in production. Same defect, same cause and
+          same resolution as the one recorded on
           :meth:`SharedHelpersMixin._get_descendant_node_ids` and
           :meth:`SharedHelpersMixin._build_subject_path`: **do not re-add
-          it** without first rebuilding the ETL on ``subject_edges`` and
-          adding dual-writes to ``EdgesMixin``.
+          it.** The whole graph layer was removed in #1007 Wave 0
+          (2026-11-15); SQLite is the only store.
         * **``exam_context_id`` is now accepted** so a caller can scope to
           one exam. It defaults to None (no scoping) to keep the existing
           signature working.

@@ -22,8 +22,14 @@
 
     function $(id) { return document.getElementById(id); }
 
-    function label(plan) {
-        return plan.title || plan.exam_name || 'a planned session';
+    // A plan dict carries exam_context_id and no exam name, so an untitled
+    // plan is named from the profile's exams, read once in load(). Without a
+    // title or an exam the sentences are worded to need no name (#1057: the
+    // old fallback read "You planned a planned session for today").
+    let examNames = new Map();
+
+    function examName(plan) {
+        return plan.exam_context_id ? examNames.get(plan.exam_context_id) || null : null;
     }
 
     function describe(rem) {
@@ -31,23 +37,33 @@
         const overdue = rem.overdue || [];
         const parts = [];
         if (due.length === 1) {
-            parts.push('You planned ' + label(due[0]) + ' for today'
-                + (due[0].planned_start_time ? ' at ' + due[0].planned_start_time : '') + '.');
+            const at = due[0].planned_start_time ? ' at ' + due[0].planned_start_time : '';
+            const exam = examName(due[0]);
+            if (due[0].title) parts.push('You planned ' + due[0].title + ' for today' + at + '.');
+            else if (exam) parts.push('You planned a ' + exam + ' session for today' + at + '.');
+            else parts.push('You have a session planned for today' + at + '.');
         } else if (due.length > 1) {
             parts.push('You planned ' + due.length + ' sessions for today.');
         }
         if (overdue.length === 1) {
-            parts.push('A session you planned for ' + overdue[0].planned_date + ' (' + label(overdue[0]) + ') has not happened yet.');
+            const name = overdue[0].title || examName(overdue[0]);
+            parts.push('A session you planned for ' + overdue[0].planned_date
+                + (name ? ' (' + name + ')' : '') + ' has not happened yet.');
         } else if (overdue.length > 1) {
             parts.push(overdue.length + ' planned sessions are overdue; the oldest was for ' + overdue[0].planned_date + '.');
         }
         return parts.join(' ');
     }
 
+    function calendarHref(plan) {
+        return 'calendar.html' + (plan.planned_date ? '?date=' + encodeURIComponent(plan.planned_date) : '');
+    }
+
     function startHref(plan) {
         // A series occurrence has no row yet; the calendar materialises it on
-        // Start, so send the student there instead of to session setup.
-        if (plan.id === null || plan.id === undefined) return 'calendar.html';
+        // Start, so send the student there instead of to session setup, on
+        // the plan's own day rather than today (#1057).
+        if (plan.id === null || plan.id === undefined) return calendarHref(plan);
         const q = 'planned_id=' + encodeURIComponent(plan.id)
             + (plan.exam_context_id ? '&exam_id=' + encodeURIComponent(plan.exam_context_id) : '');
         return 'session_setup.html?' + q;
@@ -77,12 +93,19 @@
         const due = rem.due_today || [];
         const overdue = rem.overdue || [];
         if (!due.length && !overdue.length) return;
+        try {
+            const exams = await api.getAllExamContexts(false);
+            examNames = new Map((exams || []).map(ex => [ex.id, ex.exam_name]));
+        } catch (err) {
+            console.warn('exam names unavailable for the reminder:', err);   // worded without them
+        }
 
         $('session-reminder-text').textContent = describe(rem);
         const start = $('session-reminder-start');
         const first = due[0] || overdue[0];
         start.href = startHref(first);
         start.textContent = first.id === null || first.id === undefined ? 'Open calendar' : 'Start session';
+        $('session-reminder-calendar').href = calendarHref(first);
         $('session-reminder-calendar').hidden = start.href.indexOf('calendar.html') !== -1;
         $('session-reminder-dismiss').addEventListener('click', function () { dismiss(box); }, { once: true });
         box.hidden = false;

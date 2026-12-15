@@ -1055,25 +1055,25 @@ class RelationsMixin:
                 return adopted
 
             if type_row is None:
-                # "Edit or remove it" named an action that exists at no
-                # layer (#484): this domain has create / confirm / delete and
-                # NO update, there is no bridge slot, and the panel row's only
-                # action is Remove. #174's rule applies to a message as much
-                # as to a control -- so it names the route that exists, and
-                # says what that route costs, because remove-and-rewrite is
-                # not a free substitute for an edit.
+                # #484 then #1007: this said "Edit or remove it" while no
+                # edit existed at any layer, was corrected to name Remove
+                # only, and names Edit again now that
+                # ``update_subject_relation`` and the panel's Edit action
+                # exist (#1007 Wave 4b). #174's rule applies to a message as
+                # much as to a control: name only what is pressable.
+                # test_relation_refusal_names_a_real_action.py checks both
+                # halves.
                 raise ValidationError(
                     "Those two subjects already carry a relation in that "
-                    "direction. Remove it from the panel and write it again "
-                    "to change what it says; the new one starts its own "
-                    "history."
+                    "direction. Edit it from the panel to change what it "
+                    "says, or remove it."
                 )
             # The typed variant, same correction (#484).
             raise ValidationError(
                 f'Those two subjects are already related by "{type_row["label"]}"'
                 + ("." if type_row['is_symmetric'] else " in that direction.")
-                + " Remove it from the panel and write it again to change what"
-                + " it says; the new one starts its own history."
+                + " Edit it from the panel to change what it says, or remove"
+                + " it."
             )
 
         with self.transaction():
@@ -1105,6 +1105,8 @@ class RelationsMixin:
         reason: Optional[str] = None,
         relation_type_id: Optional[int] = None,
         change_type: bool = False,
+        from_subject_id: Optional[int] = None,
+        to_subject_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Endorse an extracted relation, optionally editing it first (#60).
 
@@ -1133,6 +1135,14 @@ class RelationsMixin:
                 a bare default could not distinguish "leave the type alone"
                 from "make it untyped" -- and silently doing the wrong one of
                 those would retype a relation the student did not retype.
+            from_subject_id, to_subject_id: different endpoints, for a
+                proposal that named the right idea between the wrong subjects
+                or read it backwards. ``None`` keeps that end. Swapping the
+                two is how the card reverses a relation. Each new end must be
+                an active subject of the same exam, and the two must differ.
+                A pair the student chose here is theirs, so an m027 rejection
+                of it is not consulted, exactly as for a relation written by
+                hand.
 
         Changing the type at confirmation is not a convenience: #4904 measured
         **11 of 31 rejections as "right pair, wrong type"**, and those are
@@ -1159,21 +1169,35 @@ class RelationsMixin:
         if row is None:
             raise SubjectNodeError(f"Relation {relation_id} not found")
 
-        if row['confirmed_at'] is not None and reason is None and not change_type:
+        moving = ((from_subject_id is not None
+                   and int(from_subject_id) != row['from_subject_id'])
+                  or (to_subject_id is not None
+                      and int(to_subject_id) != row['to_subject_id']))
+        if (row['confirmed_at'] is not None and reason is None
+                and not change_type and not moving):
             return self.get_subject_relation(relation_id)
 
         from_id, to_id = row['from_subject_id'], row['to_subject_id']
+        if moving:
+            from_id, to_id = self._moved_relation_ends(
+                row,
+                int(from_subject_id) if from_subject_id is not None else from_id,
+                int(to_subject_id) if to_subject_id is not None else to_id)
         new_type = row['relation_type_id']
+        type_row = None
         if change_type:
             new_type = int(relation_type_id) if relation_type_id is not None else None
-            if new_type is not None:
-                type_row = self._usable_relation_type(new_type, from_id)
-                if type_row['is_symmetric'] and from_id > to_id:
-                    # A symmetric type is one relation stored as (min, max).
-                    # Retyping an asymmetric relation to a symmetric type can
-                    # therefore require reversing the stored direction, which
-                    # m026's triggers would otherwise refuse.
-                    from_id, to_id = to_id, from_id
+        if new_type is not None and (change_type or moving):
+            type_row = self._usable_relation_type(new_type, from_id) \
+                if change_type else self._relation_type_row(new_type)
+            if type_row['is_symmetric'] and from_id > to_id:
+                # A symmetric type is one relation stored as (min, max).
+                # Retyping an asymmetric relation to a symmetric type, or
+                # choosing new ends for a symmetric one, can therefore require
+                # reversing the stored direction, which m026's triggers would
+                # otherwise refuse.
+                from_id, to_id = to_id, from_id
+        if change_type or moving:
             if (from_id, to_id, new_type) != (
                     row['from_subject_id'], row['to_subject_id'],
                     row['relation_type_id']):
@@ -1185,11 +1209,12 @@ class RelationsMixin:
                     (from_id, to_id, new_type, relation_id),
                 )
                 if clash is not None:
-                    label = type_row['label'] if new_type is not None else 'that type'
+                    label = (type_row['label'] if type_row is not None
+                             else 'that type')
                     raise ValidationError(
                         f'Those two subjects already carry a relation by '
-                        f'"{label}". Remove that one first, or reject this '
-                        f'proposal instead of retyping it.'
+                        f'"{label}". Edit or remove that one first, or reject '
+                        f'this proposal instead of changing it.'
                     )
 
         text = self._validated_reason(
@@ -1218,6 +1243,31 @@ class RelationsMixin:
             )
         return self.get_subject_relation(relation_id)
 
+    def _moved_relation_ends(self, row, from_id: int, to_id: int):
+        """Check the ends a student chose while confirming a proposal.
+
+        The same refusals as a relation written by hand, each a sentence:
+        a self-loop, a missing or archived subject. One more that the create
+        path leaves to its search box: both ends stay in the proposal's own
+        exam, because its type and its source entry belong to that exam.
+        """
+        if from_id == to_id:
+            raise ValidationError(
+                "A subject cannot be related to itself. Choose a different "
+                "subject for one end.")
+        exam = self._relation_subject_row(row['from_subject_id'])['exam_context']
+        for node_id in (from_id, to_id):
+            node = self._relation_subject_row(node_id)
+            if node['status'] != 'active':
+                raise SubjectNodeError(
+                    f"{node['name']} is {node['status']}, so a relation to it "
+                    f"would be hidden the moment it was written.")
+            if node['exam_context'] != exam:
+                raise ValidationError(
+                    f"{node['name']} belongs to another exam. A relation "
+                    f"joins two subjects of the same exam.")
+        return from_id, to_id
+
     def get_subject_relation(self, relation_id: int) -> Optional[Dict[str, Any]]:
         """One relation row as a dict, or ``None``."""
         row = self.fetchone(
@@ -1243,6 +1293,154 @@ class RelationsMixin:
             self.execute("DELETE FROM subject_relations WHERE id = ?", (relation_id,))
         return True
 
+    def update_subject_relation(
+        self,
+        relation_id: int,
+        *,
+        reason: str,
+        relation_type_id: Optional[int] = None,
+        change_type: bool = False,
+        read_from_subject_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Edit a confirmed relation's reason and, optionally, its type (#1007).
+
+        The owner's decision on #1007 (comment 13665): a relation the student
+        can see may have its **reason** and its **type** changed, and nothing
+        else. Its two subjects and its direction are what make it *this*
+        relation; changing either is a different relation, which is Remove
+        and Link again. Strength is not part of this edit either.
+
+        Args:
+            relation_id: the relation to edit.
+            reason: the new sentence. Required and non-blank, exactly as at
+                creation (#14 decision 2); there is no edit that leaves a
+                relation unexplained.
+            relation_type_id: the new type, or ``None`` **with**
+                ``change_type=True`` to make it untyped. The same convention
+                as :meth:`confirm_subject_relation`, for the same reason:
+                ``None`` is a legitimate value of the column.
+            change_type: whether ``relation_type_id`` is meant at all.
+            read_from_subject_id: needed only when a **symmetric** relation
+                becomes an asymmetric one. A symmetric relation has no
+                direction (it is stored once, smaller id first), so the
+                asymmetric type has to be told which subject it starts at:
+                this one. Ignored when the direction already exists, and
+                refused if it would reverse one.
+
+        Re-canonicalisation. m026's triggers refuse a symmetric-typed row
+        stored with ``from > to``, so a move *to* a symmetric type swaps the
+        endpoints into canonical order first. A move *from* a symmetric type
+        stores the endpoints in the order ``read_from_subject_id`` gives.
+
+        Returns:
+            The updated row as a dict.
+
+        Raises:
+            SubjectNodeError: no such relation.
+            ValidationError: a blank or oversized reason; a relation that is
+                an unconfirmed suggestion or is hidden with an archived
+                subject; a retired or foreign type; a direction change; or a
+                type change that would collide with a relation that already
+                holds the pair (m026's ``UNIQUE(from, to, relation_type_id)``).
+        """
+        row = self.fetchone(
+            "SELECT * FROM subject_relations WHERE id = ? "
+            "/* includes-unconfirmed: so an unconfirmed one gets a sentence */",
+            (relation_id,),
+        )
+        if row is None:
+            raise SubjectNodeError(f"Relation {relation_id} not found")
+        if row['confirmed_at'] is None:
+            raise ValidationError(
+                "That relation is still a suggestion waiting for you to "
+                "confirm it, so there is nothing of yours to edit yet. Confirm "
+                "or reject it where it was suggested.")
+        if row['hidden_batch_id'] is not None:
+            raise ValidationError(
+                "That relation is hidden because one of its subjects is "
+                "archived. Restore the subject to edit it.")
+
+        text = self._validated_reason(reason)
+
+        old_from, old_to = row['from_subject_id'], row['to_subject_id']
+        old_type = row['relation_type_id']
+        old_symmetric = False
+        if old_type is not None:
+            old_symmetric = bool(self._relation_type_row(old_type)['is_symmetric'])
+
+        new_type = old_type
+        new_from, new_to = old_from, old_to
+        type_row = None
+        if change_type:
+            new_type = (int(relation_type_id)
+                        if relation_type_id is not None else None)
+        if new_type != old_type:
+            new_symmetric = False
+            if new_type is not None:
+                type_row = self._usable_relation_type(new_type, old_from)
+                new_symmetric = bool(type_row['is_symmetric'])
+            if new_symmetric:
+                # One relation, one row, smaller id first -- whichever way
+                # round it was stored before.
+                new_from, new_to = min(old_from, old_to), max(old_from, old_to)
+            elif old_symmetric:
+                # The direction is being defined, not changed: a symmetric
+                # relation never had one. So it has to be stated.
+                if read_from_subject_id not in (old_from, old_to):
+                    raise ValidationError(
+                        "Say which of the two subjects this relation starts "
+                        "from: a symmetric relation has no direction until "
+                        "it is given a one-way type.")
+                new_from = int(read_from_subject_id)
+                new_to = old_to if new_from == old_from else old_from
+
+        if (not old_symmetric and read_from_subject_id is not None
+                and int(read_from_subject_id) != old_from
+                and (type_row is None or not type_row['is_symmetric'])):
+            raise ValidationError(
+                "A relation's direction cannot be edited: it would be a "
+                "different relation. Remove this one and link the topics "
+                "again the other way round.")
+
+        if (new_from, new_to, new_type) != (old_from, old_to, old_type):
+            clash = self.fetchone(
+                "SELECT id, confirmed_at FROM subject_relations "
+                "WHERE from_subject_id = ? AND to_subject_id = ? "
+                "AND relation_type_id IS ? AND id <> ? "
+                "/* includes-unconfirmed: the UNIQUE does not filter */",
+                (new_from, new_to, new_type, relation_id),
+            )
+            if clash is not None:
+                label = (f'"{type_row["label"]}"' if type_row is not None
+                         else 'no type')
+                if clash['confirmed_at'] is None:
+                    raise ValidationError(
+                        f"WIMI has already suggested a relation between these "
+                        f"two subjects with {label}, and it is waiting for "
+                        f"you to confirm or reject it. Do that first, or "
+                        f"choose another type.")
+                raise ValidationError(
+                    f"These two subjects already carry a relation with "
+                    f"{label}"
+                    + ("." if type_row is not None and type_row['is_symmetric']
+                       else " in that direction.")
+                    + " Choose another type, or edit that relation instead.")
+
+        with self.transaction():
+            self.execute(
+                "UPDATE subject_relations SET reason = ?, relation_type_id = ?, "
+                "from_subject_id = ?, to_subject_id = ? WHERE id = ?",
+                (text, new_type, new_from, new_to, relation_id),
+            )
+
+        if self.error_logger:
+            self.error_logger.info(
+                f"edited subject relation {relation_id}: "
+                f"{new_from} -> {new_to}, type {old_type} -> {new_type}",
+                category=ErrorCategory.DATABASE,
+            )
+        return self.get_subject_relation(relation_id)
+
     # ------------------------------------------------------------------
     # What the extractor is allowed to name (#60, #380 decision 2)
     # ------------------------------------------------------------------
@@ -1258,8 +1456,9 @@ class RelationsMixin:
         **``explanation`` is HTML**, exactly as stored:
         ``question_entry.js`` saves ``explanationEditor.getContent().html``.
         It is returned raw and the caller passes it through
-        :func:`~app.relation_extraction.runtime.plain_text`, because deciding
-        what the model sees belongs with the model rather than in a SELECT.
+        :func:`~app.assistant.relations.plain_text` (#1007 Wave 2), because
+        deciding what the model sees belongs with the model rather than in a
+        SELECT.
 
         Raises:
             SubjectNodeError: no such entry. A sentence rather than ``None``,
@@ -1298,9 +1497,10 @@ class RelationsMixin:
         would mean pairs a student can relate by hand but that can never be
         proposed.
 
-        Returns rows of ``{'id', 'name', 'dimension_id', 'aliases'}``, shaped
-        for :meth:`app.relation_extraction.matching.Vocabulary.from_subjects`,
-        which is where the matching rule itself lives.
+        Returns rows of ``{'id', 'name', 'dimension_id', 'aliases'}``, which
+        :func:`app.assistant.relations.build_prompt` lists for the assistant
+        (#1007 Wave 2). The local model's exact matcher that used to read them,
+        ``app.relation_extraction.matching``, was deleted in #1007 Wave 3.
 
         **Two queries, not one per subject.** ``get_all_subjects_with_aliases_for_exam``
         already answers almost this question and is the wrong tool here: it
@@ -1395,8 +1595,9 @@ class RelationsMixin:
         does not release the UNIQUE.
 
         Symmetric types are already stored canonically (m026), so these
-        triples are in the same order
-        :func:`~app.relation_extraction.matching.canonical_pair` produces.
+        triples are in the same order the canonical pairing produces
+        (``_canonical_rejection_pair``; the local model's
+        ``matching.canonical_pair`` went in #1007 Wave 3).
         """
         rows = self.fetchall(
             "SELECT r.from_subject_id, r.to_subject_id, r.relation_type_id "
@@ -1566,7 +1767,7 @@ class RelationsMixin:
             raise ValidationError(
                 "A 'misread' rejection needs the entry it came from: it says "
                 "this sentence was parsed wrongly, so without the entry it "
-                "would suppress nothing. Use 'not_related' for a judgement "
+                "would suppress nothing. Use 'not_related' for a judgment "
                 "about the two subjects themselves."
             )
 

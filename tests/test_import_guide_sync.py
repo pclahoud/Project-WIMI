@@ -68,6 +68,17 @@ def fake_repo(tmp_path: Path) -> Path:
         "</body>\n",
         encoding="utf-8",
     )
+    # #1107: the session import guide and its embed.
+    (tmp_path / sync.SESSION_SOURCE).write_text(
+        "# Session guide\n\nSession body.\n", encoding="utf-8")
+    (tmp_path / sync.SESSION_EMBED_HOST).write_text(
+        "<body>\n"
+        f"    {sync.SESSION_EMBED_OPEN}\n"
+        "PLACEHOLDER\n"
+        "    </script>\n"
+        "</body>\n",
+        encoding="utf-8",
+    )
     sync.write(tmp_path)
     return tmp_path
 
@@ -102,6 +113,30 @@ def test_gate_fails_on_a_desynced_embed(fake_repo: Path):
     sync.write(fake_repo)
     assert sync.audit(fake_repo) == {}
     assert "Body text." in html_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_gate_fails_on_a_desynced_session_guide_embed(fake_repo: Path):
+    """#1107's deliberate-desync control: the session import guide's embed
+    in session_setup.html drifting is caught, and --write repairs it."""
+    html_path = fake_repo / sync.SESSION_EMBED_HOST
+    html_path.write_text(
+        html_path.read_text(encoding="utf-8").replace("Session body.", "Drifted."),
+        encoding="utf-8",
+    )
+    problems = sync.audit(fake_repo)
+    assert list(problems) == [str(sync.SESSION_EMBED_HOST)]
+    assert "Drifted." in problems[str(sync.SESSION_EMBED_HOST)]
+    sync.write(fake_repo)
+    assert sync.audit(fake_repo) == {}
+    assert "Session body." in html_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_gate_fails_when_the_session_embed_block_is_gone(fake_repo: Path):
+    (fake_repo / sync.SESSION_EMBED_HOST).write_text("<body></body>\n", encoding="utf-8")
+    with pytest.raises(sync.GuideError):
+        sync.audit(fake_repo)
 
 
 @pytest.mark.unit

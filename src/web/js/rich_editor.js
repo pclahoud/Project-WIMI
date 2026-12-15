@@ -51,6 +51,11 @@ class RichEditor {
         this.placeholder = options.placeholder || 'Enter text here...';
         this.initialContent = options.initialContent || null;
         this.onChange = options.onChange || null;
+        // Called on TinyMCE's `input` event: typing or pasting by the
+        // student, which setContent() never fires (#1117 Wave 3 reads it as
+        // the student's edit of a field the assistant filled, which clears
+        // that field's "Entered by the AI assistant" bubble).
+        this.onInput = options.onInput || null;
         // Fired once, after the ``init`` event has applied any content
         // queued through setContent() before TinyMCE was ready. Until
         // then isEmpty()/getContent() answer for an empty editor, so a
@@ -339,7 +344,31 @@ class RichEditor {
                     }
                 });
 
-                editor.on('keyup', () => {
+                editor.on('input', () => {
+                    if (self.onInput) self.onInput();
+                });
+
+                // A key that cannot change the content is not a change. The
+                // entry form steps to another entry on Alt+PageDown (#1030);
+                // with the caret in an editor, releasing those keys after the
+                // next entry has loaded marked that entry dirty, so the next
+                // step stopped at the unsaved-changes question.
+                // Nor is a key that only moves the caret (2026-11-27): with
+                // Left and Right stepping between entries from the page, a
+                // caret moved in an editor left the entry marked unsaved, so
+                // the next Right stopped at the unsaved-changes question.
+                const NOT_AN_EDIT = new Set(['Alt', 'Control', 'Shift', 'Meta', 'PageUp', 'PageDown',
+                    'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End',
+                    'Escape', 'CapsLock']);
+                editor.on('keyup', (e) => {
+                    if (e && NOT_AN_EDIT.has(e.key)) return;
+                    // Nor is releasing a Ctrl/Meta+Shift chord: Got it right's
+                    // Ctrl+Shift+G (#831 Wave 2) saves and opens the next slot,
+                    // and its G released here marked that fresh slot dirty. A
+                    // chord that does edit (redo, paste) fires TinyMCE's own
+                    // change/input event, which still reaches onChange.
+                    if (e && (e.ctrlKey || e.metaKey) && e.shiftKey
+                            && typeof e.key === 'string' && e.key.length === 1) return;
                     if (self.onChange) {
                         self.onChange();
                     }
@@ -356,13 +385,18 @@ class RichEditor {
                 // and Ctrl-only chords (TinyMCE's own Ctrl+B and friends) are
                 // not forwarded; Escape is, so a dialog holding one of these
                 // editors can close from inside it, unless TinyMCE already
-                // used the press for a menu of its own.
+                // used the press for a menu of its own. Alt+PageUp and
+                // Alt+PageDown are forwarded too (#1030): the entry form steps
+                // between entries on them, and inside an editor neither has a
+                // meaning of its own.
                 editor.on('keydown', (e) => {
                     if (typeof e.key !== 'string') return;
                     const isEscape = e.key === 'Escape'
                         && !(typeof e.isDefaultPrevented === 'function' && e.isDefaultPrevented());
                     const isChord = (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.length === 1;
-                    if (!isEscape && !isChord) return;
+                    const isPaging = e.altKey && !e.ctrlKey && !e.metaKey
+                        && (e.key === 'PageUp' || e.key === 'PageDown');
+                    if (!isEscape && !isChord && !isPaging) return;
                     const forwarded = new CustomEvent('wimi:editor-shortcut', {
                         bubbles: false,
                         cancelable: true,
@@ -655,6 +689,9 @@ class RichEditor {
             a { color: ${c.colorPrimary}; }
             .math-tex { background: ${c.bgSecondary}; }
             .math-tex:hover { background: ${c.bgTertiary}; }
+            /* The empty editor's hint. TinyMCE's own content skin paints it a
+               fixed dark navy, invisible on a dark theme's background. */
+            .mce-content-body[data-mce-placeholder]:not(.mce-visualblocks)::before { color: ${c.textMuted}; }
         `;
 
         let styleEl = doc.getElementById('wimi-theme-override');
@@ -845,6 +882,7 @@ class RichEditor {
         // Set the content
         console.log('[RichEditor] Calling editor.setContent with HTML length:', htmlContent.length);
         this.editor.setContent(htmlContent);
+        this._resetUndoBaseline();
 
         // Verify the content was set and retry if tables were lost
         setTimeout(() => {
@@ -1055,11 +1093,30 @@ class RichEditor {
     }
 
     /**
+     * Make content the app has just put in the editor its undo baseline.
+     *
+     * TinyMCE compares the editor with its last undo level when a navigation
+     * key is released and, finding them different, adds a level and fires
+     * `change`. Content set from code adds no level of its own, so the first
+     * PageDown or arrow key after the entry form loads an entry reported the
+     * loaded text as the student's edit and marked the entry dirty (#1030:
+     * Alt+PageDown from inside an editor, released after the next entry had
+     * loaded). It also meant Undo could put the previous entry's text back.
+     */
+    _resetUndoBaseline() {
+        const undo = this.editor && this.editor.undoManager;
+        if (!undo) return;
+        undo.clear();
+        undo.add();
+    }
+
+    /**
      * Clear all content
      */
     clear() {
         if (this.editor && this.isInitialized) {
             this.editor.setContent('');
+            this._resetUndoBaseline();
         } else {
             // Queue empty content if not initialized yet
             this._pendingContent = '';

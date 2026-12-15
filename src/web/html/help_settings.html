@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 27</p>
+                <p class="help-eyebrow">Chapter 28</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Settings, and what each one changes</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -64,7 +65,7 @@
 
 ## In short
 
-Settings is fifteen panels behind the gear at the top right of the dashboard, and nothing you change there takes effect anywhere else until you press Save. The lower half of one panel is openly marked Coming Soon, with its controls greyed out. A few controls save themselves the moment you change them instead of waiting for Save, and a few belong to this computer rather than to your profile. This chapter is a tour, and it says which is which, because a settings page you cannot trust is worse than one with fewer settings on it.
+Settings is fifteen panels behind the gear at the top right of the dashboard, and nothing you change there takes effect anywhere else until you press Save. The lower half of one panel is openly marked Coming Soon, with its controls grayed out. A few controls save themselves the moment you change them instead of waiting for Save, and a few belong to this computer rather than to your profile. This chapter is a tour, and it says which is which, because a settings page you cannot trust is worse than one with fewer settings on it.
 
 ## Getting there, and getting out
 
@@ -121,14 +122,14 @@ text: This is not an undo. It writes the shipped default over everything the
 It asks for confirmation, and then it writes the shipped default value over
 **every** setting the page's **Save** button covers — on every panel, not just
 the one you are looking at, and not just the ones you changed in this visit.
-Your theme, your colours, your timer lengths and your keyboard shortcuts all go
+Your theme, your colors, your timer lengths and your keyboard shortcuts all go
 back to how they arrived.
 
 Two kinds of thing it does **not** reset, which is worth knowing because nothing
 on screen says so:
 
 - **Your data**: your exams, your subjects and all of your entries. Reset what Save covers is a settings reset, never a data reset.
-- **Controls that save themselves** instead of waiting for the page's Save. Those are the per-exam choices under **Per-Exam Analytics Configuration**, which have their own **Save Exam Analytics** button; each question bank's web address and its **Desktop site** switch, both saved the moment you change them; the whole **Anki Integration** panel, which saves each control the moment it changes; and the switches and settings of add-ons. Each keeps whatever you last saved.
+- **Controls that save themselves** instead of waiting for the page's Save. Those are the per-exam choices under **Per-Exam Analytics Configuration**, which have their own **Save Exam Analytics** button; each question bank's web address, its **Desktop site** switch and the exams it is listed on, all saved the moment you change them; the whole **Anki Integration** panel, which saves each control the moment it changes; and the switches and settings of add-ons. Each keeps whatever you last saved.
 
 Every control that waits for the page's Save does go back, the three Question
 Banks choices included. They were the exception until recently, and silently.
@@ -144,25 +145,25 @@ Midnight and High Contrast.
 
 A theme in WIMI is a set of background and text shades, from the page behind
 everything to the cards and panels sitting on it. It is **not** the accent
-colour; that is the next section, and the two interact in a way that surprises
+color; that is the next section, and the two interact in a way that surprises
 people.
 
-**Be aware that the themes have known colour problems and WIMI's tracker is
+**Be aware that the themes have known color problems and WIMI's tracker is
 honest about them.** Some small, quiet text — captions inside nested cards,
 the dimension prefix on a filled subject chip — does not reach the contrast WIMI
 is aiming for, in several of the six, and on a dark theme a tinted background
-behind accent-coloured text can come out lighter than the theme intends. These
+behind accent-colored text can come out lighter than the theme intends. These
 are open and being worked through. If a label is hard to read, that is a
 reasonable thing to have noticed rather than a problem with your eyes or your
 screen, and switching themes may well fix that particular label.
 
-### Your two colours
+### Your two colors
 
 <!-- tour
 page: settings
 anchor: settings-appearance-primary-color-picker
-text: Choose the theme first and the colour second, because picking a theme
-  overwrites both of your colours with its own pair. Your colour then wins
+text: Choose the theme first and the color second, because picking a theme
+  overwrites both of your colors with its own pair. Your color then wins
   over the theme on every page, until you change theme again.
 -->
 
@@ -173,17 +174,17 @@ into; they are two views of one setting.
 
 The part that catches people:
 
-- **Choosing a theme overwrites both colours** with that theme's own pair, immediately, in the live preview. If you had typed a colour you liked and then went looking at themes, it is gone — press Cancel before saving and you get it back.
-- **Your colour then wins over the theme**, everywhere, on every page. The theme supplies the greys; the accent is always yours. That is why a colour picked under one theme follows you into the next one you choose, until you change theme again.
+- **Choosing a theme overwrites both colors** with that theme's own pair, immediately, in the live preview. If you had typed a color you liked and then went looking at themes, it is gone — press Cancel before saving and you get it back.
+- **Your color then wins over the theme**, everywhere, on every page. The theme supplies the grays; the accent is always yours. That is why a color picked under one theme follows you into the next one you choose, until you change theme again.
 
-So the working order is: pick the theme first, then the colour.
+So the working order is: pick the theme first, then the color.
 
 ### Fonts, size, density and animation
 
 - **Font Family** — System Default, Sans Serif, Serif or Monospace, for the interface. Your own writing keeps its own typeface, so changing this never reflows an answer or a reflection you have written.
 - **Font Size** — ten steps from 12 px to 24 px. It scales the whole interface, not just body text.
 - **UI Density** — Compact, Comfortable or Spacious. It changes the padding and gaps everywhere, which is the fastest way to fit more on a small screen without shrinking the text.
-- **Show Animations** — untick it and every transition and animation in WIMI is switched off. Useful on a slow machine, and useful if movement bothers you.
+- **Show Animations** — uncheck it and every transition and animation in WIMI is switched off. Useful on a slow machine, and useful if movement bothers you.
 
 All four preview live on the Settings page itself before you save.
 
@@ -206,7 +207,7 @@ The timer these numbers configure has its own chapter, [The session timer, round
 
 **Only take breaks when I ask** governs one thing: whether reaching the end of a
 work round offers you a break by itself. Leave it off and the end of a round
-offers one, which is what WIMI has always done. Tick it and the round ends
+offers one, which is what WIMI has always done. Check it and the round ends
 quietly.
 
 Either way there is a **Take a break** button beside the countdown on the entry
@@ -235,7 +236,7 @@ Taking the per-exam half first. Choose an exam and you get three things:
 
 - **Default Dimension Filter** — which dimension the subject sunburst and the mistake-type chart open filtered to for that exam, and which dimension **Subject vs Exam Weight Analysis** starts on. "All Dimensions" means unfiltered in the two charts; the weight analysis then asks you to choose one. On an exam with no dimensions this does not appear.
 - **Minimum mistakes before a subject is flagged** — in Subject vs Exam Weight Analysis, a subject counts as over-represented only once it has at least this many mistakes, including those on the subjects beneath it. It starts at 3; 1 flags a subject on its first mistake.
-- **Chart Visibility** — a tick box per chart on the analytics dashboard, so you can switch off the ones you do not read. Three of them are only meaningful on an exam with more than one dimension, and they are marked as such.
+- **Chart Visibility** — a checkbox per chart on the analytics dashboard, so you can switch off the ones you do not read. Three of them are only meaningful on an exam with more than one dimension, and they are marked as such.
 
 Press **Save Exam Analytics** for these — they have their own button and are
 **not** covered by the page's main Save. The settings are per exam, so you can
@@ -246,21 +247,19 @@ Now the top half, which applies to every exam at once.
 - **Analytics Detail Level** — how much of the analytics dashboard is drawn. *Summary* keeps the overview, the subject sunburst and the mistake-type chart; *Detailed* additionally drops the cross-dimension heatmap, Study Recommendations and Interaction Effects; *Advanced* is the whole page. If you upgraded from a version where this control did nothing, you are on Advanced — nothing was taken away from you.
 - **Auto-Refresh Interval** — how often the dashboard re-reads its figures while you leave it open, so an entry logged in another window appears without a reload. It is skipped while the window is hidden.
 - **Show Performance Trends**, **Show Mistake Patterns**, **Show Subject Breakdown**, **Show Time Analytics** — four master switches, each covering a group of charts on every exam.
-- **Show Mistake Patterns** covers the mistake-type chart, Patterns and Insights, Difficulty Distribution and the Difficulty and Time Spent card. The card counts mistakes, so it sits with the other mistake charts rather than under Show Time Analytics, which is about when you practised.
+- **Show Mistake Patterns** covers the mistake-type chart, Patterns and Insights, Difficulty Distribution and the Difficulty and Time Spent card. The card counts mistakes unless its **Include correct answers** box is checked, so it sits with the other mistake charts rather than under Show Time Analytics, which is about when you practiced.
 
 **The two halves combine by hiding, never by showing.** A chart appears only if
 both allow it: switching off *Show Subject Breakdown* here hides the sunburst
-on every exam whatever the per-exam tick says, and unticking a chart for one
+on every exam whatever the per-exam checkbox says, and unchecking a chart for one
 exam hides it there whatever the master switch says. Neither half can reveal
 what the other hid. So if a chart is missing and you expected it, check both.
 
-**There is no control here for the efficiency score**, and that is deliberate
-rather than an omission: the analytics dashboard no longer draws an efficiency
-score at all, so a setting about how to draw it would be a setting over nothing.
-The chapter [Reading the analytics](help_reading_the_analytics.html) explains
-what happened to it. If you had set a preference about it in an older version of
-WIMI, that value is still stored, untouched, and will still be there if the
-score ever returns.
+**There is no control here for the efficiency score**, because the score is
+gone: the weight analysis card now says in words where your mistakes sit, and
+the chapter [Reading the analytics](help_reading_the_analytics.html) explains
+what replaced it. If you had set a preference about the score in an older
+version of WIMI, that value is still stored, untouched, and nothing reads it.
 
 ## Entry Browser
 
@@ -277,15 +276,64 @@ how it opens are all described in
 [Your question bank beside the form](help_question_bank_pane.html); this panel is
 where you set them.
 
-If you have never set up a question source, the panel says so and tells you where
-they get created, which is when you start a study session.
+Each bank appears **once**, however many exams use it. Under its row are your
+exams as checkboxes, headed **Listed on**: a bank is offered at session setup and
+in the calendar's plan dialog only for the exams checked here. Checking or
+unchecking one saves at once, like the address. A bank with every box unchecked
+reads **On no exam**; it stays in your list, and the sessions you already logged
+with it keep it.
+
+- A new exam starts with no banks. Check the exam here, or use **Add from your
+  other exams** when you set up a session.
+- When this version first opened your profile, banks with the same name (ignoring
+  capitals) were merged into one, listed on every exam each of them had served.
+  A bank that had no exam was listed on every exam you had at the time.
+- Two banks with the same name whose web addresses or types differ were **not**
+  merged. Each carries a note under its row saying another bank has its name, so
+  you can tell them apart and fix whichever is wrong.
+- Renaming an exam leaves its banks listed on it. Deleting an exam for good
+  takes it off its banks' lists and deletes no bank.
+- **Delete**, at the end of a bank's exams, is the one place a bank is deleted
+  everywhere. It asks first, naming every exam the bank is listed on (or saying
+  it is on none). Sessions you logged with the bank keep their record of it.
+- At session setup, **Manage Sources** offers **Remove from this exam** instead:
+  it unchecks only that exam, and the bank stays on its other exams and here.
+
+If you have never set up a question source, the panel says so and tells you to
+add one when you start a study session. You can also add one in the exam
+wizard's **Question banks** section, when you create an exam or with **Edit**
+on its card.
+
+### Copying a bank's results format
+
+When you log a block of results through the assistant, WIMI remembers how the
+bank's results table reads on that exam
+([Logging a block of results](help_the_assistant.html#logging-a-block-of-results)).
+So when you check an exam under **Listed on** for a bank that already has a
+format on another exam, WIMI asks *Copy a results format to* that exam. **Don't
+copy (the first block works it out)** is chosen when the dialog opens; choose one of the
+other exams' formats and press **Done** to copy it, so the first block there is
+read the same way. Only the format is copied: which
+subjects the bank's categories go to stays per exam. The same offer comes when
+you list a bank on an exam with **Add from your other exams** in Session Setup,
+in the Calendar's plan dialog, and in the exam wizard.
+
+### What WIMI remembers about this bank
+
+Under each bank, **What WIMI remembers about this bank** opens to two lists,
+both filled in when you save the first entry from a block of results:
+
+- **Results format, per exam.** For each exam, the column the results are read from, the category columns and the question ID column. **Edit** opens the three fields and **Save format** keeps them. **Forget** removes it, and the next block from the bank on that exam is read afresh and remembered again once you save one of its entries. **Copy to** and **Copy** put the same format on another of your exams, and again only the format is copied.
+- **Categories and the subjects they go to.** For each exam, every category of the bank's WIMI has seen, with the subject it goes to. Choose another subject and it is saved at once; the next block uses it. **Forget** removes the category, and the next block's card leaves its subject to the assistant. A category whose subject has since been archived says so and is not used until you choose another.
+
+These save as you change them; the page's Save button does not cover them.
 
 ## Speech to Text
 
 Three status lines — the engine, the model, and the microphone — because those
 three fail independently and have three different fixes. Below them, which
 microphone to record from, which speech model to use, a download button for it,
-and a tick box for whether WIMI primes the recogniser with your own subject
+and a checkbox for whether WIMI primes the recognizer with your own subject
 names.
 
 All of it is covered properly in [Dictation](help_dictation.html), including what
@@ -295,17 +343,15 @@ each names something that exists on this machine and nowhere else.
 
 ## Related Topics
 
-One status line for whether WIMI can suggest relations at all, and one slider:
-**how sure WIMI must be before suggesting a relation**, from 10% to 95% in steps
-of 5, starting at 80%.
+Two sentences and no controls. The first says that **Find related topics**, on
+an entry, asks WIMI, your assistant (Settings → WIMI), to read the explanation
+you wrote and suggest relations between your subjects, and that nothing is
+added until you confirm it. The second says *"Until WIMI has a model, the entry
+form does not show the button at all."* There is nothing to set here: what
+answers is whatever you chose in the WIMI panel.
 
-The slider's own help text is the honest summary — lower shows more suggestions
-including more wrong ones, higher shows fewer that are more often right — and the
-reason it is safe to experiment is that nothing is added to your subjects until
-you confirm it. A low setting costs you reading time, never your data.
-
-[Letting WIMI find the links](help_finding_links_automatically.html) is the
-chapter for this.
+[Letting your assistant find the links](help_finding_links_automatically.html)
+is the chapter for this.
 
 ## Calendar
 
@@ -318,7 +364,7 @@ and how planning a session works is the chapter
 [Planning sessions on the calendar](help_planning_sessions.html). Your session
 **templates** are listed and archived at the bottom of this panel.
 
-Until 2026-10-12 this panel was marked Coming Soon with greyed-out controls, and
+Until 2026-10-12 this panel was marked Coming Soon with grayed-out controls, and
 this chapter said nothing in it was connected to anything. It is connected now,
 and so is the Anki panel below.
 
@@ -336,9 +382,16 @@ the moment you change it, and a short line under it says *Saved.* — or says wh
 not. So **Reset what Save covers** leaves all of it alone.
 
 - **Use Anki on this computer** and the **AnkiConnect port** stay on this computer. A copy of your profile on another computer starts with Anki off, because the other computer may have no Anki at all. The port is 8765 unless you changed it in the add-on's own settings. WIMI only ever talks to Anki on the same computer; there is no address to fill in.
-- **Test connection** asks whatever is listening on the port in the box. It needs neither the switch nor a saved port, so you can try a port before keeping it. *Connected* names the AnkiConnect version; *Nothing answered* means Anki is closed, the add-on is missing, or the port is wrong.
-- **Refresh an entry's cards when they are older than** a number of minutes, 60 unless you change it. Turn it off and cards are fetched only when you ask.
+- **Test connection** asks whatever is listening on the port in the box. It needs neither the switch nor a saved port, so you can try a port before keeping it. *Connected* also says whether your AnkiConnect can reschedule cards when the assistant changes deck options; *Nothing answered* means Anki is closed, the add-on is missing, or the port is wrong.
+- **The minimum AnkiConnect is 26.10.11 or newer, and only rescheduling needs it.** Everything else works with an older one. AnkiConnect does not report its release number, so WIMI checks what it offers instead. To update it, in Anki choose **Tools → Add-ons**, select AnkiConnect, press **Check for Updates**, then restart Anki. [Your Anki cards beside the mistake](help_anki_cards.html#an-older-ankiconnect) says more.
+- **Refresh an entry's cards when they are older than** a number of minutes, 60 unless you change it. Turn it off and WIMI still fetches an entry's cards the first time you open it; after that it fetches again only when you ask, with **Refresh from Anki** on the entry or **Fetch this exam's cards now** in this panel.
 - **Show cards on an entry** as one row per card or one combined row per note. Interval, the estimated next review and the other estimates belong to a single card, so the combined view leaves them out.
+
+**Use Anki on this computer** is for the Anki cards section on an entry only.
+It neither lets the assistant use Anki nor stops it: the assistant has two
+switches of its own, **Let WIMI read your Anki cards** and **Let WIMI change
+your Anki cards**, under [WIMI, your assistant](#wimi-your-assistant). The
+assistant uses the port set here.
 
 ### Search templates
 
@@ -359,7 +412,7 @@ it was.
 ### Card fields shown on an entry
 
 Once some cards have been fetched, each note type appears here with its fields,
-and you choose which an entry shows. WIMI keeps every field whichever you tick;
+and you choose which an entry shows. WIMI keeps every field whichever you check;
 this decides only what is shown.
 
 ## Data and Backup
@@ -372,7 +425,7 @@ fetching, and what happens when two computers disagree — is described in its o
 chapter. WIMI never touches your cloud account; it only writes files into a
 folder you choose.
 
-**Below it, under a Coming Soon badge, sit three greyed-out backup controls**:
+**Below it, under a Coming Soon badge, sit three grayed-out backup controls**:
 automatic backups, how often, and how long to keep them. None of them does
 anything. There is no automatic backup in WIMI and no *Back up now* button
 anywhere. [Where your work lives, and how to keep it](help_where_your_work_lives.html)
@@ -380,9 +433,11 @@ is the chapter about that, and it matters more than most.
 
 ## MCP Server
 
-A local, **read-only** server that lets an AI assistant on this computer read
-your WIMI data — your entries, subjects and analytics — if you point it at the
-address shown. It speaks the Model Context Protocol, an open standard, so it
+A local server that lets an AI assistant on this computer read your WIMI data —
+your entries, subjects and analytics — if you point it at the address shown. It
+can change nothing until a second switch is turned on; with it on, a change an
+assistant asks for is made at once and marked, and you can undo it, while a
+removal waits for you to accept or reject it. That switch is off by default. It speaks the Model Context Protocol, an open standard, so it
 is not tied to any one assistant: a desktop chat app, a code editor or a front
 end for a model running on your own computer can all connect, and WIMI
 recommends none of them.
@@ -392,24 +447,98 @@ page: settings
 anchor: settings-mcp-server-enabled
 text: This switch and the port belong to this computer, not to your profile,
   so a profile exported or synced to another computer does not turn the
-  server on there. Ticking it starts the server when you press Save, and WIMI
-  starts it again each time it opens while the box stays ticked.
+  server on there. Checking it starts the server when you press Save, and WIMI
+  starts it again each time it opens while the box stays checked.
 -->
 
-- A tick box to enable it, and a port, which defaults to 8000. Both wait for **Save**, which is when the server starts or stops, and while the box stays ticked WIMI starts the server again every time it opens.
+- A checkbox to enable it, and a port, which defaults to 8000. Both wait for **Save**, which is when the server starts or stops, and while the box stays checked WIMI starts the server again every time it opens.
 - **Both belong to this computer, not to your profile.** A profile you export, or sync to another computer, does not switch the server on there; each computer keeps its own setting.
 - A status line that reads *Checking…* until WIMI has actually asked, rather than asserting *Stopped* before it knows.
 - Once it is running, two addresses and three copy-ready configuration blocks. The addresses differ only in transport (Streamable HTTP, and SSE for older assistants); both are served on the one port and both are this computer only. The blocks are the common `mcpServers` shape most assistants read: one per address, and a third for an assistant that launches its servers itself, which runs WIMI's server over standard input and output with no port at all.
 
-It listens on this computer only, and it cannot write to your data. It is off
-until you turn it on. Whether you want it is entirely a question of whether you
+It listens on this computer only, and it changes nothing unless an assistant
+asks and the second switch is on. It is off until you turn it on. Whether you want it is entirely a question of whether you
 use such a tool.
+
+### What an assistant can read
+
+It reads the profile open in WIMI and no other; an assistant that launches the
+server itself reads the profile WIMI opened last, or the one its configuration
+names with `--profile`. Reading changes nothing:
+
+- **Your exams and their setup:** each exam's length, dimensions, levels, analytics settings, question banks and error types, including a type the exam no longer lists that some of your entries still carry.
+- **Your entries and notes:** the questions you logged with your reflections and explanations, filtered the way the entry browser filters them, plus your notes, on an entry or on their own.
+- **Your sessions and calendar:** review sessions with their timer rounds, planned sessions, session templates and today's reminders.
+- **Your subjects:** the subject tree with its published weights, weight history, and the related topics you recorded with your reasons.
+- **Your analytics:** the same counts the analytics pages show. A count of mistakes stays a count of mistakes unless the assistant asks to include the questions you answered correctly, as a card's **Include correct answers** box does. The weight analysis includes the sentences its By mistakes view opens with, about where your mistakes sit, and its Points lost view, the only place a share of questions you got right appears; the efficiency score it used to show is gone.
+- **Your goals and self-assessments:** your weekly goal and its history, and every self-assessment you completed, with its scores and your answers to each item.
+- **Your settings:** your preferences, and this computer's settings except the browser pane's last address, which can carry a question bank's sign-in.
+- **What WIMI's own assistant remembers:** the short notes the assistant panel keeps for itself, per question bank, per exam and in general. An assistant here can read them but not change them.
+- **Your Anki collection**, only while **Let WIMI read your Anki cards** is on and Anki is open: decks, notes, cards, tags, deck options, note types, review history and media. An assistant that starts the server itself reads Anki too, under the same switch.
+
+### What an assistant can change
+
+**Let assistants make changes**, under the server's own switch, is off by
+default and belongs to this computer, like the server. While it is off, an
+assistant that asks to change something is told the switch is off and where it
+is. While it is on, and WIMI is open, a change is made at once, marked
+*Entered by the AI assistant* where it was made, and can be undone. Removing or
+archiving something asks you first. An assistant can change:
+
+- **Plans on your calendar:** a session, a weekly series, a change to a plan, or removing one, which asks you first (see [Planning sessions on the calendar](help_planning_sessions.html)).
+- **Your weekly goal**, with this week's progress shown beside the new target.
+- **Review sessions:** a new one, or a change to one. It cannot delete a session, because that would delete its entries.
+- **Exams:** a new exam with its date, color, length and dimensions, made whole in one step, or a change to an exam's details.
+- **Question banks:** a new bank, listed on the exams it names, or a change to one. An address must be an ordinary web address, starting `http://` or `https://`.
+- **Settings that belong to your profile.** Never a setting that belongs to this computer, never this switch, and never the old efficiency score's setting, which nothing reads any more.
+- **Error types:** a new type or group, listing one on another exam, or removing one from an exam. It cannot delete one for good (see [Error types](help_error_types.html)).
+- **Entries:** a new entry, or a change to one. A new entry is a mistake, or a question you got right in a session that counts its totals from its entries. Its explanation and reflection have to be your own words, copied from what you told the assistant (see [Your own words](help_the_assistant.html#your-own-words)). It cannot delete an entry.
+- **Notes:** a new note, on an entry or on its own; new text or subject tags for a note; putting a note on another entry, or taking it off one; or deleting a note, which takes it off every entry it is on.
+- **Subjects:** a new subject, a new name for one, moving one under another parent in the same dimension, another parent for a subject in the same dimension while it keeps the ones it has, taking a subject out from under one parent (never its main one), archiving one, or restoring an archive. Moving, taking a subject out from under a parent, and archiving ask you first. A new parent link starts with no weight, which counts as 0% until you set one in the tree editor, and its card says how many entries will now also count under the new parent: those with this as their main subject and no parent chosen. Archiving is the same as deleting a subject in the tree editor, so it can be restored later from its **Archived subjects** panel. It can also add **another name for a subject**, and **importing a subject-tree file** into an exam, which asks you first when it would archive anything (see [Starting an exam from its outline](help_the_assistant.html#starting-an-exam-from-its-outline)).
+- **Levels:** a subject's level, changed to one already in its exam's list; a new level in an exam's list, anywhere in it, without moving the levels it has; or removing a level, which asks you first and, when subjects are at that level, asks you which level they move to (see [Changing the exam's levels](help_the_assistant.html#changing-the-exam-s-levels)). A new subject whose level the list does not have adds that level to the list too, and an import adds the file's levels; an import that would change the level of subjects you have only by where they sit in the file asks what to do with them first.
+- **Weights:** a subject's weight under one parent, as a percentage or a number of questions; a subject's published weight range; **Rebalance siblings**, never for a top-level subject; or several weights as one change, made and undone whole. A weight is copied as given and never rescaled (see [Weights](help_weights.html)).
+- **Related topics:** a link between two subjects, with its type and a reason, which you can edit afterwards. Never a link you have marked **Never related** for those two subjects with that type.
+- **An image's caption:** a new one, a change, or clearing it. One caption is shared by every entry the image is on, and the change's card says how many entries that is.
+- **Images on an entry:** a new image an app sends, a drawing an assistant makes, an image file on this computer (which asks you first unless its folder is trusted), or an image copied from the question bank page (which also needs **Let WIMI control the question bank page**), as a PNG, JPEG, GIF, WebP, BMP or SVG file (an SVG has its scripts and outside links taken out first); or putting an image WIMI already has on another entry. Each shows *Entered by the AI assistant* on the image, and one from the question bank page also says it was copied from there. Undo takes it off that entry, and a new image is deleted too unless another entry uses it (see [Adding images to an entry](help_the_assistant.html#adding-images-to-an-entry)).
+- **A block of results** from a question bank, logged into a session as one change, and **corrections to a bank's remembered categories** (see [Logging a block of results](help_the_assistant.html#logging-a-block-of-results)). The first block from a bank is saved at once too, and WIMI remembers how it read the table once you save one of its entries.
+- **A session import:** a whole session import file as one change, making one new review session of draft entries (see [Importing a session from a file](help_importing_a_session.html)).
+- **Your Anki cards**, under their own two switches rather than this one, **Let WIMI read your Anki cards** and **Let WIMI change your Anki cards** in **WIMI, your assistant** below. Each Anki change is on the Assistant changes page with its Undo and **Show in Anki**, and Anki must be open. The whole list is in [Your Anki cards beside the mistake](help_anki_cards.html#what-the-assistant-can-do-with-your-cards).
+- **Anki cards and decks:** suspending cards in Anki or unsuspending cards in Anki; moving cards to another deck; tags on your Anki notes; a new deck in Anki, renaming a deck, or deleting a deck, which asks you first and cannot be undone from WIMI. It can also record whether an Anki card is for a mistake, as **Show first** and **Not for this entry** do on an entry; that one is a change in WIMI.
+- **Anki notes:** new notes in Anki, in your own words; changing an Anki note's fields or tags; an image on an Anki note; deleting Anki notes, or deleting a file from Anki's media folder, both of which ask you first and cannot be undone from WIMI.
+- **Anki deck options and scheduling:** a deck's options in Anki, FSRS settings included, which asks you first when other decks share them; rescheduling every card (AnkiConnect 26.10.11 or newer, with FSRS on); resetting Anki cards to new; an Anki card's due date; sending Anki cards to relearning; or an Anki card's ease. All but a plain options change ask you first and cannot be undone from WIMI.
+- **Anki note types:** a change to an Anki note type (its fields, templates or styling); a new Anki note type, or, with an older AnkiConnect, creating an Anki note type with no undo, which asks you first; removing a field or template from a note type, or deleting an Anki note type, which ask you first and cannot be undone from WIMI.
+
+The **Assistant changes** page, which the dashboard links to once an assistant
+has changed anything, lists what it did, newest first: each change, what
+happened to it and when, with **Undo this change** on each change still as the
+assistant left it and **Undo this batch** for everything one assistant session
+did. Anything you have changed since is left as it is, and the undo says which.
+At the top, under *Waiting for your answer*, are the changes that wait for you
+with **Accept** and **Reject**: a removal not yet answered, a change that needs
+an answer from you first, and anything an assistant filed through a server it
+started itself (`--mcp-server`), which has no window to make a change in. The dashboard's link
+counts only these.
+
+It also offers an assistant three ready-made requests (review my week, plan
+next week, explain a weak subject), each of which says which of these it reads
+before you send it.
+
+### What an assistant can do on screen
+
+While the server runs, an assistant can move WIMI to a screen to show you
+something. **Moving the screen saves nothing**, and it cannot delete, submit or
+switch profile.
+
+- **Move to a screen:** the dashboard, Analytics, the entry browser, an exam's subject tree or session setup, Settings, the Calendar, the self-assessment, the Assistant changes page, the manual, or one subject's page. An assistant in another app moves WIMI at once too.
+- **Never off unsaved work.** A page with changes you have not saved, or with a dialog open, stays where it is, and the assistant is told why.
+- **Point at a card** on the Analytics page you have open. A card that is not shown, because it is turned off or has nothing to show for this exam, is never pointed at; the assistant is told it is hidden.
+- **Open the entry form on an entry**, usually one it has just made, so you see the draft with its *Entered by the AI assistant* bubbles ([Logging a mistake](help_logging_a_mistake.html), *An entry the assistant made*).
 
 ## Profile
 
 Who you are signed in as, a link to switch profile, and the two buttons that
 move a profile between computers: **Export profile…** and **Import profile…**,
-with a tick box for whether an export carries your images.
+with a checkbox for whether an export carries your images.
 
 Export opens an ordinary save dialog. Import opens a file dialog and then hands
 you to the profile picker, which is where the preview and the choice between
@@ -440,19 +569,119 @@ preferences. The panel says so beside the field. What the questionnaire is, and
 where its questions come from, is the chapter
 [The self-assessment](help_the_self_assessment.html).
 
+## WIMI, your assistant
+
+The navigation reads **WIMI**. It sets what WIMI's panel runs on, and
+**Find related topics** on the entry form uses the same. Nothing in this
+section is covered by the page's Save: each part saves with its own buttons,
+or as soon as you change it.
+
+**Your Claude or ChatGPT plan** comes first: one card for a Claude plan and
+one for a ChatGPT plan, so WIMI can answer on a plan you already have, with no
+key. Each card has three parts:
+
+- **The program.** Claude Code for Claude, Codex for ChatGPT. **Download**
+  fetches it once for this computer, with **Cancel the download**; **Use the
+  one on this computer** uses a copy you installed yourself, showing its
+  version, when that version is one WIMI works with. Every profile on this
+  computer uses the same copy. **Remove WIMI's copy** deletes the download,
+  only once no profile uses it.
+- **Signing in.** How this profile signs in, chosen per profile on each
+  computer: **Use the sign-in already on this computer**, **Sign this
+  computer in through WIMI** or **Sign this profile in separately**, with
+  what each costs on a shared computer. Then **Sign out**, **Stop using this
+  computer's sign-in**, or **Sign this computer out**, which warns first that
+  it signs out every profile on this computer using that sign-in. A line says
+  how this profile is signed in now.
+- **The model.** **The engine's default**, a short list, or **Another
+  model**, typed as the plan names it, and the **Reasoning** level the plan
+  uses: **Model's default**, **Low**, **Medium** or **High**, and on Claude
+  also **Off**. **Use Claude for WIMI** (or **Use ChatGPT for WIMI**) makes
+  this plan the one WIMI's panel uses in this profile on this computer, and
+  **Save the model** keeps a later change of model or level. The level is
+  the same one **Advanced options** sets, one for this computer. The buttons
+  under it open the provider's own plans and terms pages.
+
+None of it travels with your profile, so a profile copied to another computer
+chooses again there. The chapter [The
+assistant](help_the_assistant.html#your-own-claude-or-chatgpt-plan) says what
+each choice means, where each sign-in is kept, and what the plan's program
+may do on this computer.
+
+**Advanced options: a provider with your key, or a model on this computer**
+is folded away under the plans, and opens by itself when one of those is
+what you use. It holds the other choices of model: a hosted provider with
+your own key, or a model running on this computer, with the model's name,
+**Reasoning** and, where it applies, an address. Kept for this computer only,
+and saved with **Save model settings**. The key goes to this computer's
+credential store with **Save key** and is never shown again. The chapter
+[The assistant](help_the_assistant.html#what-is-sent-where) explains what is
+sent where.
+
+**Steps WIMI may take before it stops and asks you** is how many steps WIMI
+may take on one message, from 5 to 500, 50 unless you change it. A step is one
+answer from the model, which may read a page, click or type in the question
+bank, or look something up in WIMI. On a ChatGPT plan a step is one use of a
+tool instead, with the same number. It saves as soon as you change it, a number
+outside the range is refused rather than rounded, and it is part of the
+profile, so it goes with it when you export it. The chapter
+[The assistant](help_the_assistant.html#how-many-steps-it-may-take) says what
+happens when a message reaches it.
+
+**End the turn when the same step repeats this many times** is when WIMI ends
+a message because the model keeps asking for the same thing with the same
+result: 5 unless you change it, any whole number from 2 up, or **Never stop
+for repeated steps**. It is part of the profile too. The chapter
+[The assistant](help_the_assistant.html#when-it-stops-for-repeated-steps) says
+what counts as the same step.
+
+**Let WIMI read your Anki cards** and **Let WIMI change your Anki cards**
+decide whether the assistant may read your Anki collection and change it,
+through the AnkiConnect add-on and the port in **Anki Integration**. Both are
+off until you turn them on, both belong to this computer rather than your
+profile, and each saves as soon as you change it, not with the page's Save.
+The change switch needs the read switch on and is grayed out while reading
+is off. **No older switch covers Anki**: not **Use Anki on this computer**,
+which is the entry's Anki section, and not **Let assistants make changes**,
+in **MCP Server**, which is changes in WIMI. Those two neither allow the
+assistant into Anki nor stop it. No assistant can turn these switches on for
+you. With reading on, the text of the cards it reads goes to the model you
+chose. The chapter
+[Your Anki cards beside the mistake](help_anki_cards.html#what-the-assistant-can-do-with-your-cards)
+says what each switch lets it do.
+
+**What the assistant remembers** lists the short notes the assistant has kept
+for itself, in general, for each exam and for each question bank, with **Edit**
+and **Delete** on each, and **Add a memory** for one of your own. They are part of the profile, so unlike the model
+settings they go with it when you export it. A bank's own notes are also listed
+under its **What WIMI remembers about this bank** in **Question Banks**, which
+has its own **Add a memory**. The chapter [The assistant](help_the_assistant.html) says what they are for.
+
+**Folders WIMI reads images from without asking** lists the folders you
+trusted when an assistant asked to add an image file from this computer and
+you chose **Allow, and trust this folder**. Image files in those folders, and
+in the folders inside them, are read without asking, and each image is still
+marked and can be undone. **Remove** takes a folder off the list, and WIMI
+asks again for files in it. There is no button to add a folder here: a folder
+is trusted only from the question. The list belongs to this computer, not to
+your profile, and saves as soon as you remove one rather than with the page's
+Save. The chapter
+[The assistant](help_the_assistant.html#a-file-on-this-computer) says when
+WIMI asks.
+
 ## About, which is a legal document rather than a credits screen
 
 It looks like a credits screen and it is not. WIMI is distributed under the GNU
-General Public License version 3, and that licence requires an interactive
+General Public License version 3, and that license requires an interactive
 program to show certain things to the person using it. The About panel is where
 WIMI shows them. It carries, deliberately and because it must:
 
-- **The copyright and the licence** WIMI itself is under.
-- **The warranty disclaimer** — WIMI comes with none, which is a statement the licence requires rather than a disclaimer somebody chose to add.
+- **The copyright and the license** WIMI itself is under.
+- **The warranty disclaimer** — WIMI comes with none, which is a statement the license requires rather than a disclaimer somebody chose to add.
 - **Where to get the source code**, including a file beside the application naming the exact version this copy was built from.
 - **How to reach the project**: projectwimi@protonmail.com, for bug reports, questions and anything else.
-- **Which licence texts ship beside the application**, by filename, so you can read them without launching anything.
-- **Every third-party component WIMI is distributed with**, its version and its licence. Several of those licences require that this notice travel with the software, which is the other reason the panel exists.
+- **Which license texts ship beside the application**, by filename, so you can read them without launching anything.
+- **Every third-party component WIMI is distributed with**, its version and its license. Several of those licenses require that this notice travel with the software, which is the other reason the panel exists.
 - **Where the self-assessment's questions come from**: the two published scales it uses, who holds their copyright, which one WIMI adapted, and the terms of the statements WIMI wrote itself.
 
 It is also the quickest way to find out which version of WIMI you are running,

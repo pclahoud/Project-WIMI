@@ -203,7 +203,8 @@ def test_a_modal_is_a_named_dialog_in_the_accessibility_tree(
     # ---- Assert: the background really is out of the tree ------------
     #
     # `aria-modal="true"` is supposed to do this on its own. IT DOES NOT, on
-    # QtWebEngine 6.9.2 / Chromium 130, and that was measured four ways
+    # QtWebEngine 6.9.2 / Chromium 130 (re-measured on 6.11.2 /
+    # Chromium 140 in #993, 2026-11-12: still not honoured), and that was measured four ways
     # before `modal_dialog.js` was given the job (the numbers are in its
     # header). The obvious hypothesis -- that Blink only computes the active
     # aria-modal dialog on DOM insertion -- is wrong: a freshly inserted

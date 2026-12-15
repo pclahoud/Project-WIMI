@@ -25,8 +25,9 @@ arbitrary wording and are not:
 
 * **two rejections, named**, because the kind decides the scope and #60's
   adjudication found 25 of 45 rejections meant "you misread my sentence";
-* **no "try again" in the wedge sentence**, because after a wedge every later
-  attempt fails identically until a restart (#174).
+* **the failure sentence and the retry come from the payload**, so the copy
+  and the button cannot disagree (#174). The wedge this file used to guard
+  went with the local model (#1007 Wave 2).
 """
 from __future__ import annotations
 
@@ -290,21 +291,36 @@ def test_the_disabled_find_button_explains_itself_in_visible_text(module_js):
     assert 'aria-describedby' in hint
 
 
-def test_the_wedge_sentence_directs_no_press(module_js):
-    """#174. After a wedge, every later attempt fails identically.
-
-    The guard is both halves: the copy says restart rather than retry, and
-    the button is drawn from `retryable` with `wedged` overriding it.
+def test_the_failure_copy_and_the_retry_come_from_the_payload(module_js):
+    """#174, after #1007 Wave 2. The bridge writes the sentence for this
+    button (``app/assistant/relations.py``) and says whether a second press
+    can help; the module draws both from the payload and re-derives neither.
     """
-    wedge_copy = module_js[module_js.index('if (wedged) {'):]
-    wedge_copy = wedge_copy[:wedge_copy.index('}')]
-    assert 'Restart' in wedge_copy
-    for forbidden in ('try again', 'Try again'):
-        assert forbidden not in wedge_copy, (
-            'the wedge sentence must not direct a retry; the worker refuses '
-            'every later start until WIMI restarts')
-    assert 'failure.error.retryable && !failure.wedged' in module_js, (
-        'the retry button must be gated on the payload AND on wedged')
+    describe = module_js[module_js.index('function describeFailure('):]
+    describe = describe[:describe.index('\n    }\n')]
+    assert 'error.message' in describe, (
+        'the failure sentence must be the one the bridge sent')
+    assert 'if (failure.error && failure.error.retryable) {' in module_js, (
+        'the retry button must be drawn from the payload alone')
+
+
+def test_a_hosted_provider_is_disclosed_before_anything_is_sent(module_js):
+    """#1007 decision 4. The bridge answers a first press with
+    ``disclosure_needed``; the module draws the sentence with Continue and
+    Cancel, and only Continue reaches ``acknowledgeRelationsDisclosure`` and
+    then a second start."""
+    assert "started.reason === 'disclosure_needed'" in module_js
+    build = module_js[module_js.index('function buildDisclosure('):]
+    build = build[:build.index('\n        }\n')]
+    assert "go.textContent = 'Continue';" in build
+    assert "no.textContent = 'Cancel';" in build
+    sentence = module_js[module_js.index('function disclosureSentence('):]
+    sentence = sentence[:sentence.index('\n        }\n')]
+    assert 'sends this entry’s explanation and ' in sentence
+    assert 'under your key' in sentence
+    ack = module_js[module_js.index('function acknowledge('):]
+    ack = ack[:ack.index('\n        }\n')]
+    assert 'acknowledgeRelationsDisclosure()' in ack and 'start();' in ack
 
 
 def test_the_reason_is_prefilled_and_editable(module_js):
@@ -492,7 +508,7 @@ def test_the_reader_does_not_desynchronise(module_js):
         'use strict',                      # the first line of the module
         'Write the explanation first — that is what WIMI ',  # ~line 150
         'Not in this entry',               # a label, mid-file
-        'The model files are missing or damaged. Settings → ',  # past line 81
+        'Canceled. Nothing was sent.',     # the disclosure, mid-file
         'Relation added. It is on the subject’s Related ',    # near the end
     ):
         assert expected in literals, (
@@ -538,40 +554,10 @@ def test_the_sweep_would_catch_one(module_js):
         'sweep above proves nothing')
 
 
-def test_the_ambiguous_clause_names_what_was_found(module_js):
-    """"2 where a name matches two subjects" never said 2 of what.
-
-    And its two ternary arms were byte-identical, so the singular/plural
-    choice was dead code that read as live — the shape that survives review
-    because it looks like it is doing something.
-    """
-    note = module_js[module_js.index('function buildExtraNote('):]
-    note = note[:note.index('\n        }\n')]
-
-    arms = re.findall(r"\?\s*'([^']*)'\s*\n?\s*:\s*'([^']*)'", note)
-    assert arms, 'no singular/plural ternary found in buildExtraNote'
-    for singular, plural in arms:
-        assert singular != plural, (
-            f'a ternary in buildExtraNote has identical arms ({singular!r}), '
-            f'so it decides nothing')
-
-    assert 'name that matches' in note and 'names that each match' in note, (
-        'the ambiguous clause must name what was found, not just count it')
-
-
-def test_the_plural_follows_the_item_count_not_the_clause_count(module_js):
-    """`parts.length > 1` made three items in one clause read "that".
-
-    The clauses are joined with "and", so their number says how many KINDS of
-    thing were found — never how many things. Three unmatched connections is
-    one clause and three items.
-    """
-    note = module_js[module_js.index('function buildExtraNote('):]
-    note = note[:note.index('\n        }\n')]
-    assert 'parts.length > 1' not in note, (
-        'the plural still keys off the number of clauses joined, so one '
-        'clause describing three items reads "so it did not suggest that"')
-    assert "items > 1 ? 'those' : 'that'" in note, (
-        'the plural must follow the summed item count')
-    assert "(extra.unmatched || 0) + (extra.ambiguous || 0)" in note, (
-        'the item count must sum both kinds; either alone undercounts')
+def test_what_the_bridge_refused_is_not_drawn(module_js):
+    """#1007 Wave 2: ``report.refused`` counts candidates refused by reason
+    (a foreign id, a self-loop, a rejected pair). None of it is the student's
+    to act on, so nothing reads it. The local model's unmatched/ambiguous
+    note went with the matcher that produced it."""
+    assert 'buildExtraNote' not in module_js
+    assert 'report.refused.' not in module_js and "report['refused']" not in module_js

@@ -105,12 +105,18 @@ class TestTemplates:
     def test_a_bank_of_another_exam_is_refused(self, db, exam):
         db.create_exam_context(exam_name="Other")
         foreign = db.create_question_source(source_name="Theirs", exam_context="Other")
-        with pytest.raises(AnkiDataError, match="different exam"):
+        with pytest.raises(AnkiDataError, match="not listed on this exam"):
             db.anki_add_template(exam.id, foreign.id, TPL)
 
-    def test_a_bank_with_no_exam_serves_every_exam(self, db, exam):
+    def test_a_bank_listed_on_two_exams_serves_both(self, db, exam):
+        """#989: the junction decides; a bank on no exam serves none."""
+        other = db.create_exam_context(exam_name="Other")
         shared = db.create_question_source(source_name="Shared")
+        with pytest.raises(AnkiDataError, match="not listed on this exam"):
+            db.anki_add_template(exam.id, shared.id, TPL)
+        db.set_question_source_exams(shared.id, [exam.id, other.id])
         assert db.anki_add_template(exam.id, shared.id, TPL)["id"]
+        assert db.anki_add_template(other.id, shared.id, TPL)["id"]
 
     def test_another_profiles_exam_is_refused(self, db, bank):
         foreign = db.execute(
@@ -196,7 +202,8 @@ class TestRecording:
 
     def test_finding_2_the_same_qid_in_two_exams_is_two_matches(self, db, exam, bank):
         other_exam = db.create_exam_context(exam_name="Other")
-        shared = db.create_question_source(source_name="Shared")
+        shared = db.create_question_source(source_name="Shared",
+                                           exam_ids=[exam.id, other_exam.id])
         db.anki_record_refresh(_key(exam, shared, "1"), cards=[_card(11, 1)], reviews={})
         db.anki_record_refresh(_key(other_exam, shared, "1"), cards=[_card(22, 2)], reviews={})
         a = db.anki_get_match(_key(exam, shared, "1"))
@@ -282,6 +289,25 @@ class TestRecording:
         assert db.anki_set_card_queue([1, 999], -1) == 1
         assert db.fetchone("SELECT queue FROM anki_cards WHERE card_id = 1")["queue"] == -1
         assert db.anki_set_card_queue([], -1) == 0
+
+    def test_forgetting_the_matches_that_hold_cards(self, db, exam, bank):
+        """#953: a suspension unanswered at close forgets every match holding
+        its cards, sweeps what only they reached, and keeps the verdicts."""
+        entry = _entry(db, exam, bank, qid="1")
+        db.anki_record_refresh(_key(exam, bank, "1"), cards=[_card(1, 10), _card(2, 10)],
+                               reviews={1: [{"id": 5}]})
+        db.anki_record_refresh(_key(exam, bank, "2"), cards=[_card(2, 10)], reviews={})
+        db.anki_record_refresh(_key(exam, bank, "3"), cards=[_card(3, 30)], reviews={})
+        db.anki_set_verdict(entry.id, 1, "confirmed")
+        assert db.anki_forget_matches_for_cards([2]) == 2
+        assert db.anki_get_match(_key(exam, bank, "1")) is None
+        assert db.anki_get_match(_key(exam, bank, "2")) is None
+        assert db.anki_get_match(_key(exam, bank, "3")) is not None, "an unrelated question"
+        assert [r["card_id"] for r in db.fetchall("SELECT card_id FROM anki_cards")] == [3]
+        assert _count(db, "anki_reviews") == 0
+        assert db.anki_get_verdicts(entry.id) == {1: "confirmed"}
+        assert db.anki_forget_matches_for_cards([]) == 0
+        assert db.anki_forget_matches_for_cards([999]) == 0
 
     def test_an_unsynced_entry_has_a_key_and_no_match(self, db, exam, bank):
         db.anki_add_template(exam.id, bank.id, TPL)
@@ -388,6 +414,7 @@ def test_every_anki_write_path_survives_a_real_logger(tmp_path):
         db.anki_update_template(t["id"], "deck:x {{qid}}")
         db.anki_record_refresh(_key(exam, bank), cards=[_card(1, 10)], reviews={1: [{"id": 5}]})
         db.anki_set_card_queue([1], -1)
+        db.anki_forget_matches_for_cards([1])
         db.anki_set_field_visibility("Basic", "Front", False)
         db.anki_remove_template(t["id"])
     finally:

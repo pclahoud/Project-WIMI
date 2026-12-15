@@ -33,6 +33,7 @@ from _helpers.quick_note import (
     free_notes, open_form, seed_entry, wait_dialog_open, wait_editor_ready,
 )
 from _helpers.w114_form_ready import poll
+from _helpers.entry_header import press_header_action
 
 STATUS = (
     "(() => { const s = document.querySelector('[data-testid=\"quick-note-status\"]');"
@@ -60,7 +61,7 @@ def test_a_blank_save_writes_no_row_and_says_why(
     open_form(wimi_page, world["session_id"], world["entry_id"])
     total_before = db.fetchone("SELECT COUNT(*) AS n FROM entry_notes")["n"]
 
-    wimi_page.locator(testid="entry-form-quick-note-button").click()
+    press_header_action(wimi_page, "entry-form-quick-note-button")
     wait_dialog_open(wimi_page)
     wait_editor_ready(wimi_page)
     assert wimi_page.eval_js("QuickNote.editor().isEmpty()") is True, (

@@ -31,6 +31,17 @@ keeps it that way.
    bug reintroduced, the scenario is decoration and the real check is manual —
    measure ``offsetHeight`` after adding the first chip.
 
+   **The pin moved (#993, 2026-11-12: Qt 6.11.2 / Chromium 140), and the
+   run-and-revert check was done: this scenario CANNOT FAIL here.** With all
+   three ``entry.css`` rules put back to ``:empty``, it gave 3 passed on
+   Chromium 130 (Qt 6.9.2), on Chromium 134 (Qt 6.10.2, the engine family
+   #134 was seen on) and on Chromium 140 (Qt 6.11.2), Linux offscreen with
+   ``--disable-gpu``. So on this platform it is decoration, as the paragraph
+   above feared: either the defect was specific to Windows / 6.10.1, or this
+   harness cannot provoke it. What protects WIMI is
+   ``scripts/check_css_empty_selector.py``, which keeps ``:empty`` out of
+   every first-party stylesheet; that is why the upgrade did not wait on this.
+
 2. *It must start from a container that was ``:empty`` at first style
    resolution.* Once a container resolves non-empty it stays correct for the
    life of the page, so opening an entry that already has chips or notes

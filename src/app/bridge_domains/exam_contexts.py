@@ -326,7 +326,17 @@ class ExamContextBridgeMixin:
         ``payload_json`` is ``{"settings": {...}, "length": {kind, min, max,
         typical, note} | null, "dimensions": [{id, name, description,
         is_required, allow_multiple}, ...] | null, "existing_subjects":
-        {action, assignments} | null, "first_axis": bool}``. The last two are
+        {action, assignments} | null, "first_axis": bool, "levels": [{id,
+        name}, ...] | null, "banks": [...] | null}``. ``banks`` is the exam's
+        question-bank list (#831, owner 2026-11-20), for
+        ``set_exam_question_sources``; null leaves the banks alone. ``levels`` is the Subject Hierarchy step's list
+        (#449): a rename moves the exam's subjects at that level with it, a
+        level with no id is added at the end. ``remove_levels`` is
+        ``[{id, move_to_id}]``, saved levels the student removed in that step
+        and the level each one's subjects move to (#1159); they are removed
+        before ``levels`` is synced, and ``levels`` leaves them out.
+        ``existing_subjects`` and
+        ``first_axis`` are
         #605's first-axis prompt: the student's answer about the subjects the
         exam already has, moved in the same transaction, and the page's claim
         that the exam had no axis when it was opened. ``settings`` is read
@@ -362,7 +372,10 @@ class ExamContextBridgeMixin:
                 exam_context_id, kwargs, length=length,
                 dimensions=payload.get('dimensions'),
                 existing_subjects=payload.get('existing_subjects'),
-                first_axis=bool(payload.get('first_axis')))
+                first_axis=bool(payload.get('first_axis')),
+                levels=payload.get('levels'),
+                banks=payload.get('banks'),
+                remove_levels=payload.get('remove_levels'))
             config = result['exam']
             self.examContextUpdated.emit(str(exam_context_id))
             return serialize_response(True, data={
@@ -371,6 +384,9 @@ class ExamContextBridgeMixin:
                 'exam_date': config.exam_date,
                 'dimension_ids': result['dimension_ids'],
                 'moved_existing': result.get('moved_existing'),
+                'levels': result.get('levels'),
+                'removed_levels': result.get('removed_levels'),
+                'banks': result.get('banks'),
             })
         except ValidationError as e:
             return serialize_response(False, error=str(e))
@@ -389,6 +405,10 @@ class ExamContextBridgeMixin:
 
         try:
             levels = self.user_db.get_hierarchy_levels(exam_context_id)
+            # How many subjects sit at each level, archived ones included,
+            # because removing a level moves those too (#1159): the wizard
+            # asks where they go only when there are any.
+            counts = self.user_db.count_subjects_by_level(exam_context_id)
 
             data = [{
                 'id': level.id,
@@ -397,7 +417,8 @@ class ExamContextBridgeMixin:
                 'level_order': level.level_order,
                 'is_required': level.is_required,
                 'display_name_template': level.display_name_template,
-                'is_custom_level': level.is_custom_level
+                'is_custom_level': level.is_custom_level,
+                'subject_count': counts.get(level.level_name, 0),
             } for level in levels]
 
             return serialize_response(True, data=data)
@@ -708,40 +729,38 @@ class ExamContextBridgeMixin:
             if not config:
                 return serialize_response(False, error='Exam context not found')
 
-            subject_count = 0
-            question_count = 0
+            # No inner ``except: pass`` (#686). One used to sit around both
+            # counts, so any failure in either reached the page as a
+            # successful "0 subjects / 0 logged" with nothing logged. A
+            # failure now takes the outer branch: it is logged and the
+            # call reports success=false, which the card renders as blank
+            # rather than as a false zero.
+            subjects = self.user_db.get_subject_hierarchy(config.exam_name)
 
-            try:
-                subjects = self.user_db.get_subject_hierarchy(config.exam_name)
+            # ``get_subject_hierarchy`` is polyhierarchy-aware: a
+            # subject with several parents appears once under EACH of
+            # them, so walking the tree and adding 1 per visit counts
+            # tree *positions*, not subjects. Collect ids into a set
+            # instead -- that is exactly what the tree editor does when
+            # it flattens the same payload into ``TreeState.flatNodes``
+            # (a Map keyed by node id), so the dashboard card and the
+            # tree editor header now report the same number. See
+            # Forgejo issue #7.
+            seen_ids: set = set()
 
-                # ``get_subject_hierarchy`` is polyhierarchy-aware: a
-                # subject with several parents appears once under EACH of
-                # them, so walking the tree and adding 1 per visit counts
-                # tree *positions*, not subjects. Collect ids into a set
-                # instead — that is exactly what the tree editor does when
-                # it flattens the same payload into ``TreeState.flatNodes``
-                # (a Map keyed by node id), so the dashboard card and the
-                # tree editor header now report the same number. See
-                # Forgejo issue #7.
-                seen_ids: set = set()
+            def collect_ids(nodes) -> None:
+                for node in nodes:
+                    seen_ids.add(node.id)
+                    if getattr(node, 'children', None):
+                        collect_ids(node.children)
 
-                def collect_ids(nodes) -> None:
-                    for node in nodes:
-                        seen_ids.add(node.id)
-                        if getattr(node, 'children', None):
-                            collect_ids(node.children)
+            collect_ids(subjects)
+            subject_count = len(seen_ids)
 
-                collect_ids(subjects)
-                subject_count = len(seen_ids)
-
-                questions = self.user_db.get_recent_questions(
-                    exam_context=config.exam_name,
-                    days_back=3650
-                )
-                question_count = len(questions) if questions else 0
-
-            except Exception:
-                pass
+            # Entries logged on this exam, drafts included (#686, #12).
+            # It read the never-written ``question_analyses`` table,
+            # capped at 50, so it was always 0.
+            question_count = self.user_db.count_entries_for_exam(exam_context_id)
 
             return serialize_response(True, data={
                 'subject_count': subject_count,

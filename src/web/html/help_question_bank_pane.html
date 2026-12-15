@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 20</p>
+                <p class="help-eyebrow">Chapter 21</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Your question bank beside the form</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -50,7 +51,7 @@
             <nav class="help-chapter-nav" aria-label="Chapters" data-testid="help-chapter-nav">
                 <a class="help-chapter-nav-link help-chapter-nav-link--prev" href="help_finding_links_automatically.html" data-testid="help-chapter-prev">
                     <span class="help-chapter-nav-label">Previous</span>
-                    <span class="help-chapter-nav-title">Letting WIMI find the links</span>
+                    <span class="help-chapter-nav-title">Letting your assistant find the links</span>
                 </a>
                 <a class="help-chapter-nav-link help-chapter-nav-link--next" href="help_anki_cards.html" data-testid="help-chapter-next">
                     <span class="help-chapter-nav-label">Next</span>
@@ -96,16 +97,20 @@ text: This button puts a browser in the right half of WIMI's own window, so
 
 Three ways in, and they are the same pane:
 
-- **View → Browser Pane** in the menu bar. It is a tick box, so the menu always shows whether the pane is up.
+- **View → Browser Pane** in the menu bar. It carries a check mark while the pane is open, so the menu always shows whether the pane is up.
 - **Ctrl+B** from anywhere in WIMI.
-- **Open question bank**, a button in the entry form's header. It changes to **Hide question bank** while the pane is up, so the button also tells you the current state.
+- **Open question bank**, a button in the entry form's header, or under the header's **More** once the form is narrow, which it is while the pane is open. It changes to **Hide question bank** while the pane is up, so the button also tells you the current state.
+
+The pane shares its place with WIMI's panel, your assistant
+([The assistant](help_the_assistant.html)): a switcher above it reads
+**Question bank** and **WIMI**, and showing one puts the other away.
 
 Closing the pane — the **✕** at the right of its toolbar, or any of the three
 toggles above — **keeps your page and your login**. It is not a sign-out and not
 a fresh start; reopening puts you back where you were.
 
 If the copy of WIMI you are running cannot offer a pane at all, the entry form's
-button is not drawn. There is no greyed-out button and no explanation, for the
+button is not drawn. There is no grayed-out button and no explanation, for the
 same reason the relation-suggestion button is absent when it cannot run.
 
 ## The toolbar, left to right
@@ -116,10 +121,11 @@ same reason the relation-suggestion button is absent when it cannot run.
 - **The shortcut buttons** for your question banks — see below.
 - **The address bar**, with the placeholder *Your qbank's address — uworld.com, amboss.com…*. Type a bare domain and WIMI puts the *https://* on for you. Enter, or the **Go** beside it, opens it.
 - **+ Tab** opens a new tab in the pane.
+- **Open file…** opens a PDF or a saved web page from your computer — see *PDFs, files from your computer, and downloads* below.
 - **✕** closes the pane.
 
 The divider between WIMI and the pane is draggable, and the pane starts at about
-forty per cent of the window. It can be dragged down to roughly 280 pixels, which
+forty percent of the window. It can be dragged down to roughly 280 pixels, which
 is narrower than the toolbar comfortably fits — so at that width the toolbar
 clips rather than the pane refusing to move. That trade is deliberate: a pane you
 can squeeze out of the way is worth more than a tidy toolbar you cannot get past.
@@ -129,16 +135,22 @@ can squeeze out of the way is worth more than a tidy toolbar you cannot get past
 <!-- tour
 page: entry-form
 anchor: entry-form-question-bank-button
-text: The named buttons in the pane's toolbar are your own question banks,
-  one for every bank you have given a web address, most recently opened
-  first. A bank gets its address in Settings, Question Banks, never at
-  session setup.
+text: The named buttons in the pane's toolbar are your own question banks:
+  while you are logging a session, the banks listed on that session's exam,
+  most recently opened first. A bank gets its address in Settings, Question
+  Banks, or when you add it at session setup.
 -->
 
 The row of named buttons in the toolbar is built from your own question banks —
-every bank you have given a web address to. It is not a second list of
+the banks you have given a web address to. It is not a second list of
 bookmarks to keep up to date, and there is nothing to curate: give a bank an
 address and it gets a button.
+
+**Which banks depends on where you are.** While the entry form is open on a
+session, the row holds only the banks listed on that session's exam, plus the
+session's own bank if you have since taken it off the exam. Anywhere else in
+WIMI it holds every bank you have. Moving to a session for a different exam
+changes the row straight away, even with the pane already open.
 
 - **Most recently opened first.** The bank you are using today drifts to the left on its own, and a bank you have never opened in the pane sorts after every bank you have, alphabetically — so a new one appears in a predictable place rather than wherever it happens to land.
 - **Three are shown.** The rest live behind a **⋯** button, tooltipped *More question banks*, which drops down the remainder by name.
@@ -151,24 +163,25 @@ If you have no banks with addresses, the row is not there at all.
 <!-- tour
 page: settings
 anchor: settings-question-banks
-text: This panel is the only place a question bank's web address lives. The
-  Add Question Source dialog at session setup never asks for one, so a source
-  you made there has no address until you type it here.
+text: Every question bank has a row here. Type a web address, click away,
+  and it is saved at once; the address is what earns the bank a shortcut
+  in the browser pane. The exams under each row are the exams it is listed
+  on.
 -->
 
-This is in two places, and knowing that saves a confused five minutes.
+A **question source** is created when you set up a study session. The **Add
+Question Source** dialog there asks for a name, a type, an optional **Web
+address**, the **Exams** the bank is listed on (the exam you are setting up a
+session for starts checked) and an optional description. A bare address such as
+*uworld.com* is saved as *https://uworld.com*.
 
-A **question source** is created when you set up a study session — the **Add
-Question Source** dialog there asks for a name, a type and an optional
-description. It does **not** ask for a web address, and there is no address
-field anywhere in that dialog.
-
-The address lives in **Settings → Question Banks**, whose own opening line is
-*"Shortcuts appear in the browser pane. Add a web address to get a button."*
-Every question source you have ever made gets a row there, with its name as the
-label and a box reading **Add a web address**. Type one, click away, and the row
-has an address: it is saved there and then, with a short confirmation, and the
-page's **Save** and **Cancel** have nothing to do with it. Before you have any sources at all the panel says *"No question
+You can give or change the address later in **Settings → Question Banks**, whose
+own opening line is *"Shortcuts appear in the browser pane. Add a web address to
+get a button."* Every question source you have made gets one row there, with its
+name as the label and a box reading **Add a web address** until it has one. Type
+one, click away, and the row has an address: it is saved there and then, with a
+short confirmation, and the page's **Save** and **Cancel** have nothing to do
+with it. Before you have any sources at all the panel says *"No question
 banks yet. Add one when you start a study session"*, which is the route
 described above.
 
@@ -184,23 +197,40 @@ text: Desktop site makes the pane tell this bank's website it is an ordinary
 -->
 
 The moment a row has an address it also gains a **Desktop site** checkbox,
-ticked by default. Like the address, it is saved the moment you change it rather
+checked by default. Like the address, it is saved the moment you change it rather
 than by the page's **Save**.
 
-With it on, the pane tells the website it is an ordinary desktop Chrome. That is
-not cosmetic: several question banks' sign-in providers refuse the identity the
-pane would otherwise send, so the honest setting is the one that cannot log in.
+With it on, the pane tells the website it is an ordinary desktop Chrome, of the
+same version as the browser engine inside WIMI and on the operating system you
+are actually using. Every place a site checks gives that same answer, because a
+browser that describes itself one way in one place and another way elsewhere is
+exactly what sites that block automated traffic look for. That is not cosmetic:
+several question banks' sign-in providers refuse the identity the pane would
+otherwise send, so the honest setting is the one that cannot log in.
 Leave it on unless a particular site misbehaves, in which case turn it off for
 that bank alone.
 
 The setting is per bank **and per computer**, so switching it off on your laptop
 does not switch it off on your desktop.
 
+## Where it opens during a session
+
+The first time you open the pane while logging a session, it opens **that
+session's question bank**. If the session was set up with no bank, or its bank
+has no web address, it opens the **first bank listed on the session's exam**
+instead: the first bank you listed on that exam.
+
+That happens once per session. Close the pane and open it again in the same
+session and it keeps your page, as it always has. Start logging a different
+session and the pane opens that session's bank the next time you open it.
+
+If neither bank has an address, the pane follows the choices below.
+
 ## The three choices about how it opens
 
 Also in Settings → Question Banks:
 
-- **When the pane opens** — *Where I left off*, *A question bank*, or *Blank page*. This is where the pane starts each time you open it.
+- **When the pane opens** — *Where I left off*, *A question bank*, or *Blank page*. This is where the pane starts when it is not opening a session's bank, as described above.
 - **Question bank to open** — which bank the two cases above mean. It is used both when the pane opens to a bank and whenever you open a new tab. Only banks that have an address can be chosen; if none do, the only option reads *Add a web address to a question bank first*.
 - **Question bank shortcuts** — *Open in the current tab* or *Open in a new tab*, for what happens when you press one of the shortcut buttons. The current tab is the default, because pressing the AMBOSS button usually means "go to AMBOSS" rather than "and also keep UWorld open".
 
@@ -264,6 +294,66 @@ That is a fact about UWorld rather than about WIMI, and it is worth knowing
 before you wonder why your other tab logged itself out. No other site gets a
 note like this.
 
+Signing in to UWorld in the pane can also fail with UWorld's own message,
+*"Unable to authenticate. Please try again."*, even with the right email and
+password. Trying again may work: on one Windows computer a later attempt got
+through, on one Mac none did. The pane's browser is older than current
+Chrome, and UWorld's sign-in check may be refusing it. WIMI cannot change
+that today. If it keeps failing, use UWorld in your usual browser beside
+WIMI and log your questions as before.
+
+## PDFs, files from your computer, and downloads
+
+**A PDF opens in the pane's own PDF viewer**, the one Chrome has, with its
+page thumbnails, zoom and search. That includes a PDF the site sends as a
+download: instead of saving it, the pane shows it in a new tab, still signed
+in to the site that sent it.
+
+**The pane never downloads anything.** A link to a zip file, a document or
+anything else that would be saved to your computer is stopped, and a strip
+across the top of the pane says *"Downloads are turned off in the question
+bank pane."* The PDF viewer's own save button gets the same answer. If a PDF
+sent as a download cannot be shown either, which can happen when it comes
+from a different site than the page that linked to it, the strip says so.
+
+**One kind of download is WIMI's own: an image the assistant copies.** When
+WIMI, your assistant, copies an image from the page onto an entry ([An image
+on the question bank page](help_the_assistant.html#an-image-on-the-question-bank-page)),
+it fetches the image the way the page would, signed in as you. Some question
+banks load their images from another site that does not let the page fetch
+them that way. For that image only, WIMI starts a download of it through the
+pane, still signed in as you, keeps it in a folder of its own inside WIMI's
+data, reads it, and deletes it at once. Nothing is left anywhere you would
+look for a downloaded file, an image over 10 MB is refused, and if that site
+refuses as well nothing is copied. Every other download, whether the page or
+you start it, is still stopped with the strip above.
+
+One thing does touch your disk on the way. Before the pane can stop a
+download, the browser inside it has already started saving it to a hidden
+temporary file in your computer's Downloads folder, and it deletes that file a
+moment later when the download is stopped. Nothing is left there afterwards,
+and you will not normally see it, but if you watch that folder very closely you
+may catch a temporary file appear and vanish. On a Mac or Linux it is hidden
+and its name starts *.org.chromium.Chromium.*; on Windows it is a long string
+of letters and numbers ending *.tmp*.
+
+**Printing works.** The PDF viewer's print button, or a site's own Print
+button, brings up your computer's print dialog.
+
+**A PDF or a saved web page on your computer opens too**, in two ways:
+
+- **Open file…** in the toolbar, which lets you pick a .pdf, .html or .htm file.
+- **The address bar**: type or paste an address starting *file:///* that ends in .pdf, .html or .htm. Any other file address is refused with a sentence saying why, so the pane does not become a way to browse your disk.
+
+A file from your computer opens in a tab of its own, never over the question
+bank page you were on, and with two limits:
+
+- **It does not share the question banks' logins.** It runs separately, with no cookies or saved sign-ins, and anything it stores is forgotten when WIMI closes.
+- **It can only read files in its own folder** and the folders inside it. A page saved with *Save Page As* keeps working, because its pictures and scripts sit in a folder beside it; a page that reaches for anything else on your disk is refused.
+
+A web page in the pane cannot open a file from your computer at all. Only you
+can, with Open file… or the address bar.
+
 ## What is remembered where
 
 This split matters if you use WIMI on two computers.
@@ -273,7 +363,7 @@ This split matters if you use WIMI on two computers.
 - Where the pane was last pointed.
 - The zoom level.
 - Where you dragged the divider.
-- Each bank's Desktop site tick.
+- Each bank's Desktop site checkbox.
 - Which banks you have opened recently, and therefore the order of the shortcut row.
 
 All five describe one machine — its screen, its window, how one browser behaves
@@ -297,22 +387,87 @@ everywhere, which is exactly what a window size does not.
 <!-- tour
 page: entry-form
 anchor: entry-form-question-bank-button
-text: WIMI never reads the page in the pane. Nothing from a question or its
-  explanation is copied into an entry, so what ends up in your entries is
-  only what you typed.
+text: WIMI, your assistant, reads or clicks in the pane only if you let it,
+  with switches in Settings, WIMI that are off until you turn them on.
+  Otherwise the only text that leaves it is text you select and send to WIMI
+  yourself.
 -->
 
 It is worth being clear, because the arrangement invites the assumption.
 
-**WIMI does not read the page in the pane.** Nothing is copied, scraped,
-extracted or watched. No part of a question, an answer or an explanation crosses
-from the pane into an entry; if you want the question reference in your entry
-you type it, and if you want the explanation in your own words you write it —
-which is the entire point of the entry form, and would be defeated by a feature
-that pasted the question bank's wording in for you.
+**Nothing reads the page in the pane by itself.** Nothing is copied,
+scraped, extracted or watched. Text leaves the page in two ways, and both are
+yours to choose: select it, right-click, and choose **Send selection to
+WIMI** (below); or turn on **Let WIMI read the question bank page** in
+Settings, WIMI, which lets WIMI, your assistant, read the page, its text or
+its code, when it needs to and shows each read in the conversation
+([The assistant](help_the_assistant.html#asking-about-a-question-in-the-question-bank)
+has the details). That switch is off until you turn it on.
 
-The pane is a browser that happens to be next to the form. Everything that ends
-up in your entries, you put there.
+**Nothing moves around the pane by itself either, unless you let WIMI.** A
+second switch, **Let WIMI control the question bank page** in Settings, WIMI
+(also beside Send in WIMI's panel, as **Control the bank page**), lets WIMI
+open addresses, scroll, click,
+type and press keys in the pane on its own. It is off until you turn it on,
+every action shows in the conversation, Stop halts it, and it asks you before a
+click that looks irreversible
+([The assistant](help_the_assistant.html#letting-the-assistant-use-the-question-bank)
+has the details).
+
+**The same switches govern an assistant app outside WIMI**, connected through
+Settings, MCP Server. What such an app reads or does in the pane shows on a
+bar along the top of the pane, which names the app, lists each read and
+action, has **Stop** (held until you press **Resume**) and asks **Allow** or
+**Don't** before a click that looks irreversible
+([Assistant apps outside WIMI](help_the_assistant.html#assistant-apps-outside-wimi)).
+
+**Copying an image off the page is WIMI's too, and needs both switches.**
+With **Let WIMI read the question bank page** on, WIMI can list the images on
+the page; copying one onto an entry also needs **Let WIMI control the
+question bank page**, because WIMI fetches it as the pane would, signed in as
+you. Each copy shows in the conversation, or on the bar for an outside app,
+and the image is marked *Copied from the question bank by the assistant.
+Check it.* on the entry
+([An image on the question bank page](help_the_assistant.html#an-image-on-the-question-bank-page)).
+
+Nothing in the pane goes into an entry by itself. If you want the question
+reference in your entry you type it, and if you want the explanation in your
+own words you write it, which is the entire point of the entry form. What
+WIMI, your assistant, puts into an entry with your switches on is marked as
+the assistant's and can be undone.
+
+The pane is a browser that happens to be next to the form.
+
+## Asking the assistant about a page
+
+Select some text in the pane (a question stem, an explanation you do not
+follow), right-click, and choose **Send selection to WIMI**. It sits right
+under **Copy**, and only appears while text is selected. It works on text
+selected in a PDF too.
+
+- **WIMI's panel takes the pane's place**, as its own button would, and
+  the text you selected is in its message box as a quote. Anything you had
+  already typed there stays, below it.
+- **Nothing is sent yet.** Add your question under the quote and press Send.
+  With a hosted model, that is when the text goes to your provider, as any
+  message does ([What is sent where](help_the_assistant.html#what-is-sent-where)).
+- **Only what you selected goes.** Not the rest of the page, not its address,
+  not a picture of it. A very long selection is cut to its first 20,000
+  characters, and the quote says so.
+- **Icons inside the selection come as words.** Question banks often mark a
+  question right or wrong with an icon rather than text, so the label an icon
+  carries for screen readers (its alternative text, or its tooltip where that
+  is all it has) goes along in its place, for example *Correct* or
+  *Incorrect*. Only icons inside what you selected are read. That is what
+  lets the assistant log a whole block of results
+  ([Logging a block of results](help_the_assistant.html#logging-a-block-of-results)).
+- **Switch back with Question bank** above the panel. Your page and login are
+  where you left them.
+
+What you send counts as part of your message, as if you had pasted it. If you
+ask WIMI to log the question, it can put that text in the entry's
+explanation, and the entry opens as a draft with the explanation marked, for
+you to check before you save it.
 
 ## Where to go next
 

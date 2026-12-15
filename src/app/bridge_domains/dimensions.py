@@ -11,6 +11,48 @@ from ..bridge_helpers import serialize_response
 class DimensionBridgeMixin:
     """Bridge mixin for dimension operations. Composed into DatabaseBridge."""
 
+    @pyqtSlot(int, str, result=str)
+    @instrumented_slot
+    def getEntryDimensionCoverage(self, exam_context_id: int,
+                                  primary_subject_ids_json: str) -> str:
+        """
+        Which required dimensions the chosen primary subjects leave empty,
+        and which single-choice dimensions they over-tag (#442).
+
+        The entry form's notice reads this while the student is choosing
+        subjects, saved or not, so it takes subject ids rather than an entry
+        id. It reports and never refuses (#209); no save path reads it.
+
+        A new name on purpose: ``validateEntryDimensions`` was mechanism B's
+        slot, deleted by #209, and its absence is asserted.
+
+        Args:
+            exam_context_id: ID of the exam context
+            primary_subject_ids_json: JSON list of primary subject ids
+
+        Returns:
+            JSON response whose data is the coverage report from
+            ``check_dimension_coverage_for_subjects``.
+        """
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+
+        try:
+            ids = json.loads(primary_subject_ids_json or '[]')
+            if not isinstance(ids, list):
+                return serialize_response(
+                    False, error='primary_subject_ids must be a JSON list')
+            report = self.user_db.check_dimension_coverage_for_subjects(
+                exam_context_id, [int(i) for i in ids])
+            return serialize_response(True, data=report)
+        except (ValueError, TypeError) as e:
+            return serialize_response(False, error=f'Invalid subject ids: {e}')
+        except Exception as e:
+            self._log_error(f'Error checking entry dimension coverage: {e}', {
+                'exam_context_id': exam_context_id,
+            })
+            return serialize_response(False, error=str(e))
+
     @pyqtSlot(int, result=str)
     @instrumented_slot
     def examUsesDimensions(self, exam_context_id: int) -> str:

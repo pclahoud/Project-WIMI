@@ -137,6 +137,36 @@ class MediaBridgeMixin:
             )
             return serialize_response(False, error=f'Failed to rename media: {e}')
 
+    @pyqtSlot(int, str, result=str)
+    @instrumented_slot
+    def updateMediaCaption(self, media_id: int, caption: str) -> str:
+        """Set one image's caption (#1031). The caption is on the image, so
+        it changes on every entry the image is on (decision 1); a blank
+        caption clears it. A refusal (no such image, too long) comes back as
+        ``success=false`` carrying the domain's sentence.
+
+        Returns the image's ``id``, ``caption`` (``null`` when cleared) and
+        ``entry_count``, the number of entries it shows on.
+        """
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        from database.exceptions import ValidationError
+        try:
+            media = self.user_db.update_media_caption(media_id, caption)
+            return serialize_response(True, data={
+                'id': media.id,
+                'caption': media.caption,
+                'entry_count': self.user_db.count_media_entries(media.id),
+            })
+        except ValidationError as e:
+            return serialize_response(False, error=str(e))
+        except Exception as e:
+            self._log_error(
+                f'Error setting media caption: {e}',
+                {'media_id': media_id},
+            )
+            return serialize_response(False, error=f'Failed to save the caption: {e}')
+
     @pyqtSlot(int, int, result=str)
     @instrumented_slot
     def deleteMedia(self, entry_id: int, media_id: int) -> str:

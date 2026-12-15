@@ -11,10 +11,12 @@
     <link rel="stylesheet" href="../css/aliases.css">
     <link rel="stylesheet" href="../css/tour.css">
     <link rel="stylesheet" href="../css/first_axis_dialog.css">
+    <link rel="stylesheet" href="../css/assistant_mark.css">
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/escape.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <!-- #286. import_export.js names the export file after LocalDate.today(). -->
     <script src="../js/local_date.js"></script>
@@ -225,6 +227,22 @@
                   spinner. showLoading(false) and showError() are the two
                   things that reveal it.
                 -->
+                <!--
+                  Tidy levels (#1159 Wave 3, owner 2026-12-02: "a way to
+                  re-level the subjects already created is also needed").
+                  Ships hidden and is shown only when this exam's subjects
+                  carry level names its list does not have; refreshed from
+                  BOTH load paths, like the panels below.
+                -->
+                <div class="levels-banner hidden" id="levels-banner"
+                     data-testid="tree-levels-banner">
+                    <p class="levels-banner-text" id="levels-banner-text"
+                       data-testid="tree-levels-banner-text"></p>
+                    <button type="button" class="btn btn-secondary btn-sm"
+                            id="btn-tidy-levels"
+                            data-testid="tree-tidy-levels">Tidy levels&hellip;</button>
+                </div>
+
                 <div class="tree-container hidden" id="tree-container" data-testid="tree-container">
                     <!-- Tree nodes will be rendered here -->
                 </div>
@@ -428,6 +446,15 @@
                             <label for="edit-name">Name</label>
                             <input type="text" id="edit-name" data-testid="tree-edit-name" placeholder="Subject name">
                         </div>
+                        <!-- The subject's level (#1159 Wave 3): the exam's
+                             listed levels, plus its current one when the
+                             list does not have it. Saved on change through
+                             updateSubjectNode, which only accepts a listed
+                             level. -->
+                        <div class="form-group">
+                            <label for="edit-level">Level</label>
+                            <select id="edit-level" data-testid="tree-edit-level"></select>
+                        </div>
                     </section>
 
                     <!-- Parents Section (polyhierarchy) -->
@@ -493,9 +520,6 @@
                                 </div>
 
                                 <div class="weight-actions">
-                                    <button class="btn btn-primary btn-sm" id="btn-apply-weight" data-testid="tree-apply-weight">
-                                        Apply Weight
-                                    </button>
                                     <button class="btn btn-secondary btn-sm" id="btn-rebalance-siblings" data-testid="weight-panel-rebalance-siblings" title="Redistribute remaining weight across non-anchored, non-locked siblings">
                                         Rebalance siblings
                                     </button>
@@ -615,12 +639,12 @@
                     <select id="modal-weight-source" data-testid="tree-node-modal-weight-source">
                         <option value="user_defined">User Defined</option>
                         <option value="user_estimate">User Estimate</option>
-                        <option value="official">Official (Locked)</option>
+                        <option value="official">Official</option>
                     </select>
                     <p class="form-help form-help-inline" id="weight-source-help">
                         <span class="source-hint user_defined">You set this weight value</span>
                         <span class="source-hint user_estimate hidden">Your best guess based on study</span>
-                        <span class="source-hint official hidden">From official exam blueprint (will be locked)</span>
+                        <span class="source-hint official hidden">From official exam blueprint</span>
                     </p>
                 </div>
             </div>
@@ -661,6 +685,49 @@
             <div class="modal-actions">
                 <button class="btn btn-secondary" id="delete-node-cancel" data-testid="tree-delete-modal-cancel">Cancel</button>
                 <button class="btn btn-danger" id="delete-node-confirm" data-testid="tree-delete-modal-confirm">Delete</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tidy levels (#1159 Wave 3). The exam's level list with the names
+         its subjects use and it lacks (existing levels fixed, decision 4;
+         new ones movable), then the subjects it would re-level. Filled by
+         tree_editor.js from previewLevelReconcile. -->
+    <div class="modal-backdrop" id="tidy-levels-modal" data-testid="tree-tidy-levels-modal">
+        <div class="modal modal-lg tidy-levels-dialog" data-testid="tree-tidy-levels-container"
+             data-modal-surface role="dialog" aria-modal="true"
+             aria-labelledby="tidy-levels-title">
+            <h2 class="modal-title" id="tidy-levels-title">Tidy levels</h2>
+            <div class="tidy-levels-body">
+                <section class="tidy-levels-section" aria-labelledby="tidy-levels-list-title">
+                    <h3 class="tidy-levels-section-title" id="tidy-levels-list-title">This exam's levels</h3>
+                    <p class="form-help">
+                        New levels are added where your subjects use them.
+                        Levels already in the list keep their order; move a
+                        new one up or down to change where it goes.
+                    </p>
+                    <ol class="tidy-levels-order" id="tidy-levels-order"
+                        data-testid="tree-tidy-levels-order"></ol>
+                    <ul class="tidy-levels-notes" id="tidy-levels-notes"
+                        data-testid="tree-tidy-levels-notes"></ul>
+                </section>
+                <section class="tidy-levels-section" aria-labelledby="tidy-levels-subjects-title">
+                    <h3 class="tidy-levels-section-title" id="tidy-levels-subjects-title">Subjects to re-level</h3>
+                    <p class="form-help" id="tidy-levels-subjects-help">
+                        Each subject is judged under its main parent. Uncheck
+                        any you want to keep at its current level.
+                    </p>
+                    <ul class="tidy-levels-rows" id="tidy-levels-rows"
+                        data-testid="tree-tidy-levels-rows"></ul>
+                </section>
+                <p class="tidy-levels-error hidden" id="tidy-levels-error" role="alert"
+                   data-testid="tree-tidy-levels-error"></p>
+            </div>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" id="tidy-levels-cancel"
+                        data-testid="tree-tidy-levels-cancel">Cancel</button>
+                <button class="btn btn-primary" id="tidy-levels-apply"
+                        data-testid="tree-tidy-levels-apply">Apply</button>
             </div>
         </div>
     </div>
@@ -938,11 +1005,11 @@ end of this guide if you are generating files by script.
 ## Names: case, whitespace and Unicode
 
 WIMI stores names **exactly as written**, apart from trimming leading and
-trailing whitespace. It normalises nothing else.
+trailing whitespace. It normalizes nothing else.
 
 - **Unicode is kept verbatim.** WIMI stores and displays dashes (– —),
   accents (ü é), Greek (α β) and any other non-ASCII text as given. There
-  is no transliteration and no Unicode normalisation, so `é` written as
+  is no transliteration and no Unicode normalization, so `é` written as
   one code point and `é` written as `e` + a combining accent are two
   different names to WIMI.
 - **Internal whitespace is kept verbatim.** A name copied out of a PDF
@@ -962,7 +1029,7 @@ first time and can fail on re-import. A parent and its child may differ
 only in case (`Shock` containing `shock`). The problem is only between
 siblings.
 
-**Guidance:** pick one capitalisation per name and keep it. If your
+**Guidance:** pick one capitalization per name and keep it. If your
 source document writes the same topic two ways, make one the name and
 the other an alias.
 
@@ -970,7 +1037,9 @@ the other an alias.
 
 `level_type` is the **name of the level a subject sits at**, such as
 `System`, `Domain`, `Topic` or `Skill`. It is free text, stored per subject
-exactly as given. WIMI uses it in four places:
+as given, with surrounding spaces removed. A name that matches one of the
+exam's levels except for capitals is stored in the list's spelling, so
+`topic` lands as `Topic`. WIMI uses it in four places:
 
 1. **As a label.** The tree editor shows it on each subject's chip and
    in the details panel.
@@ -980,8 +1049,7 @@ exactly as given. WIMI uses it in four places:
    together.
 3. **As the basis for the next level down.** When you add a child in the
    tree editor, WIMI offers the level after the *parent's stored
-   `level_type`* in the exam's configured level list. A level name that is not in that list is offered back as
-   itself.
+   `level_type`* in the exam's level list.
 4. **As an analytics filter.** Cross-dimension correlation filters and
    groups subjects by the literal `level_type` string, so two subjects
    are "the same level" there only if they spell it identically.
@@ -989,8 +1057,31 @@ exactly as given. WIMI uses it in four places:
 WIMI matches it **by name, not by depth**, which has two consequences.
 
 **Guidance:** spell a level the same way everywhere you mean the same
-level. `Topic` and `topic` are two levels as far as points 2 and 4 are
-concerned.
+level. WIMI evens out capitals against the exam's list, but `Topic` and
+`Topics` are still two levels.
+
+### New level names join the exam's list
+
+When the file uses a level name the exam's list does not have, the import
+**adds it to the list**, so "one level down" always has somewhere to go.
+That includes the `Level 4`, `Level 5` names a subject with no `level_type`
+gets past the end of the list. The preview names each level it will add
+and where it goes, and nothing is added until you import.
+
+- **Where a new level goes comes from which level sits above which**, in
+  the file and in the subjects the exam already has, never from how deep a
+  subject is. `Subcategory` used under `Category` is added right after
+  `Category`.
+- **The exam's existing levels never move.** A new level can go between
+  two of them, but their order stays. Where the file puts levels the other
+  way round, the preview says so and the list's order wins.
+- A new name with no level above or below it that says where it belongs
+  goes at the end of the list, in the order the file first uses it.
+- **A whole-exam file adds to one list.** The exam has one level list for
+  all its axes, so the levels of every axis in the file are placed together.
+- A level name longer than 50 characters is not added to the list. The
+  preview says so, and its subjects still import with that name.
+- Undoing an assistant's import leaves the levels it added in the list.
 
 **Guidance:** do **not** try to keep level types uniform by depth. In real
 outlines one branch may run three levels and another eight. Forcing a
@@ -999,11 +1090,25 @@ letting depth vary. Keep level types
 consistent *within a branch* and consistent *in meaning*, and let the
 depth fall where the source document puts it.
 
-**Omitting `level_type` has a cost on re-import.** When the field is
+**Omitting `level_type` asks a question on re-import.** When the field is
 absent, WIMI uses the exam's configured level name for that *depth*
 (and `Level 4`, `Level 5` and so on past the end of the configured
-list). On a re-import, an omitted `level_type` overwrites a level name
-you set by hand. Write the field if you care about it.
+list). That is fine for a new subject. For a subject you already have,
+a level that comes only from its position in the file is not trusted
+over the level the subject has now:
+
+- If the two differ (capitals aside), the preview lists the subject under
+  **Level conflicts**, with its current level and the file's. For each one
+  you choose **Keep** its level or **Take** the file's, or use **Keep all**
+  or **Take all from the file**. Import stays off until every one is
+  answered, and nothing is changed until you import.
+- If the two are the same, nothing is asked.
+- A `level_type` the file **writes out** is not a conflict: it sets the
+  subject's level, as any other field does.
+- When an assistant imports the file for you, it answers these itself or
+  leaves them to you on its card, where Accept waits for your answers.
+
+Write the field if you want the file to decide levels without asking.
 
 ## Weight semantics
 
@@ -1026,18 +1131,18 @@ consequences:
 - **Any two weights anywhere in the tree are directly comparable**, so
   "what is my heaviest untouched topic" has an answer across branches.
 
-### Coverage: accept the published numbers, warn, never normalise
+### Coverage: accept the published numbers, warn, never normalize
 
 The weights of the top-level subjects often do not total 100%, and the
 cause is usually the document rather than you. Blueprints classify items
 in overlapping ways. USMLE's own Clinical Science table exceeds 100% *by
-design*, because an item can belong to several disciplines at once. Two real USMLE files totalled
+design*, because an item can belong to several disciplines at once. Two real USMLE files totaled
 78–113% and 84–153%.
 
 So WIMI:
 
 - imports exactly what the document says;
-- **never rescales**, because normalising would store numbers that do not
+- **never rescales**, because normalizing would store numbers that do not
   match the document you copied them from;
 - reports the total, so a real typo is visible.
 
@@ -1068,16 +1173,16 @@ the rule working rather than a failed import.
   tasks at 0%. WIMI stores a zero exactly like any other number.
 - **`derived` records only that WIMI computed the number** rather than
   reading it from a source document. It says nothing about whether the
-  number can be edited. Locking is a separate, explicit choice.
+  number can be edited.
 
-### Locked weights and auto-balance
+### Anchored weights and Rebalance siblings
 
-Auto-balance never changes a locked weight. Rebalancing siblings only
-happens when you ask for it, so writing one subject's weight never
-rewrites its siblings. When it runs, it **excludes** anchored and locked
-edges. A weight you
-locked stays where you put it, and the remainder is shared out among the
-weights you did not lock.
+Nothing shares out weights on its own. Rebalancing siblings happens only
+when you press **Rebalance siblings** in the tree editor, so writing one
+subject's weight never rewrites its siblings. When it runs, it
+**excludes** anchored weights: check **Anchor this value** in the weight
+panel and that weight stays where you put it, while the remainder is
+shared out among the weights you did not anchor.
 
 ### Weight forms
 
@@ -1107,7 +1212,7 @@ versions of this guide.
 | Field | What happens |
 |-------|--------------|
 | `source` | Ignored by import. The subject keeps the default weight source. |
-| `locked` | Ignored by import. Lock the weight in the tree editor instead. |
+| `locked` | Ignored by import. To keep a weight fixed, anchor it in the tree editor instead. |
 | `relative` | Ignored by import. There is nothing to read it as, because a weight is a share of the exam, never of its parent. A subject whose only weight is `{"relative": 25}` imports as 0%. |
 
 These three appear in files written against earlier versions of this
@@ -1155,8 +1260,11 @@ How aliases behave on import:
   the same file adds nothing.
 - **An alias that will not write is a warning, not a failure.** One bad
   alias never costs you the rest of the import.
-- WIMI changes an unrecognised `type` to `alternate_name` rather than
+- WIMI changes an unrecognized `type` to `alternate_name` rather than
   refusing it.
+- **An alias may be a plain string.** `"aliases": ["HTN", "High blood
+  pressure"]` is read as two aliases of type `alternate_name`. Use the
+  object form when you want another type, `is_primary` or `notes`.
 
 ### The four alias types
 
@@ -1189,7 +1297,7 @@ Before anything is written, WIMI shows you what the import will do: how
 many subjects will be added, updated, removed and left alone. Nothing
 happens until you confirm.
 
-**How WIMI recognises a subject it has already imported:**
+**How WIMI recognizes a subject it has already imported:**
 
 1. By its `id`, if the file gives one.
 2. Otherwise by its name and its position in the tree.
@@ -1268,7 +1376,8 @@ you can tell whether your file is near one.
 | Name length | None enforced. WIMI stores long names in full; they are hard to read on screen. |
 | Aliases per subject | None. |
 | File size | None. The file is read into memory whole. |
-| Level count | None. Past the end of the exam's configured level names, levels are named `Level 5`, `Level 6` and so on. This only affects subjects that omit `level_type`. |
+| Level count | None. Past the end of the exam's level names, a subject that omits `level_type` gets `Level 5`, `Level 6` and so on, and the import adds those names to the list. |
+| Level name length | 50 characters. A longer name is stored on its subjects but not added to the exam's level list. |
 
 The tree editor's own file check warns about nesting beyond 10 levels.
 That warning is about readability, not a limit.
@@ -1761,7 +1870,16 @@ unknown fields, because the importer ignores them.
         },
         "aliases": {
           "type": "array",
-          "items": { "$ref": "#/$defs/alias" }
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/alias" },
+              {
+                "description": "Shorthand for { \"name\": <string>, \"type\": \"alternate_name\" }.",
+                "type": "string",
+                "pattern": "\\S"
+              }
+            ]
+          }
         },
         "children": { "$ref": "#/$defs/subjectArray" }
       }
@@ -1859,8 +1977,9 @@ unknown fields, because the importer ignores them.
    replacement. Adding ids later does not reconnect subjects that were
    already replaced.
 3. **Put synonyms in `aliases`**, never in the name.
-4. **Write `level_type` on every subject**, or accept that WIMI will
-   name the level after its depth on every re-import.
+4. **Write `level_type` on every subject**, or expect a re-import to ask
+   about every existing subject whose level differs from the one its depth
+   gives it.
 5. **Leave a weight out** rather than inventing one. An unweighted
    subject imports at 0%, which is what the blueprint says, and you can
    weight it by hand afterwards.
@@ -1895,8 +2014,9 @@ unknown fields, because the importer ignores them.
                   empty when idle. It must never be hidden with `display: none`
                   or `visibility: hidden` -- both remove it from the
                   accessibility tree, which is the one thing it exists for
-                  (#127). It carries the outcome because toasts in this app are
-                  not announced at all (#417).
+                  (#127). It carries the outcome because it was written when toasts in
+                  this app were not announced at all; since #417 they are,
+                  but the copy result stays here, beside the button pressed.
                 -->
                 <span class="import-help-copy-status" id="import-help-copy-status"
                       data-testid="tree-import-help-modal-copy-status"
@@ -1910,6 +2030,8 @@ unknown fields, because the importer ignores them.
     </div>
     
     <script src="../js/modal_dialog.js"></script>
+    
+    <script src="../js/toast.js"></script>
     <!-- The first-axis prompt (#605 Wave 2): a whole-exam import that gives
          this exam its first axis asks about the subjects already here. -->
     <script src="../js/first_axis_dialog.js"></script>
@@ -1918,6 +2040,10 @@ unknown fields, because the importer ignores them.
          the Archived subjects panel or the import preview comes on screen. -->
     <script src="../js/tour_steps.js"></script>
     <script src="../js/tour.js"></script>
+    <!-- The "Entered by the AI assistant" bubbles (#1117 Wave 4): the shared
+         component, then the tree editor's use of it. -->
+    <script src="../js/assistant_mark.js"></script>
+    <script src="../js/tree_marks.js"></script>
     <script src="../js/tree_editor.js"></script>
     <script src="../js/weight_editor.js"></script>
     <script src="../js/import_export.js"></script>

@@ -42,19 +42,35 @@ def test_the_fixture_directory_exists_and_holds_the_v1_instrument():
     assert (FIXTURE_ROOT / "assessments" / "v1" / "manifest.json").is_file()
 
 
-def test_the_frozen_resolver_reads_internal_fixtures(monkeypatch, tmp_path):
-    """The destination the specs must use is whatever the resolver expects
-    under ``_internal``; read it rather than assuming 'fixtures'."""
+def _frozen(monkeypatch, executable, meipass):
     monkeypatch.setattr(scoring.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(scoring.sys, "executable", str(tmp_path / "WIMI.exe"))
+    monkeypatch.setattr(scoring.sys, "executable", str(executable))
+    monkeypatch.setattr(scoring.sys, "_MEIPASS", str(meipass), raising=False)
+
+
+def test_the_frozen_resolver_reads_internal_fixtures(monkeypatch, tmp_path):
+    """Windows onedir: ``_MEIPASS`` is ``_internal`` beside the exe. The
+    destination the specs must use is whatever the resolver expects under
+    it; read it rather than assuming 'fixtures'."""
+    _frozen(monkeypatch, tmp_path / "WIMI.exe", tmp_path / "_internal")
     resolved = scoring._resolve_fixture_dir("v1")
     assert resolved == tmp_path / "_internal" / "fixtures" / "assessments" / "v1"
 
 
+def test_the_frozen_resolver_finds_the_fixtures_inside_a_macos_app(monkeypatch, tmp_path):
+    """#1261: in a ``.app`` the exe is ``Contents/MacOS/WIMI`` and there is no
+    ``Contents/MacOS/_internal``; ``_MEIPASS`` is ``Contents/Frameworks``.
+    Reading ``<exe dir>/_internal`` loaded no item in every macOS build."""
+    contents = tmp_path / "WIMI.app" / "Contents"
+    _frozen(monkeypatch, contents / "MacOS" / "WIMI", contents / "Frameworks")
+    resolved = scoring._resolve_fixture_dir("v1")
+    assert resolved == contents / "Frameworks" / "fixtures" / "assessments" / "v1"
+    assert "_internal" not in resolved.parts
+
+
 @pytest.mark.parametrize("spec", SPECS, ids=lambda p: p.name)
 def test_each_spec_bundles_the_fixtures_at_the_resolvers_destination(spec, monkeypatch, tmp_path):
-    monkeypatch.setattr(scoring.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(scoring.sys, "executable", str(tmp_path / "WIMI.exe"))
+    _frozen(monkeypatch, tmp_path / "WIMI.exe", tmp_path / "_internal")
     frozen_dir = scoring._resolve_fixture_dir("v1")
     # The first path component under _internal is the destination the spec
     # must write the fixtures directory to.

@@ -9,6 +9,36 @@ from app.bridge_test_instrumentation import instrumented_slot
 from ..bridge_helpers import serialize_response
 
 
+def _serialize_review_session(s) -> dict:
+    """One serialisation of a ``ReviewSession`` for every session slot (#831).
+
+    The four slots below each wrote their own dict, so a new field reached
+    some and not others. ``total_questions`` / ``total_incorrect`` are the
+    session's totals as they are: a ``logged`` session's are counted from its
+    entries when read (``totals_source`` says which kind it is).
+    """
+    return {
+        'id': s.id,
+        'user_id': s.user_id,
+        'exam_context_id': s.exam_context_id,
+        'question_source_id': s.question_source_id,
+        'session_name': s.session_name,
+        'date_encountered': s.date_encountered,
+        'total_questions': s.total_questions,
+        'total_incorrect': s.total_incorrect,
+        'totals_source': s.totals_source,
+        'entries_completed': s.entries_completed,
+        'session_status': s.session_status,
+        'started_at': s.started_at,
+        'completed_at': s.completed_at,
+        'last_activity_at': s.last_activity_at,
+        'session_duration_minutes': s.session_duration_minutes,
+        'session_kind': s.session_kind,
+        'total_break_seconds': s.total_break_seconds,
+        'timer_paused_at': s.timer_paused_at,
+    }
+
+
 class SessionBridgeMixin:
     """Bridge mixin for review session operations. Composed into DatabaseBridge."""
 
@@ -40,31 +70,28 @@ class SessionBridgeMixin:
                 if duration == 0:
                     duration = None
 
+            # #831 Wave 2: Session setup asks for no totals, so a session
+            # created without them is a NEW one, counted from its entries
+            # ('logged'). A caller that still sends both makes the older,
+            # mistake-only kind ('typed'), which keeps every test seed and
+            # plugin that passes totals on the path it was written for.
+            logged = (data.get('total_questions') is None
+                      and data.get('total_incorrect') is None)
             session = self.user_db.create_review_session(
                 exam_context_id=data['exam_context_id'],
                 question_source_id=data.get('question_source_id'),
                 session_name=data.get('session_name'),
                 date_encountered=date_encountered,
-                total_questions=data['total_questions'],
-                total_incorrect=data['total_incorrect'],
-                session_duration_minutes=duration
+                total_questions=data.get('total_questions'),
+                total_incorrect=data.get('total_incorrect'),
+                totals_source='logged' if logged else 'typed',
+                session_duration_minutes=duration,
+                # #998: 'practice', 'practice_exam', or absent/null for
+                # unspecified. The page always sends one.
+                session_kind=data.get('session_kind'),
             )
 
-            return serialize_response(True, data={
-                'id': session.id,
-                'user_id': session.user_id,
-                'exam_context_id': session.exam_context_id,
-                'question_source_id': session.question_source_id,
-                'session_name': session.session_name,
-                'date_encountered': session.date_encountered,
-                'total_questions': session.total_questions,
-                'total_incorrect': session.total_incorrect,
-                'entries_completed': session.entries_completed,
-                'session_status': session.session_status,
-                'started_at': session.started_at,
-                'last_activity_at': session.last_activity_at,
-                'session_duration_minutes': session.session_duration_minutes
-            })
+            return serialize_response(True, data=_serialize_review_session(session))
 
         except Exception as e:
             self._log_error(
@@ -77,14 +104,31 @@ class SessionBridgeMixin:
             return serialize_response(False, error=f'Failed to create session: {e}')
 
     @pyqtSlot(int, bool, result=str)
+    @pyqtSlot(int, bool, int, result=str)
     @instrumented_slot
-    def getReviewSessions(self, exam_context_id: int, include_complete: bool = True) -> str:
+    def getReviewSessions(
+        self,
+        exam_context_id: int,
+        include_complete: bool = True,
+        limit: int = 0,
+    ) -> str:
         """
         Get review sessions for an exam context.
+
+        Two registered signatures on purpose, the ``deleteSubjectNode``
+        pattern: QWebChannel resolves an overload by argument count.
+        ``getReviewSessions(int, bool)`` is the original contract and still
+        returns every session; session setup relies on that, because its
+        lookup, sort and filter run over the whole list (#202, #978).
+        ``getReviewSessions(int, bool, int)`` passes ``limit`` through to
+        ``get_review_sessions`` (#980), the most recently active first.
+        A limit of 0 or less means no limit, which is the DB method's own
+        reading of a falsy limit.
 
         Args:
             exam_context_id: Exam context ID
             include_complete: Whether to include completed sessions
+            limit: Maximum number of sessions; 0 or less for all
 
         Returns:
             JSON response with list of sessions
@@ -95,31 +139,30 @@ class SessionBridgeMixin:
         try:
             sessions = self.user_db.get_review_sessions(
                 exam_context_id=exam_context_id,
-                include_completed=include_complete
+                include_completed=include_complete,
+                limit=limit if limit and limit > 0 else None,
+            )
+
+            # One query for every session's active round, not one per
+            # session (#980).
+            active_rounds = self.user_db.get_active_timer_rounds(
+                [s.id for s in sessions]
             )
 
             data = []
             for s in sessions:
-                ar = self.user_db.get_active_timer_round(s.id)
-                data.append({
-                    'id': s.id,
-                    'user_id': s.user_id,
-                    'exam_context_id': s.exam_context_id,
-                    'question_source_id': s.question_source_id,
-                    'session_name': s.session_name,
-                    'date_encountered': s.date_encountered,
-                    'total_questions': s.total_questions,
-                    'total_incorrect': s.total_incorrect,
-                    'entries_completed': s.entries_completed,
-                    'session_status': s.session_status,
-                    'started_at': s.started_at,
-                    'completed_at': s.completed_at,
-                    'last_activity_at': s.last_activity_at,
-                    'session_duration_minutes': s.session_duration_minutes,
-                    'total_break_seconds': s.total_break_seconds,
-                    'timer_paused_at': s.timer_paused_at,
-                    'active_round': ar.to_dict() if ar else None
-                })
+                ar = active_rounds.get(s.id)
+                item = {}
+                for key, value in _serialize_review_session(s).items():
+                    item[key] = value
+                    if key == 'question_source_id':
+                        # The joined name, active or not, so the page's
+                        # Source filter can name a source deactivated
+                        # since (#978). Kept in its place: #980 pins this
+                        # payload byte for byte.
+                        item['source_name'] = s.source_name
+                item['active_round'] = ar.to_dict() if ar else None
+                data.append(item)
 
             return serialize_response(True, data=data)
 
@@ -129,6 +172,7 @@ class SessionBridgeMixin:
                 {
                     'exam_context_id': exam_context_id,
                     'include_complete': include_complete,
+                    'limit': limit,
                 },
             )
             return serialize_response(False, error=f'Failed to get sessions: {e}')
@@ -156,22 +200,7 @@ class SessionBridgeMixin:
 
             active_round = self.user_db.get_active_timer_round(session.id)
             return serialize_response(True, data={
-                'id': session.id,
-                'user_id': session.user_id,
-                'exam_context_id': session.exam_context_id,
-                'question_source_id': session.question_source_id,
-                'session_name': session.session_name,
-                'date_encountered': session.date_encountered,
-                'total_questions': session.total_questions,
-                'total_incorrect': session.total_incorrect,
-                'entries_completed': session.entries_completed,
-                'session_status': session.session_status,
-                'started_at': session.started_at,
-                'completed_at': session.completed_at,
-                'last_activity_at': session.last_activity_at,
-                'session_duration_minutes': session.session_duration_minutes,
-                'total_break_seconds': session.total_break_seconds,
-                'timer_paused_at': session.timer_paused_at,
+                **_serialize_review_session(session),
                 'active_round': active_round.to_dict() if active_round else None
             })
 
@@ -202,24 +231,7 @@ class SessionBridgeMixin:
             updates = json.loads(updates_json)
             session = self.user_db.update_review_session(session_id, **updates)
 
-            return serialize_response(True, data={
-                'id': session.id,
-                'user_id': session.user_id,
-                'exam_context_id': session.exam_context_id,
-                'question_source_id': session.question_source_id,
-                'session_name': session.session_name,
-                'date_encountered': session.date_encountered,
-                'total_questions': session.total_questions,
-                'total_incorrect': session.total_incorrect,
-                'entries_completed': session.entries_completed,
-                'session_status': session.session_status,
-                'started_at': session.started_at,
-                'completed_at': session.completed_at,
-                'last_activity_at': session.last_activity_at,
-                'session_duration_minutes': session.session_duration_minutes,
-                'total_break_seconds': session.total_break_seconds,
-                'timer_paused_at': session.timer_paused_at
-            })
+            return serialize_response(True, data=_serialize_review_session(session))
 
         except Exception as e:
             self._log_error(
@@ -231,6 +243,28 @@ class SessionBridgeMixin:
                 },
             )
             return serialize_response(False, error=f'Failed to update session: {e}')
+
+    @pyqtSlot(int, result=str)
+    @instrumented_slot
+    def finishReviewSession(self, session_id: int) -> str:
+        """*Finish session* on a new (``logged``) session (#831 Wave 2).
+
+        Refused with a sentence while a draft remains (#714) and on an older
+        (``typed``) session, which completes itself when its typed count of
+        mistakes is logged.
+        """
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+
+        try:
+            session = self.user_db.finish_review_session(session_id)
+            return serialize_response(True, data=_serialize_review_session(session))
+        except Exception as e:
+            self._log_error(
+                f'Error finishing review session: {e}',
+                {'session_id': session_id},
+            )
+            return serialize_response(False, error=str(e))
 
     @pyqtSlot(int, result=str)
     @instrumented_slot

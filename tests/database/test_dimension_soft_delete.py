@@ -320,9 +320,9 @@ def test_every_read_of_exam_dimensions_filters_on_status():
     """Partial adoption of a status column is worse than no status column.
 
     Miss one read site and an archived dimension still appears somewhere,
-    silently. There are sites in four files and two are outside the dimensions
-    domain -- `graph.py` and `relations.py` -- plus `_base.py`'s
-    `_subject_with_dimension`, which is the easiest of the lot to miss.
+    silently. The sites outside the dimensions domain are `relations.py` and
+    `_base.py`'s `_subject_with_dimension`, which is the easiest of the lot to
+    miss. (`graph.py` was a third until #1007 Wave 0 deleted it.)
 
     This is a source check in the spirit of `check_css_empty_selector.py`: the
     guarantee is "nowhere", and a behavioural test can only cover the paths

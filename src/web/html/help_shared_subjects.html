@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -117,11 +118,22 @@ parent it has, with a count. Each row offers:
 - **A star or a circle.** The star marks the primary parent. A circle is a parent that is not primary, and pressing it promotes that parent to primary.
 - **A remove button**, which is disabled on the primary parent. To detach the primary one, promote a different parent first. The effect of that ordering is that a subject is never left holding parents with none of them primary, which is the state its breadcrumb and its place in the tree are both read from. If any of your entries are filed under the parent you are removing, the confirmation says how many and asks which of the subject's other parents takes them, with the primary chosen to start with. They move when you confirm, so no entry is left filed under a parent the subject no longer has.
 
-**Add parent…** opens a search box. A result you cannot use is shown greyed out
+**Add parent…** opens a search box. A result you cannot use is shown grayed out
 with the reason beside it rather than silently omitted — it is already a parent
 of this subject, it is the subject itself, or it sits below the subject and
 choosing it would make a loop. A subject with no parents at all is legitimate:
 that is a root of your tree, and the panel says so.
+
+## When the assistant adds or removes a parent
+
+If you use [the assistant](help_the_assistant.html) and have let it make
+changes, it can do the same two things for you, inside the same exam and the
+same axis only.
+
+- **Adding a parent is made at once.** The subject keeps every parent it has, and its primary parent stays primary. Only a subject with no parent at all gets the new one as its primary. The new link has no weight: it counts as 0% until you set one in the weight editor, the same as a link an import brings without a weight. The subject's row and its **Parents** section carry the bubble *Entered by the AI assistant* (see [Where its changes are marked](help_the_assistant.html#where-its-changes-are-marked)).
+- **The change says how many entries it affects.** Its card on the **Assistant changes** page says how many entries will now also count under the new parent. Those are entries whose main subject this is and that have no parent chosen: such an entry counts under every parent the subject has, so it counts under the new one too. The next chapter explains why.
+- **Removing a parent asks you first.** WIMI opens a dialog headed *The assistant asks to remove this*, and nothing changes until you press **Accept**. The assistant cannot remove the primary parent or a subject's only parent. The card names the parent that takes the entries filed under the one being removed, which is the primary one unless the assistant chose another.
+- **Both can be undone.** Undo on the bubble, or **Undo this change** on the Assistant changes page, takes an added link away again, as long as you have not changed it since (for example by setting a weight on it, making it primary or filing an entry under it). Undoing a removal puts the link back as a non-primary parent with its weight, and moves back only the entries the removal moved. It cannot put the subject back in its old place among that parent's children, and says so.
 
 ## What the primary parent is for
 
@@ -153,7 +165,7 @@ editing — the subject's name, the word "under", and the parent — and when th
 subject has other parents it lists them under **Also appears under**, as links
 that switch the editor to that pairing.
 
-That is there because the exam does not emphasise a shared topic equally
+That is there because the exam does not emphasize a shared topic equally
 everywhere it appears. A condition can be a major item in one section and a
 minor one in another, and a single number on the subject could only ever be
 wrong in one of those places. What a weight means, and the rules about how

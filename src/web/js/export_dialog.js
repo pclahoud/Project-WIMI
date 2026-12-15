@@ -13,12 +13,19 @@ class ExportQuestionIdsDialog {
      * @param {Object} [options] - Optional configuration.
      * @param {number} [options.skippedCount=0] - Number of entries skipped (no question_id).
      * @param {string} [options.title='Export Question IDs'] - Dialog title.
+     * @param {Object} [options.scopes] - #831 (owner, comment 14474): a
+     *     switch at the top of the dialog between {mistakes: {ids,
+     *     skippedCount}} and {all: {ids, skippedCount}}, shown every time it
+     *     is passed, starting on Mistakes only. `questionIds` and
+     *     `skippedCount` are then ignored.
      */
     static async show(questionIds, options = {}) {
-        const {
-            skippedCount = 0,
-            title = 'Export Question IDs'
-        } = options;
+        const { title = 'Export Question IDs', scopes = null } = options;
+        let { skippedCount = 0 } = options;
+        if (scopes) {
+            questionIds = scopes.mistakes.ids;
+            skippedCount = scopes.mistakes.skippedCount || 0;
+        }
 
         // Preload saved delimiters from user database
         await ExportQuestionIdsDialog._refreshCache();
@@ -49,6 +56,39 @@ class ExportQuestionIdsDialog {
         modal.setAttribute('role', 'dialog');
         modal.setAttribute('aria-modal', 'true');
         modal.setAttribute('aria-labelledby', titleEl.id);
+
+        // Which IDs (#831, owner comment 14474): a visible switch, every
+        // time, starting on Mistakes only.
+        if (scopes) {
+            const scopeGroup = document.createElement('fieldset');
+            scopeGroup.className = 'export-scope-switch';
+            scopeGroup.setAttribute('data-testid', 'export-ids-scope');
+            const legend = document.createElement('legend');
+            legend.textContent = 'Which questions';
+            scopeGroup.appendChild(legend);
+            [['mistakes', 'Mistakes only'], ['all', 'All questions']].forEach(([key, text], i) => {
+                const label = document.createElement('label');
+                label.className = 'export-scope-option';
+                const radio = document.createElement('input');
+                radio.type = 'radio';
+                radio.name = 'export-scope';
+                radio.value = key;
+                radio.checked = i === 0;
+                radio.setAttribute('data-testid', 'export-ids-scope-' + key);
+                radio.addEventListener('change', () => {
+                    questionIds = scopes[key].ids;
+                    skippedCount = scopes[key].skippedCount || 0;
+                    refreshMeta();
+                    updateOutput();
+                });
+                const span = document.createElement('span');
+                span.textContent = text + ' (' + scopes[key].ids.length + ')';
+                label.appendChild(radio);
+                label.appendChild(span);
+                scopeGroup.appendChild(label);
+            });
+            modal.appendChild(scopeGroup);
+        }
 
         // Delimiter options
         const delimGroup = document.createElement('div');
@@ -145,16 +185,21 @@ class ExportQuestionIdsDialog {
         // Meta info
         const meta = document.createElement('div');
         meta.className = 'export-meta';
-        meta.textContent = `${questionIds.length} question ID${questionIds.length !== 1 ? 's' : ''}`;
+        meta.setAttribute('data-testid', 'export-ids-meta');
         modal.appendChild(meta);
 
         // Warning for skipped entries
-        if (skippedCount > 0) {
-            const warning = document.createElement('div');
-            warning.className = 'export-warning';
-            warning.textContent = `${skippedCount} entr${skippedCount !== 1 ? 'ies' : 'y'} skipped \u2014 no question ID`;
-            modal.appendChild(warning);
+        const warning = document.createElement('div');
+        warning.className = 'export-warning';
+        modal.appendChild(warning);
+        function refreshMeta() {
+            meta.textContent = `${questionIds.length} question ID${questionIds.length !== 1 ? 's' : ''}`;
+            warning.hidden = !(skippedCount > 0);
+            warning.textContent = skippedCount > 0
+                ? `${skippedCount} entr${skippedCount !== 1 ? 'ies' : 'y'} skipped \u2014 no question ID`
+                : '';
         }
+        refreshMeta();
 
         // Actions
         const actions = document.createElement('div');

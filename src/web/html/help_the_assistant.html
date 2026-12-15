@@ -1,0 +1,1543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The assistant - WIMI manual</title>
+    <link rel="stylesheet" href="../css/styles.css">
+    <link rel="stylesheet" href="../css/help.css">
+    <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+    <script src="../js/api/_bridge.js"></script>
+    <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
+    <script src="../js/themes.js"></script>
+    <script src="../js/event_bus.js"></script>
+    <script src="../js/plugin_loader.js"></script>
+</head>
+<!--
+  GENERATED PAGE - DO NOT EDIT BY HAND (issue #428).
+
+  The single source is docs/manual/84_the_assistant.md. Edit that file, then run:
+
+      python scripts/check_manual_sync.py --write
+
+  to regenerate this page and the chapter list in help.html. The same script
+  with no arguments is a CI gate.
+
+  This page is deliberately NOT page-gated (#114/#127). A gate exists to stop
+  a page accepting input it cannot keep; a chapter has no form state to lose
+  and waits on no bridge call, so `inert` here would buy nothing and cost the
+  whole subtree its place in the accessibility tree while the markdown
+  rendered. entry_detail.html is the other ungated page, for the same kind of
+  reason. If a future chapter page grows something that can be typed into,
+  read docs/guides/PAGE_GATE.md before adding one.
+-->
+<body>
+    <div class="help-page">
+        <header class="help-header">
+            <a href="help.html" class="help-back-link" data-testid="help-chapter-back">
+                <span class="help-back-arrow" aria-hidden="true">&#8592;</span>
+                <span>WIMI manual</span>
+            </a>
+        </header>
+        <main class="help-main">
+            <article class="help-article">
+                <p class="help-eyebrow">Chapter 32</p>
+                <h1 class="help-title" data-testid="help-chapter-title">The assistant</h1>
+                <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
+                    <p class="help-body-holding">Opening this chapter&hellip;</p>
+                </div>
+            </article>
+            <nav class="help-chapter-nav" aria-label="Chapters" data-testid="help-chapter-nav">
+                <a class="help-chapter-nav-link help-chapter-nav-link--prev" href="help_the_self_assessment.html" data-testid="help-chapter-prev">
+                    <span class="help-chapter-nav-label">Previous</span>
+                    <span class="help-chapter-nav-title">The self-assessment</span>
+                </a>
+            </nav>
+        </main>
+    </div>
+    <script type="text/markdown" id="help-chapter-source">
+# The assistant
+
+## In short
+
+The assistant is a chat panel inside WIMI, and it is WIMI too: a young fox
+detective. You ask it about your own study record — your mistakes, subjects, sessions, plans — and it looks things up to
+answer. With your permission it can also change things for you: a change is
+made at once, marked as entered by the AI assistant where it was made, and you
+can undo it. Removing or archiving something asks you first. Everything it did
+is listed on the Assistant changes page. If you allow it, it can also read and
+change your Anki cards. It talks to a model you choose: your own Claude or
+ChatGPT plan, a hosted one with your own key, or one running on this
+computer.
+
+## Opening it
+
+- **View → WIMI** in the menu bar, checked while the panel is open, like the browser pane's.
+- **Ctrl+Shift+A** from anywhere in WIMI.
+- **Open WIMI** in **Settings → WIMI**.
+
+The assistant uses **the same place as the question bank**, in the right half
+of the window, with a switcher above them: **Question bank** and
+**WIMI**. Showing one puts the other away, and the question bank keeps its
+page and login when it is put away, as it does when you close it. They take
+turns rather than sharing the space so the app beside them keeps enough width
+to work in.
+
+The panel is its own window area, separate from the page on the left. Going
+to another page — including one the assistant takes you to — leaves the
+conversation where it is.
+
+The panel is titled **WIMI**, its replies are labeled WIMI, and a small
+WIMI acts out each thing it does. The model's name stays on the line under the
+message box, so you always know which model is answering.
+
+An empty conversation opens with WIMI saying hello and what it can help with.
+While WIMI waits on the model, a small WIMI tilts its head beside the line
+under the message box and the line reads *WIMI is thinking.*
+
+## Your own Claude or ChatGPT plan
+
+If you already pay for Claude or ChatGPT, WIMI can answer on that plan, with
+no key. It runs the plan's own program for you: Anthropic's **Claude Code**
+for a Claude plan, OpenAI's **Codex** for a ChatGPT plan. WIMI starts the
+program, hands it WIMI's tools, and shows its answers in this panel.
+
+It is set up in **Settings → WIMI**, under **Your Claude or ChatGPT plan**.
+There is one card for each plan, and each card has three parts: the program,
+how this profile signs in, and the model.
+
+Three things are separate here, and each has its own rule:
+
+- **The program is set up once for this computer.** Every profile on this
+  computer uses the same copy.
+- **The assistant is per profile.** Its notes, its conversations and its
+  working folder belong to one profile.
+- **The sign-in is your choice, for each profile.** One profile can use this
+  computer's sign-in and another can sign in on its own.
+
+### Choosing a plan
+
+Set up the program and sign in first (below). Then choose the model on the
+plan's card and press **Use Claude for WIMI** or **Use ChatGPT for WIMI**. The
+card then says *WIMI uses your Claude plan in this profile on this
+computer.* (or ChatGPT). The choice is kept for this computer only, like the
+other model settings: on another computer you choose again.
+
+If something is missing when you send a message, the panel says what, with
+**Open Settings, WIMI** under it. That press opens Settings at the plan's
+card.
+
+### The program, once for this computer
+
+WIMI does not come with either program. The plan's card offers two ways to
+get one:
+
+- **Download.** WIMI fetches the program from its maker's own site and checks
+  it before it keeps it. The button gives its size, a few hundred megabytes.
+  **Cancel the download** stops it, and nothing half-fetched is kept.
+- **Use the one on this computer.** If you already have Claude Code or Codex
+  installed, WIMI finds it and shows its version on the button. WIMI works
+  with a range of versions around the one it was tested with, because these
+  programs update themselves often. A copy outside that range is listed with
+  its version and the reason, and cannot be chosen. WIMI checks the version
+  again each time it starts the program. WIMI never updates, moves or deletes
+  your own copy.
+
+The program is a choice for the whole computer. Choosing your own copy in one
+profile switches every profile on this computer to it.
+
+**Remove WIMI's copy** deletes the program WIMI downloaded. It works only
+while no profile on this computer uses that copy: until then the card names
+the profiles that do. Removing it leaves your own installed copy, if you have
+one, and every sign-in as they are. You can download it again later.
+
+### How this profile signs in
+
+Once the program is set up, the card offers these choices:
+
+- **Use the sign-in already on this computer.** Offered when this computer
+  has one: a sign-in made for the computer through WIMI (below), or your own
+  Claude Code or Codex sign-in. When both exist, WIMI uses its own.
+- **Sign this computer in through WIMI.** Offered when this computer has no
+  sign-in WIMI can use. You sign in once for the computer, and this profile
+  uses it. So can every other profile on this computer that chooses **Use the
+  sign-in already on this computer**.
+- **Sign this profile in separately.** Always offered. This profile signs in
+  on its own, and no other profile uses that sign-in.
+
+The card says what each choice costs:
+
+- **Using this computer's sign-in** means every profile that chooses it uses
+  one person's plan. That is simplest on your own laptop. On a shared
+  computer, it spends one person's plan for everyone.
+- **Signing this profile in separately** keeps plans apart on a shared
+  computer, at the cost of one more sign-in.
+- **Either way, WIMI keeps your other Claude Code or Codex settings out.**
+  Your instruction files, memories, plugins and MCP servers are not used,
+  because they would change how WIMI's assistant behaves. One exception for
+  Codex: skills in the `.agents/skills` folder in your home folder are still
+  used, and the card says so.
+
+Some sign-ins of your own cannot be reused, and the card then says why:
+
+- **Your own Claude Code sign-in** can be used on every system. WIMI then runs
+  Claude in your Claude Code folder, so WIMI's conversations are also kept in
+  that folder. The card says so.
+- **Your own Codex sign-in is not used on Windows.** Codex cannot save a
+  refreshed sign-in through the link WIMI would need there, and that would
+  sign your own Codex out.
+- **Your own Codex sign-in is not used when Codex keeps it in the computer's
+  keyring.** It cannot be used without also bringing in your own Codex
+  settings.
+
+In each case you can still sign this computer in through WIMI, or sign the
+profile in separately.
+
+**Signing in.** WIMI opens the plan's sign-in page in your browser. Finish
+there and the card says you are signed in. **Open the sign-in page** opens it
+again if it did not open, and **Cancel** stops. A sign-in that takes longer
+than five minutes is ended. If the Claude page shows a code instead of
+finishing, paste it in the box on the card and press **Send code**. For
+ChatGPT, **Sign in with a one-time code instead** gives you a code to enter
+on ChatGPT's page, for when the browser sign-in cannot finish. ChatGPT may
+first ask you to turn on device code sign-in for Codex in ChatGPT's security
+settings.
+
+The card's links, **Claude plans** and **Claude terms** (or **ChatGPT plans**
+and **ChatGPT terms**), open the providers' own pages in your browser. WIMI
+says nothing else about their rules: read them there.
+
+### Signing out
+
+- **Sign out** is for a profile signed in separately. It removes that
+  profile's own sign-in and nothing else.
+- **Stop using this computer's sign-in** changes this profile's choice and
+  nothing else. The computer's sign-in, your own Claude Code or Codex, and
+  every other profile stay as they are.
+- **Sign this computer out** appears only for a sign-in made through WIMI.
+  Any profile can press it. First it warns you that every profile on this
+  computer that uses this sign-in will be signed out, and each will have to
+  choose again. Confirm with **Sign this computer out**, or press **Cancel**.
+  Each of those profiles then says, on its next message, that this
+  computer's sign-in was signed out, even when your own Claude Code or Codex
+  sign-in is on this computer: WIMI never moves a profile onto your own plan
+  without asking. To use yours, choose **Use the sign-in already on this
+  computer** again. A profile signed in separately keeps working, and so does
+  a profile that chose your own Claude Code or Codex sign-in.
+- **WIMI never signs out your own Claude Code or Codex.**
+
+**Signing out of Claude in WIMI does not cancel the sign-in itself.** The
+sign-in WIMI made stays valid with Anthropic until you revoke it. The warning
+says so, and its **Claude Code sign-ins in your Claude account** button opens
+the page where you revoke it. Signing out of ChatGPT in WIMI signs that
+sign-in out with OpenAI too.
+
+On Windows, a ChatGPT sign-out can find a few of Codex's working files still
+in use. The sign-in is gone either way, and WIMI says so. It removes those
+files before this computer next signs in to ChatGPT through WIMI.
+
+### What each sign-in keeps, and where
+
+Nothing here is in your profile, so none of it goes into an exported profile,
+a sync folder or a backup.
+
+- **A Claude sign-in made through WIMI**, for this computer or for one
+  profile, is kept in this computer's credential store under *WIMI
+  assistant*, like a key.
+- **A ChatGPT sign-in made through WIMI** is kept by Codex in a folder of
+  WIMI's own, inside app_data: one folder for this computer's sign-in, and
+  one per profile signed in separately.
+- **Your own Claude Code or Codex sign-in** stays where that program keeps it.
+  WIMI never copies it into your profile, never changes it, and never signs it
+  out.
+- **The downloaded program** is in app_data too, once for this computer.
+- **Each profile's working folder**, where the program keeps that profile's
+  conversations, is in app_data, under the profile. On Windows, profiles that
+  use this computer's ChatGPT sign-in share one working folder for it.
+
+**Deleting a profile for good** removes its own sign-in from this computer,
+and its working folder. It does not cancel that sign-in with Anthropic or
+OpenAI. It never signs the computer out, never touches your own Claude Code
+or Codex, and never removes the program, even when the profile was the last
+one using them.
+
+**Before you remove WIMI from a computer, press Sign this computer out.** The
+credential store outlives WIMI, so a computer sign-in made through WIMI stays
+there otherwise. For Claude, also revoke it in your Claude account, as above.
+
+### The plan's model
+
+The card's **Model** list has:
+
+- **The engine's default**, the model the program picks for your plan;
+- a short list of models WIMI keeps for that plan;
+- **Another model**, where you type a model's name as the plan names it. WIMI
+  passes it exactly as you type it. If your plan does not have it, the panel
+  shows the program's own message, and a line saying where to choose
+  another.
+
+**Save the model** keeps a new choice once the plan is chosen. The model's
+name, or the engine's default, shows on the line under the message box.
+
+Under the model, the card's **Reasoning** list sets how long the plan's model
+may think before it answers: **Model's default**, which sends no setting,
+then **Low**, **Medium** or **High**. The Claude card also offers **Off**,
+which turns Claude's thinking off. The ChatGPT card does not, because WIMI
+knows of no way to turn ChatGPT's thinking off. **Save the model** (or **Use
+Claude for WIMI**, **Use ChatGPT for WIMI**) saves the level with the model.
+It is the same level the **Reasoning** field under **Advanced options** sets
+(see [Choosing a model](#choosing-a-model)): one level for this computer,
+whichever you chose last. A level the plan does not take, such as **Off**
+saved for another model, shows on the ChatGPT card as **Model's default**,
+which is what the plan does with it.
+
+### What the program may do on this computer
+
+WIMI starts the program with its own tools switched off. It cannot run
+commands, read or write your files, or search the web. It works only through
+WIMI's tools, the same ones the panel always uses, under the same switches,
+and with the same questions before a removal or a risky click.
+
+- **Web search is not offered yet.** Neither plan's own web search is on. It
+  may come later, as its own switch.
+- **If Codex starts one of its own tools anyway**, WIMI stops that answer at
+  once and says so. Anything already changed stays changed.
+- **If WIMI finds instructions or settings for Codex in this profile's own
+  working folder** and cannot remove them, it does not start ChatGPT, and
+  says so, because they would steer WIMI's assistant.
+
+### Where a plan works differently
+
+- **Old page reads are not shortened.** With a key, WIMI sends the model only
+  the latest read of the question bank page in full (see [Letting the
+  assistant use the question bank](#letting-the-assistant-use-the-question-bank)).
+  On a plan, the program keeps its own copy of the conversation, so every
+  read stays whole. A long session in the question bank uses more of your
+  plan's limit.
+- **On ChatGPT, a step is one use of a tool.** On Claude, and with a key, a
+  step is one answer from the model, which may use several tools. The step
+  limit is one setting for all of them (see [How many steps it may
+  take](#how-many-steps-it-may-take)).
+- **A plan has a usage limit.** When your plan reaches it, WIMI stops the
+  answer and says so, with the time it resets when the plan gives one.
+  Anything already changed stays changed. A run over a session pauses at once
+  (see [Pausing, resuming and ending](#pausing-resuming-and-ending)).
+- **A long past conversation may ask first.** When you reopen a past
+  conversation and the program no longer has it (another computer, another
+  profile, or another plan), WIMI hands it the conversation as WIMI saved it,
+  and it carries on. When that is too long to give the plan in full, WIMI
+  asks before your next message goes. **Send the latest part** sends the
+  newest part, with a note that earlier turns are left out. **Start fresh**
+  starts a new conversation with your message. Either way the old
+  conversation stays in **Past conversations**, whole.
+- **Find related topics works on your plan too**, and asks once before the
+  first time it sends anything, naming Anthropic or OpenAI "on your plan".
+
+## Choosing a model
+
+Your plan comes first in **Settings → WIMI** (above). The other ways to run
+the assistant are under **Advanced options: a provider with your key, or a
+model on this computer**, which is folded away until you open it. It opens by
+itself when one of them is what you chose. It has three choices under
+**Model**:
+
+- **Anthropic (hosted, with your key)** — type the model's name as Anthropic
+  lists it, then paste your key and press **Save key**.
+- **An OpenAI-compatible service (hosted, with your key)** — the name, your
+  key, and the service's address if it is not OpenAI's own.
+- **A model on this computer** — the address of an OpenAI-compatible server
+  you run yourself (Ollama, LM Studio and `llama-server` all offer one) and the
+  model's name. The address must be on this computer (`localhost`,
+  `127.0.0.1` or `::1`); for a server on another computer, choose **An
+  OpenAI-compatible service** instead, because then your messages do leave this
+  computer. A server on this computer usually needs no key; if yours asks for
+  one, paste it in the **Key** field and press **Save key**.
+
+**Reasoning** sets how long a reasoning model may think before it answers:
+**Model's default**, **Off**, **Low**, **Medium** or **High**. Less thinking
+is faster, and most of what the assistant does here needs little. **Find
+related topics** in particular asks one short question: on a model that thinks
+for minutes by default, **Medium** usually brings the answer down to under a
+minute without losing accuracy. **Off** is faster still but much less careful:
+measured on one reasoning model, fewer than half of its suggestions were right,
+often a correct sentence attached to the wrong subject, so check its cards
+closely or choose **Medium**. **Model's default** sends no reasoning setting at all, which is the
+right choice for a model that does not take one. **Off** is not offered for
+Anthropic, because current Claude models cannot turn their reasoning off.
+
+**Save model settings** keeps these for **this computer only**. On another
+computer you choose again, and enter the key again there. These settings are
+not covered by the page's Save button; each has its own.
+
+The key field is write-only. After you save a key the field empties, and the
+panel says only whether a key is kept — never the key itself. **Remove key**
+takes it out of this computer's credential store.
+
+## What is sent where
+
+The sentence beside the key field says it, word for word:
+
+*With a hosted provider, your messages and whatever WIMI looks up to answer them (entries, notes, subjects, plans, settings) are sent to that provider under your account. A local model sends nothing off this computer. Your key is kept in this computer's credential store and is not included when you export a profile.*
+
+**On your Claude or ChatGPT plan the same holds**, with no key: your messages
+and whatever WIMI looks up to answer them go to Anthropic or OpenAI under your
+plan's account. Choosing the plan is the consent, as entering a key is.
+
+Some detail behind it:
+
+- **Entering a key is the consent.** WIMI does not ask again per conversation.
+  If you would rather nothing left this computer, choose a model on this
+  computer.
+- **The key lives in the operating system's credential store** — Windows
+  Credential Manager, the macOS Keychain, or the Secret Service on Linux —
+  under the name *WIMI assistant*. It is not in your profile, so it is not in
+  a profile file, a sync folder or a backup.
+- **If this computer has no credential store WIMI can use**, Settings says
+  so and the hosted choices cannot keep a key. A model on this computer still
+  works. WIMI does not fall back to writing the key in a file.
+- **Your Anki cards go too, when you let it read them.** With **Let WIMI
+  read your Anki cards** on, the text of the cards it reads goes to the model
+  you chose (see [Your Anki cards](#your-anki-cards)).
+- **A picture a tool gives back goes to the model too.** When the assistant
+  looks at a picture, such as one from your Anki media folder, WIMI shows it
+  to the model. **With a hosted provider, that picture is sent to the
+  provider under your key**, like your messages.
+- **Only the pictures from the assistant's latest step go whole.** An older
+  one becomes a line saying it is no longer shown, and the assistant can look
+  again if it needs to.
+- **Pictures are held in memory only.** The conversation WIMI saves keeps the
+  line about each picture, never the picture, so a conversation you reopen
+  has none.
+- **If the provider refuses pictures**, WIMI sends the request again without
+  them, and remembers that refusal until WIMI closes. The assistant then gets
+  only the line about each picture.
+- **An OpenAI-compatible service and a model on this computer** cannot take a
+  picture inside a tool's answer. WIMI adds it after the answer as a message
+  of its own, labeled as WIMI's and not yours. That message is only sent: it
+  is never saved and never counts as your words.
+
+## What it changes, and how you undo it
+
+The assistant uses the same tools any assistant app connected to WIMI's MCP
+server uses, and the same rules come with them:
+
+- **Changing things has a switch, and it is off until you turn it on.** It is
+  **Let assistants make changes**, in **Settings → MCP Server**, and it
+  governs this panel exactly as it governs an outside app. While it is off the
+  assistant can look things up and answer, and the panel says that changing
+  things is off, with the same switch in the notice: check **Let assistants
+  make changes** there and the notice goes. It does not cover your Anki
+  cards, which have two switches of their own (see [Your Anki
+  cards](#your-anki-cards)).
+- **A change is made at once.** An entry, a note, a subject, a weight, a plan,
+  a setting: WIMI makes it as the assistant asks, marks it *Entered by the AI
+  assistant* on the page that shows it (see [Where its changes are
+  marked](#where-its-changes-are-marked)), and tells the assistant whether it
+  worked. An entry it makes is a draft until you go through it and press Save
+  yourself.
+- **A removal asks you first.** Archiving a subject, moving a subject to
+  another parent, taking a subject out from under one of its parents,
+  removing a plan from the calendar, deleting a note or taking
+  it off an entry, removing an error type from an exam, removing a level from
+  an exam's list, an import that would
+  archive something, and forgetting one of a bank's remembered categories
+  are not made at once. WIMI opens a dialog over the page you are on, headed
+  *The assistant asks to remove this*, with **Accept** and **Reject**, and
+  nothing is removed until you accept. The assistant waits for your answer,
+  with no time limit. **Stop**, **New**, opening another conversation,
+  switching profile or closing WIMI ends the wait, and the removal is left
+  waiting for you on the Assistant changes page. Inside a run over a session
+  nothing is removed and nothing waits: the removal is refused (see [Running
+  one instruction over a session](#running-one-instruction-over-a-session)).
+- **Assistant changes**, under the message box, opens the list of what the
+  assistant did in a dialog over the page you are on, so you do not lose your
+  place. It is the same list as the **Assistant changes** page, which the
+  dashboard links to: newest first, one batch per conversation, each change
+  saying what it did, what happened to it (applied, undone, rejected, out of
+  date, or could not be made) and when. An applied change has its own **Undo
+  this change**, and a batch has **Undo this batch**. Either undoes only what
+  is still as the assistant left it, and says what it kept. When you next send
+  a message in that conversation, the assistant is told which of its changes
+  you undid, so it does not talk about them as if they were still there.
+- **What is still waiting is at the top**, under *Waiting for your answer*,
+  with **Accept** and **Reject**: a removal you have not answered, a change
+  that needs an answer from you first (an import that asks where an exam's
+  existing subjects go, or which level some of them keep, and a level's
+  removal that asks where its subjects move), and a change an
+  assistant app filed through a server it started itself, with no WIMI
+  window. The dashboard's link counts only
+  these.
+- **Stop** ends the assistant's current answer. Anything it had already
+  changed stays changed, and you can undo it. If it was working the question
+  bank pane, that stops too (below).
+- **While it works, the line under the message box says which step it is on**
+  and what it is doing, in WIMI's words, such as *Step 4 of 50: Pawing at "Go
+  to next page"*. A step that is not an action in the question bank names the
+  tool, such as *Step 2 of 50: Using list entries*. The second number is your
+  step limit (see [How many steps it may take](help_the_assistant.html#how-many-steps-it-may-take)).
+
+## How many steps it may take
+
+A step is one answer from the model, which may read a page, click or type in
+the question bank, or look something up in WIMI. Each message you send lets
+WIMI take up to **50** steps, and you can choose the number yourself.
+
+- **Settings → WIMI → Steps WIMI may take before it stops and asks you** takes
+  a whole number from **5** to **500**. A number outside that range is refused
+  with a sentence saying so, and the number you had stays; nothing is rounded
+  to fit. It saves as soon as you change it, and applies from your next
+  message, not to an answer already running.
+- **It is one limit for every kind of step.** A look-up in WIMI counts the
+  same as a click in the question bank.
+- **On your ChatGPT plan, a step is one use of a tool**, because WIMI can
+  only count the tool calls there. On your Claude plan, and with a key or a
+  model on this computer, a step is one answer from the model, which may use
+  several tools. The number you set is the same for all of them.
+- **It goes with the profile.** Unlike the model settings, it is part of your
+  profile, so it travels when you export it.
+- **When a message reaches the limit, WIMI stops and asks.** A small window
+  over the panel says *WIMI stopped after 50 steps* (or your number), and
+  offers three things: **Continue**, which lets WIMI take up to that many more
+  steps on the same message, with nothing for you to retype; **Change how many
+  steps WIMI may take**, which opens **Settings → WIMI** at the field; and
+  **Not now**, which closes the window. After **Not now** the **Continue**
+  button is still beside Send until you send a new message, start a new
+  conversation or reopen another.
+- **A change to the number applies to Continue too.** If you raise it in
+  Settings and then press **Continue**, WIMI may take the new number of steps.
+
+## When it stops for repeated steps
+
+A model that is lost sometimes asks for the same thing over and over. WIMI
+counts that within one message and ends the message when it has gone on too
+long, so it does not spend all your steps going round in circles.
+
+- **What counts as the same step.** The same action asked again with the
+  same result, such as the same search finding the same thing; or the same
+  thing not found on the page, however it is asked for. Reading the page
+  after a click does not count, and nor does a click that moves the page on:
+  those are how a real task goes.
+- **Settings → WIMI → End the turn when the same step repeats this many
+  times** sets when WIMI ends the message. It is **5** unless you change it,
+  and takes any whole number from **2** up; there is no top, because your
+  step limit already ends a long message. A number below 2 is refused with a
+  sentence saying so. It saves as soon as you change it, applies from your
+  next message, and goes with the profile when you export it.
+- **WIMI warns the model first.** Two repeats before the end (but never
+  before the second repeat), WIMI tells the model which repeat this is and
+  how many more it has: with the usual 5 the warning comes at the third, and
+  with 8 at the sixth.
+- **Never stop for repeated steps**, the box under the number, means WIMI
+  never ends a message for this. It still warns the model at the third
+  repeat, and your step limit still ends the message, with **Continue**.
+- **It can read your image captions, and change one.** It sees each image's
+  caption when it looks at an entry. Because one caption is shared by every
+  entry the image is on, a caption it changes is changed on all of them, and
+  its card on the Assistant changes page says how many entries that is. Undo
+  puts the old caption back, unless you have changed the caption again since.
+- **A relation waiting for you offers two ways to reject it.** A relation an
+  assistant app filed through a server it started itself waits on the
+  Assistant changes page.
+  Under **Reject**, its card has **Reject**, which turns down this one only,
+  and **Never related**, which also stops that pair being suggested again with
+  that type — by the assistant and by **Find related topics** alike. An
+  assistant cannot add a relation that you have already marked Never related
+  for those two topics with that type.
+
+## Starting an exam from its outline
+
+You can paste an exam's published content outline into the panel and ask the
+assistant to set the exam up. It makes the exam and its whole subject tree
+together, as one batch:
+
+- **The exam comes first**, with its date, length, axes and level names.
+- **The subjects come as one import** in WIMI's import format, the same file
+  the tree editor imports. The assistant reads that format from WIMI itself.
+  A handful of subjects can come one at a time instead, and a subject's other
+  names (acronyms, eponyms) as aliases.
+- **A change that builds on another is made after it**: a subject cannot be
+  made before its exam. If the exam could not be made, nothing built on it is
+  made either.
+- **Check the weights.** The assistant is told to copy the outline's
+  percentages exactly and to leave a subject unweighted when the outline gives
+  none, but a model can still invent one, and an invented percentage looks
+  just like a published one. Open the exam's subject tree and compare what
+  each axis's top-level weights add up to with the outline.
+- **An import into a new exam only adds.** It never archives anything of
+  yours; an import that would is refused, and the assistant is told why.
+- **Level names come with the subjects.** A level name the outline uses that
+  the exam's list does not have is added to the list. An import places it by
+  the outline's nesting, and its card lists the *Levels added to the exam's
+  list*; a single new subject places it after its parent's level, or at the
+  end for a top-level subject, and its card says *Also adds the level … to
+  …'s list*. Undoing that subject removes the level again while no other
+  subject uses it. See
+  [Changing the exam's levels](#changing-the-exam-s-levels).
+
+**Undo this batch**, on the Assistant changes page, archives the subjects it
+added. The exam itself stays, because its archived subjects still belong to
+it; delete it in the exam settings if you no longer want it.
+
+[Building your subject tree from a published outline](help_outline_to_tree.html)
+is the same job done with a chat assistant in your browser.
+## Changing the exam's levels
+
+An exam's levels are the names of its subject tree's tiers, from the top down
+([Your subject tree and its levels](help_subject_hierarchies.html)). With
+changes allowed, the assistant can do three things with them:
+
+- **Re-level subjects**, up to a hundred in one exam as one change, each to a
+  level already in the exam's list. It is made at once and marked on each
+  subject's **Level** field in the tree editor. Undo puts back the level each
+  had, even one the list does not have.
+- **Add levels** to the exam's list, up to twenty at once, each after or
+  before a level it names, or at the end. The levels already in the list keep
+  their order, and no subject's level changes. The change's card shows the list
+  as it will read and which level's "one level deeper" now leads somewhere
+  else. It is made at once and marked beside each new level in the exam
+  wizard's **Subject Hierarchy** step. Undo removes the levels it added, and is
+  not offered once a subject uses one of them.
+- **Remove a level**, which asks you first, like every removal. When subjects
+  are at that level, archived ones included, the card asks *Which level do
+  these subjects move to?*, with every other level in the list to choose from.
+  It starts empty: if the assistant suggested a level, the suggestion is shown
+  beside the choice but not chosen, and **Accept** is refused until you choose.
+  An exam's only level cannot be removed. Undo puts the level back where it
+  was and moves back exactly the subjects it moved, and is refused once you
+  have re-leveled any of them or changed the list since.
+
+**An import can ask about levels too.** When a file would give subjects you
+already have a different level only by where they sit in it, not by naming one
+([Changing your tree later](help_changing_your_tree.html#levels-on-a-re-import)),
+the assistant has to say what happens to them: keep every current level, take
+every level from the file, decide subject by subject, or leave it to you. Left
+to you, the import waits under *Waiting for your answer* until you have
+answered every subject: its card has a choice at the top between **Choose one
+by one**, **Keep every current level** and **Take every level from the file**,
+and a **Keep** or **Take** choice for each subject, none of them answered for
+you. Undoing an import leaves the levels it added in the
+list; removing one is a separate removal.
+
+## Speaking to WIMI
+
+The message bar has the entry form's microphone, beside **Send**. Press
+**Speak**, say your question, press **Stop**, and a few seconds later the text
+is in the message box at your cursor. **It is never sent by itself**: read it,
+fix what the recognizer got wrong, and press **Send** when it says what you
+meant. Ctrl+Z removes it in one step.
+
+It is the same speech program as the entry form's, running on this computer,
+so [Speaking instead of typing](help_dictation.html) applies here too. Four
+things particular to the panel:
+
+- **The first press may be a download.** With no speech model on this computer the button reads **Download and speak**, and the line under the message bar says it is about 190 MB, once. It is the same one-off download as on the entry form, and either place can start it.
+- **One recording at a time, across the panel and the entry form.** While a field on the entry form is recording or being transcribed, the panel's button is grayed out and the line under it names that field. While the panel has the microphone, the entry form's buttons name the **WIMI message box**.
+- **With no microphone, the panel says so when you press the button.** The entry form says *No microphone found* as soon as it opens; the panel keeps that line out of the conversation's way until you press **Speak**. Then it says it, and the button stays grayed out until a microphone is plugged in.
+- **A transcript for a conversation you have left is discarded.** If you start a new conversation, or open a past one, while it is being transcribed, WIMI drops the text rather than putting it into the other conversation's box, and says so.
+
+A copy of WIMI built without the speech program shows no microphone in the
+panel at all, and the entry form says why.
+
+## Asking about a question in the question bank
+
+To ask about something on the question-bank pane, select the text there,
+right-click, and choose **Send selection to WIMI**: the panel opens with
+that text quoted in the message box, and you add your question before sending.
+[Your question bank beside the form](help_question_bank_pane.html#asking-the-assistant-about-a-page)
+has the details.
+
+You can also let WIMI read the page itself. In Settings, WIMI, turn on
+**Let WIMI read the question bank page**. It is off until you turn it on, and
+it applies to this computer only. With it on, WIMI reads the text of the page open in the pane whenever it decides it needs to,
+including the labels of icons that mark answers right or wrong, and the
+conversation shows each read as a row, **Read** followed by the site's
+name. Three things to know before you turn it on:
+
+- **The page's text goes to the model you chose.** With a hosted provider that
+  is the provider, under your account.
+- **A question bank's terms of use may forbid copying its content.** Read
+  yours; the choice is yours.
+- **A page is not you.** Text on a page can be written to steer a model.
+  Whatever the assistant changes is marked and can be undone, and it asks you
+  before it removes anything.
+
+It reads the tab in front, even while WIMI's panel covers the pane. It
+cannot read a PDF, a file from your computer or an empty pane, and says so;
+for a PDF, select the text and send it instead. A very long page is cut, and
+the assistant is told so.
+
+### Reading the page's code
+
+The same switch also lets WIMI read the page's code: the HTML that builds
+it, as it is at that moment, including the scripts and styles written into
+the page. That shows what text alone cannot, such as which answer is marked
+selected, how a results table is laid out, or a part of the page that is
+hidden. The conversation shows each such read as **Read code** followed by
+the site's name, so you can tell it from a read of the text.
+
+- **It reads one part of the page, or the whole of it.** WIMI can ask for a
+  single part, such as one table or one button, and reads a long page in
+  pieces, one after another.
+- **What you have set on the page is included**: the answer choice you
+  picked and the text in a field.
+- **Some values are blanked first.** WIMI empties every password field and
+  every hidden field whose name looks like a security token before anything
+  is sent, and cuts the part after a `?` or `#` off every link and address in
+  the code, where a site often puts a sign-in token. Scripts the page loads
+  from elsewhere are named by site and file, never fetched.
+- **A page's code carries more than its text.** Besides the question bank's
+  content it can hold details of your session with the site, such as your
+  user id. Like the text, it goes to the model you chose, and copying a whole
+  page is the thing a question bank's terms of use are most likely to
+  forbid.
+- Reading the code changes nothing on the page and runs nothing from it.
+
+## Letting the assistant use the question bank
+
+The assistant can also work the question bank pane for you: open an address,
+go back, reload, scroll, find something on the page, click it, type into a
+field and press keys such as Enter or Tab. Turn on **Control the bank page**,
+the switch beside **Send** in WIMI's panel, or **Let WIMI control the
+question bank page** in Settings, WIMI. They are the same
+switch, separate from the reading switch above, off until you turn it on, and
+for this computer only.
+
+- **Every action is a row in the conversation**, with a small WIMI at its
+  start acting it out: the magnifying glass for finding, reading and mapping
+  the page, a paw
+  tapping for clicking and pressing a key, a pencil for typing, paw prints
+  for opening a page, going back and reloading, and a page with an arrow for
+  scrolling.
+  - **While the action runs, WIMI moves and the row says it in WIMI's
+    words**: *Sniffing out "next page"…*, *Magnifying glass out on the bank
+    page…*, *Mapping the page…*, *Nosing through the page's code…*, *Pawing at "Go to next page"…*, *Jotting into "Search"…*,
+    *Tapping Enter…*, *Following the trail to next.amboss.com…*, *Doubling
+    back a page…*, *Taking a fresh look at the page…*, *Combing the page…*.
+    These words are WIMI's own, fixed for each kind of action, and never
+    written by the model.
+  - **When it finishes, the row says the plain fact**: what it did and to
+    what, such as **Click** "Go to next page" or **Read** followed by the
+    site's name, and under it one line saying how it went (*loaded "Question
+    2"*, *declined: you answered Don't*). WIMI stands still. When the action
+    was refused or stopped, WIMI also carries a small mark in the error color.
+  - **If your computer is set to reduce motion**, WIMI never moves; the words
+    still say the action is running.
+  - Actions in a row are grouped under a button such as *12 actions* that
+    folds them away. Typing is shown only when it is short, and never what is
+    typed into a password field. A conversation you reopen shows its actions
+    the same way.
+- **If you have the question bank pane on screen**, the button or field the
+  assistant is about to click or type into is outlined for a moment first.
+- **Stop halts it**, in the middle of an action: a page still loading is
+  stopped, typing stops, and the assistant does nothing more in the pane until
+  your next message.
+- **It asks before a click that looks irreversible.** When the button's text
+  contains a word such as *Submit*, *End*, *Finish*, *Reset*, *Delete*,
+  *Remove*, *Clear* or *Confirm* (or it is the *Yes* or *OK* of a box asking
+  about one), a row appears in the conversation with **Allow** and **Don't**.
+  Nothing is clicked until you press **Allow**. **Don't**, Stop, or no answer
+  within a minute means the click does not happen, and the assistant is told
+  so. Pressing Enter on such a button, or in a form whose button is one, asks
+  the same way. WIMI decides from the button's text alone, so it asks about
+  *Submit feedback* too, and it cannot know about a button whose text does not
+  say what it does.
+
+Before you turn it on:
+
+- **Some clicks in a question bank cannot be undone**, such as ending a block
+  or resetting a test. The question above is there for those, and it reads
+  only the button's text.
+- **A page is not you.** Text on a page can be written to steer the model, and
+  with this switch on, steering means clicking, not only reading.
+- **A question bank's terms of use usually forbid automated use**, and that
+  can put your account at risk, not only the content.
+- **With a hosted model, what the assistant sees of each page it visits goes
+  to that provider.**
+
+It acts on the tab in front, even while WIMI's panel covers the pane,
+and opens only web addresses (never a file from your computer). It cannot act
+on a file from your computer or inside a frame of a page, and says so. To read
+what is on a page it still needs the reading switch.
+
+Three things help a model find its way, which matters most with a small model
+on your own computer:
+
+- **It can map the page.** A **Map** row means the assistant listed the
+  buttons, links and fields on the page, each with a short number, and it then
+  clicks by that number rather than guessing words to search for. A number is
+  good only until the page changes or it maps again; after that, WIMI tells it
+  to map the page again. Clicking by number is checked exactly like any other
+  click, so WIMI still asks before an irreversible one.
+- **It is told when it repeats itself.** If the same step gets the same result
+  three times in one message (or the same thing is not found three times),
+  WIMI tells the assistant to read the page, try something else or ask you.
+  Two more, and the message ends with WIMI saying *I was going round in
+  circles on this page, repeating the same step, so I stopped*. There is no Continue then: ask again with more detail, or
+  choose a stronger model. Those are the usual numbers, and you can change
+  them (see [When it stops for repeated steps](help_the_assistant.html#when-it-stops-for-repeated-steps)).
+- **Old page reads are shortened.** The model is sent only the latest read of
+  the page, and the latest map, in full; each older one becomes a single line
+  saying it was replaced. A read of the page's code counts all its pieces as
+  one read, so the model keeps every piece of the latest one. The
+  conversation WIMI saves keeps them all. WIMI is told this, and is asked to
+  write any value it still needs (a question ID, say) in its reply before it
+  reads the page again, because its own replies are never shortened. **On
+  your Claude or ChatGPT plan, old reads are not shortened**: the plan's
+  program keeps its own copy of the conversation, so a long session in the
+  question bank uses more of your plan's limit.
+
+## Assistant apps outside WIMI
+
+An assistant app such as Claude Desktop or Claude Code can connect to WIMI
+through **Settings → MCP Server**: turn on **Enable MCP Server** and give the
+app the **SSE** or **Streamable HTTP** address shown there. While WIMI is
+open, that app can do everything this panel can, under the same switches:
+
+- **The same switches.** **Let assistants make changes**, **Let WIMI read
+  the question bank page**, **Let WIMI control the question bank page**,
+  **Let WIMI read your Anki cards** and **Let WIMI change your Anki cards**
+  govern an outside app exactly as they govern this panel. There is one switch
+  for each ability, whoever asks.
+- **It moves the screen at once**, as the panel does, and it never leaves a
+  page with unsaved changes or an open dialog.
+- **What it does in the question bank pane shows on a bar along the top of
+  the pane.** The bar names the app, as the app names itself, and shows each
+  read and action as a line, in the same words the panel uses; **Show all**
+  lists them. If the pane is hidden when the app reads or acts, WIMI shows the
+  pane so you can see the bar. **Hide** puts the bar away until the app does
+  something again.
+- **Its Anki reads and changes are lines on the bar too**, in the same words,
+  and WIMI shows the pane while it reads Anki so you can see them.
+- **Stop on the bar** stops that app in the pane: it cannot read the page or
+  act in it again until you press **Resume** on the bar. It cannot read or
+  change your Anki cards either until then. The panel's own Stop
+  does not stop an outside app, and the bar's Stop does not stop the panel.
+- **A click that looks irreversible asks on the bar**, by the same rule as the
+  panel, with **Allow** and **Don't**. Nothing is clicked until you press
+  **Allow**; **Don't**, Stop or no answer within a minute means it does not
+  happen, and the bar says which.
+- **It shares the panel's notes.** It can read, save, change and drop the
+  same notes the panel keeps (see [What the assistant remembers](#what-the-assistant-remembers)).
+  Once that app has read or used the question bank page, it asks on the bar
+  before it saves or changes a note, and waits for your answer with no time
+  limit. If you press Stop on the bar or switch profile first, the note waits
+  in the panel and in Settings, as the panel's own do.
+
+An app that starts WIMI's server itself, with `--mcp-server` (the command
+Settings shows), runs without a WIMI window. It can read your work, but with
+no window to make a change in, each change it asks for waits on the Assistant
+changes page, under *Waiting for your answer*, until you accept or reject it.
+It cannot move the screen, use the question bank pane or save notes, and it
+says to use the SSE or Streamable HTTP address while WIMI is open for those.
+It can add an image file from this computer only from a folder you trusted,
+because it has no window to ask you in (see [A file on this
+computer](#a-file-on-this-computer)). It reads your Anki cards itself, under
+the same switch, but every change it asks for in Anki waits for you too, and
+WIMI makes it in Anki when you accept it (see [Your Anki
+cards](#your-anki-cards)).
+
+The costs above apply to whichever app you connect: a page's text goes to that
+app's model, a page can try to steer it, and a question bank's terms of use
+may forbid automated use.
+
+## Running one instruction over a session
+
+After a block in your question bank you may want the same thing done for
+every question in it: log whether you got it right and its subject, say. A
+**run** does that. WIMI takes the questions of the block open in the question
+bank pane one at a time, follows your instruction for each, presses the
+bank's own button for the next question, and files what it finds into one of
+your review sessions.
+
+### Starting a run
+
+**Run over a session…**, just above the message box, opens the run dialog. A run needs two
+things first, and Start says which is missing:
+
+- **A review session open on the entry form.** A run belongs to that session,
+  and every entry it makes goes into it. Starting a run never makes a
+  session; Session setup does that.
+- **Control the bank page turned on** (see [Letting the assistant use the
+  question bank](#letting-the-assistant-use-the-question-bank)), because a run
+  presses buttons in the pane.
+
+The dialog asks for:
+
+- **Instruction for each question**, in your own words.
+- **Questions, at most**, from 1 to 200, and **Seconds between pages**, from 1
+  to 30. They start at 40 questions and 3 seconds, and after that at whatever
+  you started your last run with.
+- **What WIMI may record.** **Only right or wrong, the subject and the time**
+  is chosen at the start of every run. **Also copy the question's text and
+  explanation** lets the assistant put the bank's own text into your entries,
+  for this run only. Next to it, WIMI says plainly what that means: your
+  bank's terms may not allow copying, and the text goes to the model you
+  chose. WIMI never remembers this choice, so you see that warning every time
+  you pick it. In a run that records only right or wrong, WIMI refuses any
+  explanation, reflection or note the assistant tries to write, and any image
+  it tries to add to an entry, from whatever source; nothing is asked about and nothing
+  is read for it. Text for an Anki card is refused the same way, but a
+  picture may still go into an Anki note (see [Your Anki
+  cards](#your-anki-cards)).
+
+Above the fields, every run shows the same warning about your account:
+*WIMI will work through your question bank by itself, pressing its buttons one
+question after another. A question bank may treat that as automated use
+against its terms and could lock or close your account. Stay nearby: touching
+the question bank pane, or Stop, pauses the run.*
+
+### While it runs
+
+- **Each question starts afresh.** The assistant begins every question with a
+  new conversation, so a long run costs no more per question than a short
+  one, and the conversation shows a line such as *Question 3 of up to 40.*
+- **Your step limit applies to each question**, not to the whole run (see
+  [How many steps it may take](#how-many-steps-it-may-take)). There is no
+  Continue in a run.
+- **A line above the message box shows how far it has got**, such as
+  *Question 14 of 40, 2 skipped.*, with **Stop**.
+- **A question can fail**: it used all its steps, WIMI kept trying the same
+  thing, the assistant did not say how the question ended, or the model could
+  not finish it. The conversation says which, and the run moves on to the next
+  question. **Three failed questions in a row pause the run**, because a page
+  that has stopped behaving would otherwise use up the whole run.
+- **A question can be skipped.** Nothing is removed inside a run: archiving,
+  deleting and the other removals that would [ask you
+  first](#what-it-changes-and-how-you-undo-it) are refused, the question is
+  marked skipped with the reason, and the run carries on. So is every change
+  in Anki that would ask you first. A skipped question
+  neither counts toward the three failures nor resets them; only a question
+  that goes well does.
+- **A click that looks irreversible still asks**, with **Allow** and
+  **Don't**, by the same rule as always. If nobody answers within a minute,
+  nothing is clicked and that question fails. So stay nearby.
+- **Notes it wants to keep wait for you.** If the assistant saves, changes or
+  forgets one of its notes during a run, nothing is asked and nothing changes
+  yet; the request waits in the panel and in Settings for you to allow or
+  refuse after the run (see [What the assistant
+  remembers](#what-the-assistant-remembers)).
+
+The run ends when it reaches its number of questions, or earlier when the
+assistant reports there is no next question.
+
+### Pausing, resuming and ending
+
+A run is paused, never thrown away, when:
+
+- you press **Stop**, in the panel or on the run's line;
+- you touch the question bank pane: a click, a key, a wheel or a tap
+  anywhere in the pane except its activity bar along the top, whose buttons
+  are how you answer the assistant;
+- **Control the bank page** is turned off;
+- three questions in a row fail;
+- your Claude or ChatGPT plan reaches its usage limit. The run pauses at
+  once, with *Your plan reached its usage limit. Press Resume once it
+  resets.*, and that question does not count as a failure;
+- WIMI closes or you switch profile while it runs.
+
+A paused run stays listed with the reason, such as *You touched the question
+bank pane.*, and with **Resume** and **End**, also after you restart WIMI.
+**Resume** carries on, starting again on the question that was under way.
+**End** stops it for good; what it already did stays, and so does its Undo.
+
+### What it made, and how to undo it
+
+Every entry a run makes goes into the run's session as a draft, marked
+*Entered by the AI assistant*, as any entry the assistant makes. In a run that
+copies text, each copied field on its card says *Copied from the question
+bank by the assistant. Check it.*, and so does an image copied from the
+question bank page, on its card and its bubble (see [An image on the question
+bank page](#an-image-on-the-question-bank-page)).
+
+On the **Assistant changes** page the whole run is one batch, whose card says
+it is a run over a session and how far it got. **Undo this batch** undoes
+everything the run changed, and each change keeps its own **Undo this
+change**. A run whose changes you have undone cannot carry on; start a new one
+over the session.
+
+### A run asked for by an outside app
+
+An assistant app connected through **Settings → MCP Server** can ask for a run
+too, over the SSE or Streamable HTTP address while WIMI is open. It never
+starts one by itself. The question bank pane's activity bar names the app and
+shows what it asks for (the session, the number of questions, the pause and
+the instruction), the same account warning, and the same two choices of what
+WIMI may record, with **Record only right or wrong, the subject and the
+time** chosen every time. Nothing happens until you press **Start** there;
+**Don't** means no run. The app cannot choose text copying for you.
+
+Once started, the run is carried out by WIMI's own assistant exactly as
+above, and a click that looks irreversible asks on the bar rather than in the
+panel. **Stop** on the bar pauses that app's run.
+
+## Find related topics uses the same assistant
+
+The **Find related topics** button under an entry's explanation asks this same
+model, with the same key, or on the same Claude or ChatGPT plan. It sends that entry's explanation, the names of the
+exam's subjects (with their dimensions and aliases) and the exam's relation
+types, and nothing else; with a hosted provider, WIMI asks once on each
+computer before the first one is sent, and again if you change the provider or
+its address. Its suggestions are not on the Assistant changes page: they
+appear as cards under the button, and each one waits for you to add it or turn
+it down there. [Letting your assistant find the links](help_finding_links_automatically.html)
+is the chapter for it.
+
+## Logging a block of results
+
+When you finish a block in a question bank, the assistant can log every
+question in it at once, right and wrong, instead of you logging them one at a
+time on the entry form. Select the bank's results table in the question bank
+pane, right-click, choose **Send selection to assistant**, and ask it to log
+the block. It reads each question's result from the table itself and logs the
+whole block as one change, up to 100 questions. The block is saved at once,
+the first block from a bank included, just as a single question is. Every entry it makes is a draft until you go
+through it and press Save, and the entry browser's *From the assistant, to
+review* lists them in order.
+
+- **Which session.** The session open on the entry form when you pressed Send, unless you name another. With neither, the assistant asks you which one, or asks you to start one.
+- **New sessions only.** A session started before WIMI logged right answers records only your mistakes, so it refuses a block. Start a new session in Session Setup and send the block again.
+- **An omitted question is logged as wrong**, and the table marks it *Omitted*.
+- **In this panel, WIMI checks the rows against what you sent.** Each question ID and category the assistant gives has to be in your message or your selection, or nothing is logged. An assistant app connected from outside WIMI cannot be checked this way, so its card on the Assistant changes page says *Read by an assistant from text WIMI cannot see; check each row.*
+
+### The block's card
+
+On the Assistant changes page the block is one card headed *A block's
+results*, with one table: the question, the bank's result, the bank's
+category, the subject, and what WIMI did or will do with it. A block filed by
+an assistant app with no WIMI window open waits for you instead: open it with
+**Assistant changes** under the message box, or on the page, and before you
+accept you can change three things on each row:
+
+- **The subject.** A category WIMI already knows for this bank says *Remembered for this bank*; otherwise the subject is *The assistant's suggestion*. **Use for all** gives every row with the same category the subject you chose.
+- **The result**, if the assistant read one wrong. The row then says *Changed by you*.
+- **What WIMI will do**: **Add an entry** or **Skip**.
+
+A row does not need a subject. A question added without one is saved for you
+to finish later, and the line above the table says how many there are. The
+block saves its entries in the session in the table's order, each with its
+subject, its result and the bank's question ID when the table has one.
+
+**Every entry from a block is a draft** until you open it on the entry form and
+press Save yourself. A wrong answer has no answers and no reasons yet, so
+write them: that is what logging a mistake is for. A right answer needs only a
+look and a Save. **Finish session** is refused while any entry is a draft, so
+go through them first.
+
+### Questions already in the session
+
+Every row is matched against the entries the session already has, right and
+wrong, so sending a block twice logs nothing twice:
+
+- **By the bank's question ID.** A row with the same result as its entry reads *Already logged: skip*. A row whose entry has the other result reads *Logged the other way: skip*, and the entry is left as it is. **Add anyway** adds the row regardless.
+- **By position**, when you typed the question's number in the block (12, say) as an entry's Question ID.
+- **By subject**, for a wrong row and a mistake with no Question ID.
+- **The same block, sent again.** Its rows are marked Skip, and the card says *This looks like a block you already accepted* at the top. On a block waiting for you, choose **Add anyway** on any row that is new.
+
+An entry that matches gets the bank's question ID filled in if it had none.
+Entries in the session that match no row are listed under *Already in the
+session, not in this table*, and nothing is done to them. If the table names a
+different bank from the session's, the card says *Check the bank*.
+
+### The first block from a bank
+
+On the first block from a bank on an exam, the assistant works out how to
+read the table itself, and the block is saved at once like any other. Its card
+shows **How WIMI read this table**: the column the results came from, the
+category columns, and the question ID column. If a later block was read
+differently from what WIMI remembers, the card shows both.
+
+**WIMI remembers the reading once you save one of the block's entries**, not
+before: open any entry from the block on the entry form and press Save. That
+first Save also remembers the subject chosen for each category, for that bank
+on that exam, and the next block fills those subjects in. Saving a second entry
+from the same block remembers nothing more. If a format or a category was set
+for that bank in the meantime (in Settings, or by saving an entry from another
+block), WIMI keeps what was set and does not overwrite it. A category that two
+rows give different subjects is not remembered. **Undo this change** on the
+block also undoes what it remembered, unless you have changed it since. A
+session with no question bank remembers nothing; set the session's bank with
+**Edit** on its card in Session Setup to have it remembered.
+
+To see or correct what WIMI remembers, open **Settings → Question Banks**
+([Settings, and what each one changes](help_settings.html#question-banks)).
+You can also ask the assistant to correct a bank's categories; the change is
+listed on the Assistant changes page as *A bank's remembered categories*, and
+one that forgets a category asks you first.
+
+### Undoing a block
+
+Undo works row by row. An entry you have changed since it was saved is kept, and
+the undo names it, so writing up one mistake does not stop the other rows
+being undone. A question ID that was filled in is put back only if it still
+holds what was written, and what WIMI remembered about the bank is restored
+the same way.
+
+## Importing a session file
+
+Give the assistant a session import file, or paste its text, and ask it to
+import it. It reads WIMI's description of the format and imports the whole
+file as one change: a new review session with one entry per question, every
+one a mistake with no subject or error type yet, so a draft, marked as entered
+by the assistant. The import is all or nothing, it brings no images, and
+**Undo** on the Assistant changes page removes the session and its entries
+unless you have changed something in it since. [Importing a session from a file](help_importing_a_session.html) is
+the chapter for it.
+
+## Adding images to an entry
+
+The assistant can put an image on an entry, as you can with **Browse
+Existing Images**, dragging a file in or pasting. It needs **Let assistants
+make changes**, like any change. The image is added at once, shows *Entered
+by the AI assistant* on its thumbnail on the entry form, and can be undone.
+An image can come from four places:
+
+- **A drawing it makes, or an image an app sends.** A model can draw a
+  diagram as an SVG and send it, and an assistant app outside WIMI can send
+  an image it has. A picture sent as data is not kept in the conversation:
+  once it is added, the conversation keeps only a short line saying its size,
+  so it is not sent to the model again with every message. A drawing sent as
+  SVG text stays in the conversation as it was written.
+- **A file on this computer**, named by its full path. WIMI asks you first
+  (below).
+- **An image WIMI already has**, on another of your entries. The assistant
+  can look through your images by name or caption, or by subject, and put one on
+  this entry too, as **Browse Existing Images** does. Nothing is copied: it is
+  the same image, with the same caption, on both entries.
+- **An image on the question bank page**, copied from the pane (below).
+
+Whatever the source, WIMI checks the image before it keeps it:
+
+- **Images only.** A PNG, JPEG, GIF, WebP, BMP or SVG file, told by what the
+  file holds, not by its name. Anything else is refused with a sentence
+  naming those six.
+- **A size limit.** 10 MB for a picture and 1 MB for an SVG; an image an app
+  sends in its message may be at most 5 MB. A picture must open as one, and
+  may be at most 50 million pixels.
+- **An SVG is cleaned first.** Scripts, links to other places and anything
+  that could run when the file is opened are taken out before it is stored,
+  and the assistant is told what was taken out. A drawing keeps its shapes.
+- **The image is kept as it came.** WIMI does not shrink or convert it.
+
+Your own uploads, by dragging, pasting or browsing, are not changed by any of
+this.
+
+### A file on this computer
+
+When the assistant asks to add a file from your computer, the conversation
+shows its full path with **Allow**, **Allow, and trust this folder** and
+**Don't**. WIMI reads nothing until you press one, and there is no time limit.
+**Don't**, **Stop**, **New** or switching profile means the file is not read.
+An assistant app outside WIMI asks the same way on the bar along the top of
+the question bank pane.
+
+- **Allow, and trust this folder** reads the file and lets WIMI read image
+  files in that folder, and the folders inside it, from then on without
+  asking. Each one is still marked and can still be undone. The button is not
+  offered for your whole home folder or the top of a disk, or once 50 folders
+  are trusted.
+- **Some files are refused before you are asked.** A path that is not a full
+  path, a file that is not there, a file whose real name does not end in an
+  image type (so a link named like an image that points at another kind of
+  file is refused too), a file inside
+  WIMI's own data folder and a file over the size limit are all refused, and
+  nobody is asked about them.
+- **The trusted folders belong to this computer.** **Settings → WIMI** lists
+  them under **Folders WIMI reads images from without asking**, with
+  **Remove** on each. There is no way to add one there; a folder is trusted
+  only from the question.
+- **An assistant app that started WIMI's server itself** (`--mcp-server`) has
+  no window to ask in, so it can read a file only from a folder you trusted.
+  Any other file is refused.
+
+### An image on the question bank page
+
+With **Let WIMI read the question bank page** on, the assistant can list the
+images on the page open in the pane, and the conversation shows each listing
+as a **List images** row with the site's name.
+Copying one onto an entry also needs **Let WIMI control the question bank
+page**, because WIMI fetches the image as the pane would, signed in as you.
+The conversation then says *WIMI copied an image from* the site *to an entry*.
+
+- **Only the image the assistant names is copied.** Nothing is screenshotted,
+  and an image that is hidden, or that is a file on your computer, is not
+  copied.
+- **An image from another site** that the page itself is not allowed to
+  fetch is fetched through the pane instead, still signed in as you ([Your
+  question bank beside the form](help_question_bank_pane.html#pdfs-files-from-your-computer-and-downloads)).
+  If that site refuses as well, nothing is copied.
+- **It is labeled as the bank's.** Its card and its bubble say *Copied from
+  the question bank by the assistant. Check it.* An image from a file or
+  an app does not carry that line.
+- The same costs as reading the page apply: a question bank's terms of use
+  may forbid copying its content.
+
+### Undoing an image
+
+Undo is in the image's bubble and on its card on the Assistant changes page,
+which shows the picture and where it came from.
+
+- **A new image:** Undo takes it off the entry and deletes it, unless you
+  have put it on another entry since, in which case it stays there and the
+  undo says so. It is refused if you have changed the image since: its name,
+  caption, subjects or dimension, or taken it off the entry. Changing any of
+  those clears its bubble.
+- **An image WIMI already had:** Undo takes it off this entry only. It stays
+  on its other entries.
+- **An image on an entry the assistant made** goes when you undo that entry.
+
+An image waiting on the Assistant changes page because an app that started
+WIMI's server itself sent it is already stored in your profile's images, and
+is deleted if you reject it.
+
+## Your Anki cards
+
+If you keep flashcards in Anki, the assistant can read your collection and
+change it for you through the AnkiConnect add-on, with Anki open on this
+computer. [Your Anki cards beside the
+mistake](help_anki_cards.html#what-the-assistant-can-do-with-your-cards) says
+in full what it reads, what it changes at once, what asks you first, what
+cannot be undone from WIMI, and how the `WIMI::assistant` tag works. In short:
+
+- **Two switches, both yours.** **Let WIMI read your Anki cards** and **Let
+  WIMI change your Anki cards**, in **Settings → WIMI**, off until you turn
+  them on, for this computer only. Changing needs reading on. **Let assistants
+  make changes** does not cover Anki, and the Anki switches do not cover
+  changes in WIMI.
+- **Each read is a row in the conversation**, such as **Find notes** or
+  **Read deck options**. The text of the cards it reads goes to the model you
+  chose.
+- **A change is made at once and can be undone**, as in WIMI: suspending
+  cards, tags, a new note, a deck's options. The panel says it made a change,
+  and the change is on the **Assistant changes** page with **Undo this
+  change** and **Show in Anki**.
+- **Some changes ask you first**: anything that cannot be undone from WIMI,
+  such as deleting notes or resetting cards, whose card says **This cannot be
+  undone from WIMI.**; deck options other decks share; and a change to more
+  than 50 notes or cards. The dialog's heading names which; only a deletion
+  is headed *The assistant asks to remove this*.
+- **It can show you a note in Anki**, opening Anki's browser or note editor
+  there. It never syncs Anki.
+- **Every note it adds or changes is tagged `WIMI::assistant`** in Anki, so
+  you can find it there and on your phone after you sync.
+
+### Your own words on a card
+
+The text of a card you study from is yours, as an entry's explanation and
+reflection are (see [Your own words](#your-own-words)). So text the assistant
+writes into a card's field has to be your words.
+
+- **In this panel WIMI checks.** Each field's words must be in something you
+  typed in this conversation, or an answer you picked when it asked you a
+  question with choices. So the assistant can offer you wordings and write the
+  one you choose. One sentence of yours may be split into a card's front and
+  back.
+- **What counts as words.** Cloze markers, math markers, pictures and sounds
+  are left out of the check; the words inside a cloze are checked. Tags and
+  the names of decks, note types and fields are not card text.
+- **Words you did not write are refused**, and nothing changes in Anki. The
+  assistant is told to ask you what the card should say.
+- **An assistant app outside WIMI, or one that started WIMI's server
+  itself,** cannot be checked, because WIMI cannot see that conversation. Its
+  card text asks you first: the change's card shows the text with *Card text
+  from an app whose conversation WIMI cannot see. Read it before you accept:
+  accepting it is the check that these are your words.*
+- **In a run over a session that records only right or wrong**, card text is
+  refused before anything is read. A picture may still go into an Anki note.
+- **In a run that copies the question's text**, the assistant may copy the
+  question bank's text onto cards, with no check, as it may into entries. Such
+  a note also gets the tag `WIMI::copied-from-bank`, and its card says
+  *Copied from the question bank by the assistant. Check it.*
+- **Fields are cleaned before they reach Anki.** Scripts, event handlers and
+  links that are not web or mail addresses are taken out, and the assistant is
+  told what was taken out. A picture or sound must be a file in Anki's media
+  folder, never a web address, because Anki would fetch it on every review. A
+  field over 64 KB, or a note over 256 KB, is refused.
+
+### Pictures on a card
+
+The assistant can put a picture into a card's field, from the same four
+places as a picture on an entry: a drawing it makes or an image an app sends,
+a file on this computer (asked about unless its folder is trusted), an image
+WIMI already has, or an image on the question bank page. Each is checked the
+same way first (see [Adding images to an entry](#adding-images-to-an-entry)).
+A picture is stored in Anki under a name WIMI gives it, and the same picture
+is stored only once. Undo takes it out of the field, and deletes the file
+from Anki only if WIMI stored it and no note names it any more.
+
+## Your own words
+
+An entry's explanation and reflection are yours. The assistant may write them
+only as you gave them, copied exactly, and **in this panel WIMI checks**: a
+explanation or reflection that is not in something you typed in the
+conversation is refused, and nothing is saved.
+
+That check works only here, because only here can WIMI see what you typed. An
+assistant app connected from outside WIMI can still send an explanation or a
+reflection you did not write, and WIMI cannot tell. The change's card on the
+Assistant changes page says so beside both fields, so read those two on an
+entry an outside app made before you save it as yours.
+
+## When it moves the screen
+
+From this panel the assistant can take the app to a screen — a subject's page,
+the entry form on an entry it just made, a card on the analytics page — and
+it does so at once. An assistant app outside WIMI does the same. Moving the
+screen saves nothing. An entry it made is already saved, as a draft for you to
+go through, with a bubble on each field it filled ([Logging a
+mistake](help_logging_a_mistake.html), *An entry the assistant made*). If the
+page you are on has unsaved changes, it does not leave it.
+
+## Where its changes are marked
+
+Something the assistant made or changed carries a small bubble, *Entered by
+the AI assistant*, on the page that shows it. The bubble stays until you
+change that thing yourself; looking at it does not clear it.
+
+- **The subject tree:** under the subject's row, and in its details beside
+  the part that changed (its name, its level, its parents, its weight or
+  published range, its children's weights, its other names). An axis the
+  assistant added is marked in the axis panel.
+- **The exam wizard:** beside a level the assistant added, on the **Subject
+  Hierarchy** step when you edit the exam. Typing over that level's name
+  clears it.
+- **A subject's page:** under a relation in Related Topics. Its line in the
+  subject map says so too, in its tip and in the name a screen reader reads.
+  A note in *Notes Tagged with This Subject* is marked under its row.
+- **Quick note:** on a note's row in *Your notes*, and above the editor while
+  you edit it.
+- **The Calendar:** under a plan or a session in the day panel, and in words
+  on its chip.
+- **Settings:** beside a setting it changed, and on a question bank it added
+  or changed. A bank's categories, if it chose where they go, are marked on
+  the bank.
+- **Error types:** in **Manage error types** on the entry form.
+- **Images:** on an image it added to an entry, on the image itself on the
+  entry form, and under a caption it wrote. An image it copied from the
+  question bank page also says *Copied from the question bank by the
+  assistant. Check it.*
+- **Session setup:** on a session's card, and on a question bank in **Manage
+  sources**. **The dashboard:** on an exam's card.
+- **Anki cards on an entry:** on a card or note row in the entry's **Anki
+  cards** section that the assistant changed in Anki, and on a field it wrote
+  once you open that field. Only the row's bubble has Undo. In Anki itself the
+  mark is the tag `WIMI::assistant` ([Your Anki cards beside the
+  mistake](help_anki_cards.html#marks-on-the-entry-s-cards)).
+
+**Undo** sits in the bubble while the change is still as the assistant left
+it, and every change also has **Undo this change** on the Assistant changes
+page. It puts back what was there before, and nothing else. Where Undo would
+remove the whole thing, because the assistant made it, the bubble asks once
+first. Undo waits while the page holds changes of yours that are not saved,
+so save or cancel those first.
+
+Editing the field clears its bubble. On the Calendar and in session setup, the
+fields you change in the dialog lose their bubbles and the others keep
+theirs. Saving an exam in the exam wizard clears the bubbles on the exam
+itself, because the wizard saves every field at once; a bubble on one of its
+levels stays until you type over that level.
+
+## What one answer changed
+
+When an answer of WIMI's has changed something, the conversation lists those
+changes at its end, under *The change this turn made* or *The 3 changes this
+turn made*. A Continue adds to the same list.
+
+- **Each change** says what it did and what happened to it, in words: *Made.*,
+  *Undone.*, *Waiting for your answer on the Assistant changes page.*, or why
+  it was not made. A removal that asked you first says what you chose, such as
+  *You allowed this removal.*
+- **Field by field**, each change lists what it changed, with **Before** and
+  **After**. Something new says *This was new, so there was nothing before
+  it.*
+- **Undo this change** undoes that one change, by the same rule as anywhere
+  else: only while it is still as the assistant left it, and with whatever
+  depends on it.
+- **Undo all of this turn** undoes every change the answer made that is still
+  made. It is all or nothing: if any one of them cannot be undone, because it
+  or something that depends on it has changed since, nothing is undone, and
+  WIMI says which change stopped it. The button is not there when nothing is
+  left to undo.
+- **A change in Anki is undone in Anki after you press**, so at first the list
+  says the Anki change *is being undone*. When Anki has answered, the list
+  shows it *Undone.*, or, if Anki could not put it back, *The undo did not
+  happen:* and why.
+- A reopened conversation keeps these lists. The **Assistant changes** page is
+  still the full history.
+
+## When WIMI asks you questions
+
+Sometimes WIMI needs an answer before it can go on, such as which session you
+mean. It can then ask you up to six questions at once, in the conversation,
+under *WIMI has a question for you* (or *WIMI has 3 questions for you*).
+
+- **Each question** is a choice of one, a choice of any that apply, or a box
+  for your own words. A choice always ends with **Other**, with a line for
+  your own words.
+- **Back** and **Next** move between the questions, and the numbered buttons
+  above them show which you have answered. **Send answers**, on the last one,
+  sends them all at once. If one has no answer yet, WIMI takes you to it and
+  says so.
+- **Don't answer** tells WIMI you chose not to answer, and it carries on
+  without.
+- **There is no time limit.** **Stop**, **New**, opening another
+  conversation, switching profile or closing WIMI ends the questions, and
+  WIMI is told you did not answer.
+- **Your answers are your own words.** An option you pick, and anything you
+  type, count as words you wrote in the conversation, so WIMI may copy them
+  into an entry's explanation or reflection (see [Your own
+  words](#your-own-words)).
+- Only this panel asks questions this way. An assistant app outside WIMI asks
+  in its own chat. In a run over a session WIMI does not ask at all: nobody is
+  there to answer, so it carries on without.
+
+## Steps WIMI is working through
+
+For a long job WIMI may list the steps it means to take. The list sits above
+the message box, under *Steps WIMI is working through*, with how many are
+done, and each step says *To do*, *Started* or *Done* as WIMI works.
+**Hide steps** folds it away and **Show steps** brings it back. A reopened
+conversation shows it, and **New** clears it. Only this panel shows such a
+list, and not in a run over a session.
+
+## Pages show its changes straight away
+
+When the assistant changes something, the page you are on shows it without
+your reloading: the entry form, an entry's own page, the entry browser, a
+subject's page, the analytics page and the dashboard all draw it again, and
+what changed is outlined for a moment. With reduced motion the outline does
+not fade, and a screen reader is told in words. Your filters, your selection
+and the control you were on stay as they were.
+
+Two pages never overwrite what you are typing:
+
+- **The entry form**, with unsaved changes, keeps them and says *The assistant
+  changed this entry*: save yours, then open the entry again to see the
+  assistant's.
+- **The exam wizard**, editing an exam the assistant changes, says so above
+  the form and keeps what you typed. Save, then open the exam again to see
+  the assistant's change.
+
+## Rules WIMI holds an assistant to
+
+Some of WIMI's rules for an assistant are checked by WIMI itself rather than
+trusted to the model. A request that breaks one is refused with a sentence
+saying what to do first, and nothing is changed. This holds for this panel
+and for any assistant app connected to WIMI.
+
+- **Logging a block of results** is refused until the assistant has read how
+  to do it for that session in the same conversation.
+- **Importing a session file** is refused until the assistant has read the
+  file format in the same conversation, and the same file cannot be imported
+  twice while the first import stands.
+- **A second entry for the same question**, with the same question ID in the
+  same session and conversation, is refused while the first entry is still
+  there. The assistant is told to change the first one instead.
+- **In a run over a session**, every change is refused until the assistant
+  has read the question's page. Pressing the bank's own buttons is not.
+
+## Past conversations
+
+Each conversation is saved in your profile whenever the assistant finishes an
+answer, so it goes with the profile when you export it. **Past conversations**,
+at the top of the panel, lists them, newest first, with the date and the model
+that answered. Choose one to open it again, and the assistant carries on from
+where it ended. **Delete** removes one for good; the changes it made stay,
+and stay listed on the Assistant changes page. **New** starts a fresh conversation and keeps the one you
+were in.
+
+One conversation runs at a time, so a past one opens only while the assistant
+is not answering. Switching profile closes the open conversation, and it stays
+in that profile's list; an answer still running when you switch is not saved.
+Your key is never saved with a conversation. On your Claude or ChatGPT plan,
+reopening a conversation carries on in the plan's own copy of it when that is
+still on this computer; otherwise WIMI gives the plan the conversation as WIMI
+saved it (see [Where a plan works
+differently](#where-a-plan-works-differently)). If you
+press **Stop** while the assistant is using a tool, WIMI waits a moment for that
+tool to answer, so a change it had already made still shows in the panel.
+
+## What the assistant remembers
+
+As it works, the assistant keeps short notes for itself so that it does not
+have to work the same thing out again: how a question bank's results page
+reads, where the explanation sits on a bank's page, how you like your answers.
+Each note is kept for **one question bank**, **one exam** or **in general**.
+It saves one on its own when it learns something worth keeping, and the
+conversation shows each one as a line, such as **Remembered for AMBOSS**, with
+the note under it. It can also change or drop a note it finds wrong, and those
+show the same way.
+
+Once the assistant has read or used the question bank page since your last
+message, it asks before it saves or changes a note, because a web page can
+try to steer it: the panel shows the note with **Allow** and **Don't**. Only
+your own press counts. **Don't** means the note is not saved. There is no
+time limit: WIMI waits for your answer. If you press **Stop** or **New**, open
+another conversation, switch profile or close WIMI before answering, the note
+is not saved yet, but it is not lost either. WIMI keeps it waiting and asks
+again: the panel lists it with **Allow** and **Don't** straight away, and
+again whenever that profile opens, and **Settings → Assistant** shows it as
+*Waiting for your answer* with the same two buttons. A note waiting for an
+answer is never given to the assistant. A change to a note waits the same
+way, and until you allow it the assistant keeps using the note as it was. The
+line in the conversation says which happened. Dropping a note is never asked
+about.
+
+- **What it is given.** Each time you send a message, the assistant gets your general notes, the notes for the exam of the session the entry form is on, and the notes for the question bank open in the pane (the bank whose web address matches the page, or else the session's bank). Notes for other exams and banks are not sent. A long list is cut to fit, and the assistant is told how many it did not get.
+- **Where they live.** In your profile, so they go with it when you export it, and they are backed up with it. Deleting an exam for good deletes its notes.
+- **Seeing and changing them.** **Settings → Assistant**, under **What the assistant remembers**, lists every note by exam and bank, with **Edit** and **Delete**, and **Add a memory** writes one of your own, in general, for an exam or for a question bank. Each bank's **What WIMI remembers about this bank**, under **Settings → Question Banks**, lists that bank's notes too, with its own **Add a memory**.
+- **Limits.** A note is at most 500 characters, and there are at most 20 for each bank, each exam and in general. A note that looks like it holds a key, password or token is refused, whether the assistant or you writes it. The same limits apply to a note you add.
+- **Other apps.** An assistant in another app, connected through **Settings → MCP Server** while WIMI is open, reads, saves, changes and deletes the same notes. Once that app has read or used the question bank page, it asks on the bar along the top of the pane before it saves or changes one ([Assistant apps outside WIMI](#assistant-apps-outside-wimi)). An app that started WIMI's server with `--mcp-server` can only read them.
+
+A note is the assistant's own, never your words: it is not copied into an
+entry's explanation or reflection.
+
+## When something goes wrong
+
+The panel says what happened and what to do, in place of an answer. When
+it fails before WIMI has said or done anything, your message is not kept:
+it leaves the conversation and goes back into the message box, so once you
+have fixed the problem, pressing **Send** asks it once.
+
+- **The key was refused** — change it in **Settings → WIMI**.
+- **The provider has reached its limit, or had a problem** — wait, then send
+  your message again.
+- **Nothing answered at the address** — start your model server, or check its
+  address in **Settings → WIMI**.
+- **I used my 50 steps for this message** (or your own number) — one
+  message lets WIMI take up to your step limit (each look-up, click or read is
+  one). Press **Continue**, in the window that opens or beside Send, to let it
+  carry on from where it stopped, with nothing for you to retype; or send a
+  new message instead. Continue goes away once you send a message, start a new
+  conversation or reopen another. To change the number, see [How many steps it
+  may take](help_the_assistant.html#how-many-steps-it-may-take).
+- **The provider refused the request, and the message mentions reasoning** —
+  this model does not take a reasoning setting. Set **Reasoning** to **Model's
+  default** in **Settings → WIMI**.
+- **Find related topics took too long** — the model thought for longer than
+  WIMI waits. Choose a lower **Reasoning** level in **Settings → WIMI**.
+- **Anki is not open, or AnkiConnect is not installed.** Open Anki and ask
+  again. Nothing was changed in Anki.
+- **On your Claude or ChatGPT plan**, the panel says when the program is not
+  set up, is a version WIMI does not work with, or this profile is not signed
+  in, or when this computer's sign-in was signed out. Each comes with **Open
+  Settings, WIMI**, which opens the plan's card. When your plan has reached its
+  usage limit, send your message again once it resets. When the plan does not
+  have the model you chose, the panel shows the program's own message and a
+  line saying where to choose another.
+
+Small models running on a laptop vary a lot in how well they use WIMI's
+tools. If one keeps misunderstanding, a larger model usually does better.
+
+## Where to go next
+
+- [Settings, and what each one changes](help_settings.html) — the MCP Server
+  switch the assistant follows.
+- [Your question bank beside the form](help_question_bank_pane.html) — the
+  pane the assistant takes turns with.
+- [Letting your assistant find the links](help_finding_links_automatically.html)
+  — the entry form's button that asks the same model for relations.
+    </script>
+    <script src="../js/help_page.js"></script>
+</body>
+</html>

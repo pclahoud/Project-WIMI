@@ -38,19 +38,36 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from app_logging import ErrorCategory
 
+from ..base_db import DatabaseIntegrityError
 from ..exceptions import PlannedSessionError
 from ._calendar_recurrence import (
     RecurrenceRuleError,
     WeeklyRule,
+    _iter_occurrences,
     expand_weekly,
     parse_rrule,
 )
+
+# start_planned_session's "the caller did not say" marker, distinct from None
+# ("no bank", "no time limit"), so an older caller keeps the plan's values.
+_FROM_PLAN = object()
 
 _PLAN_STATUSES = ("planned", "started", "skipped", "cancelled")
 _EDITABLE_WHILE_PLANNED = (
     "title", "planned_date", "planned_start_time", "planned_duration_minutes",
     "planned_questions", "question_source_id", "goal_id", "notes",
     "exam_context_id", "recurrence_rule",
+)
+# A plan field the caller did not name. A template fills only these: a field
+# the caller named, even as None, is what the student chose (#1047).
+_UNSET: Any = object()
+_TEMPLATE_FILLED = (
+    ("exam_context_id", "exam_context_id"),
+    ("question_source_id", "question_source_id"),
+    ("planned_start_time", "default_start_time"),
+    ("planned_duration_minutes", "default_duration_minutes"),
+    ("planned_questions", "default_questions"),
+    ("title", "name"),
 )
 _TEMPLATE_FIELDS = (
     "question_source_id", "name", "default_start_time",
@@ -86,19 +103,29 @@ def _check_time(value: Optional[str]) -> Optional[str]:
     return value
 
 
+# The Plan dialog's and Session setup's question inputs both say max="1000";
+# the database refuses the same ceiling so the two cannot disagree (#1057).
+PLANNED_QUESTIONS_MAX = 1000
+
+
 def _check_minutes(value: Optional[int], what: str) -> Optional[int]:
     if value is None:
         return None
     if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 1440:
-        raise PlannedSessionError(f"{what} must be a whole number of minutes between 1 and 1440")
+        raise PlannedSessionError(f"{what} must be a whole number of minutes between 1 and 1440.")
     return value
 
 
-def _check_positive(value: Optional[int], what: str) -> Optional[int]:
+def _check_question_count(value: Optional[int], what: str) -> Optional[int]:
+    """A planned number of questions: a whole number from 1 to
+    :data:`PLANNED_QUESTIONS_MAX`. ``what`` is the student's word for the
+    field, never a column name (#1057)."""
     if value is None:
         return None
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise PlannedSessionError(f"{what} must be a whole number above zero")
+    if (not isinstance(value, int) or isinstance(value, bool)
+            or not 1 <= value <= PLANNED_QUESTIONS_MAX):
+        raise PlannedSessionError(
+            f"{what} must be a whole number between 1 and {PLANNED_QUESTIONS_MAX}.")
     return value
 
 
@@ -123,15 +150,13 @@ class CalendarMixin:
             raise PlannedSessionError(f"Question bank {question_source_id} does not exist")
         if exam_context_id is None:
             raise PlannedSessionError("A question bank belongs to an exam; choose the exam first")
-        # question_sources links to an exam by NAME (`exam_context`, a
-        # VARCHAR), not by id; a source with no exam name serves any exam.
-        if source.exam_context and not self._calendar_source_fits_exam(source, exam_context_id):
+        # A bank fits an exam it is listed on (question_source_exams, #989).
+        if not self._calendar_source_fits_exam(source, exam_context_id):
             raise PlannedSessionError(
-                f"Question bank {question_source_id} belongs to a different exam")
+                f"Question bank {question_source_id} is not listed on this exam")
 
     def _calendar_source_fits_exam(self, source, exam_context_id: int) -> bool:
-        exam = self.get_exam_context_config(exam_context_id)
-        return bool(exam) and (not source.exam_context or source.exam_context == exam.exam_name)
+        return self.source_is_on_exam(source.id, exam_context_id)
 
     def _calendar_check_goal(self, goal_id: Optional[int]) -> None:
         if goal_id is None:
@@ -158,53 +183,187 @@ class CalendarMixin:
             parsed = parse_rrule(rule)
         except RecurrenceRuleError as e:
             raise PlannedSessionError(str(e)) from None
+        # A series that falls on no day is drawn nowhere, and the page has no
+        # way to reach a series row, so it would sit unseen feeding the
+        # reminders and the export (#1048). The parser already refuses
+        # COUNT=0; an end date before the first session is the other way in.
+        if parsed.until is not None and parsed.until < start:
+            raise PlannedSessionError(
+                f"A weekly series cannot end ({parsed.until.isoformat()}) before it "
+                f"starts ({start.isoformat()}). Choose an end date on or after the first session")
+        if next(_iter_occurrences(start, parsed), None) is None:
+            raise PlannedSessionError(
+                f"This weekly series ends ({parsed.until.isoformat()}) before its first "
+                "session, so it would never appear on your calendar. Choose a later end date")
         return parsed.to_rrule(start)
 
     # ------------------------------------------------------------- planned sessions
+
+    def normalise_planned_fields(
+        self,
+        planned_date: Any,
+        *,
+        exam_context_id: Optional[int] = _UNSET,
+        question_source_id: Optional[int] = _UNSET,
+        template_id: Optional[int] = None,
+        goal_id: Optional[int] = None,
+        title: Optional[str] = _UNSET,
+        planned_start_time: Optional[str] = _UNSET,
+        planned_duration_minutes: Optional[int] = _UNSET,
+        planned_questions: Optional[int] = _UNSET,
+        notes: Optional[str] = None,
+        recurrence_rule: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Every check :meth:`create_planned_session` makes before it writes,
+        and the values it would write, as one public read (#984 T3.2).
+
+        Both the Calendar's own create and an assistant's proposal go
+        through this, so a time, a length, a bank or a rule refused by one
+        is refused by the other. A template fills only a field the caller
+        did not name: one named as ``None`` was cleared on purpose and stays
+        cleared, so the Calendar's dialog, which names every field, saves
+        exactly what its form shows (#1047).
+        Raises :class:`PlannedSessionError` with a sentence; writes nothing.
+        """
+        day = _as_date(planned_date, "planned_date")
+        template = self._calendar_check_template(template_id)
+        given = {
+            "exam_context_id": exam_context_id, "question_source_id": question_source_id,
+            "planned_start_time": planned_start_time,
+            "planned_duration_minutes": planned_duration_minutes,
+            "planned_questions": planned_questions, "title": title,
+        }
+        for field, template_field in _TEMPLATE_FILLED:
+            if given[field] is _UNSET:
+                given[field] = template[template_field] if template is not None else None
+        exam_context_id, question_source_id = given["exam_context_id"], given["question_source_id"]
+        planned_start_time, title = given["planned_start_time"], given["title"]
+        planned_duration_minutes = given["planned_duration_minutes"]
+        planned_questions = given["planned_questions"]
+        self._calendar_check_exam(exam_context_id)
+        self._calendar_check_source(question_source_id, exam_context_id)
+        self._calendar_check_goal(goal_id)
+        return {
+            "planned_date": day.isoformat(),
+            "exam_context_id": exam_context_id,
+            "question_source_id": question_source_id,
+            "template_id": template_id,
+            "goal_id": goal_id,
+            "title": title,
+            "planned_start_time": _check_time(planned_start_time),
+            "planned_duration_minutes": _check_minutes(
+                planned_duration_minutes, "The planned length"),
+            "planned_questions": _check_question_count(planned_questions, "The number of questions"),
+            "notes": notes,
+            "recurrence_rule": self._calendar_check_rule(recurrence_rule, day),
+        }
+
+    def plan_series_removal(self, series_id: int) -> Dict[str, Any]:
+        """What removing a weekly series would do, without doing it (#984,
+        owner's answer 4 on the plan: option (b)).
+
+        A series none of whose occurrences was started is deleted whole, as
+        :meth:`delete_planned_session` does. A series with a started
+        occurrence is never deleted: that would cascade away the started
+        occurrences' plan rows and leave their sessions with no plan. It is
+        ENDED instead -- its rule gains ``UNTIL`` the day before the first
+        unstarted occurrence after the last started one -- so every started
+        occurrence keeps its row and its link to its session, and nothing
+        after it is drawn again.
+
+        Returns ``{"action": "delete" | "end", "series_id", "started": [...],
+        "until": "YYYY-MM-DD" | None, "rule": new rule | None,
+        "first_removed": "YYYY-MM-DD" | None}``. Raises
+        :class:`PlannedSessionError` when there is nothing left to remove.
+        """
+        series = self._plan_row_or_raise(series_id)
+        if not series["recurrence_rule"]:
+            raise PlannedSessionError(f"Planned session {series_id} is not a series")
+        started = [r["planned_date"] for r in self.fetchall(
+            "SELECT planned_date FROM planned_sessions WHERE recurrence_parent_id = ?"
+            " AND status = 'started' ORDER BY planned_date", (series_id,))]
+        if not started:
+            return {"action": "delete", "series_id": series_id, "started": [],
+                    "until": None, "rule": None, "first_removed": series["planned_date"]}
+        last = date.fromisoformat(started[-1])
+        rule = parse_rrule(series["recurrence_rule"])
+        start = date.fromisoformat(series["planned_date"])
+        started_set = set(started)
+        first_unstarted = None
+        # The occurrence after the last started one; COUNT and UNTIL bound
+        # the generator, and a year past ``last`` bounds an open-ended one
+        # (no weekly rule here skips more than 52 weeks).
+        for day in expand_weekly(start, rule, last + timedelta(days=1),
+                                 last + timedelta(days=7 * 53)):
+            if day.isoformat() not in started_set:
+                first_unstarted = day
+                break
+        if first_unstarted is None:
+            raise PlannedSessionError(
+                "Every occurrence of this series has already been started, so "
+                "there is nothing left to remove")
+        until = first_unstarted - timedelta(days=1)
+        ended = WeeklyRule(interval=rule.interval, by_day=rule.by_day or (start.weekday(),),
+                           until=until, count=None)
+        return {"action": "end", "series_id": series_id, "started": started,
+                "until": until.isoformat(), "rule": ended.to_rrule(start),
+                "first_removed": first_unstarted.isoformat()}
+
+    def end_planned_series(self, series_id: int, *,
+                           plan: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Apply :meth:`plan_series_removal`'s rule. This is the one place it
+        is applied: by the Calendar's *End the series here* (#1003, owner
+        2026-11-17) and by an accepted assistant removal (#984 Wave 3).
+
+        ``plan`` is a plan the caller already read (the proposal path reads
+        it to describe and capture the change); without one it is read here.
+        An ``end`` plan gives the series row its ended rule, so every started
+        occurrence keeps its row and its link to its session; a ``delete``
+        plan (nothing started) deletes the series as
+        :meth:`delete_planned_session` does. Returns the plan with
+        ``applied`` set to the action taken.
+        """
+        if plan is None:
+            plan = self.plan_series_removal(series_id)
+        if plan["action"] == "end":
+            self.update_planned_session(series_id, recurrence_rule=plan["rule"])
+        else:
+            self.delete_planned_session(series_id)
+        return {**plan, "applied": plan["action"]}
 
     def create_planned_session(
         self,
         planned_date: Any,
         *,
-        exam_context_id: Optional[int] = None,
-        question_source_id: Optional[int] = None,
+        exam_context_id: Optional[int] = _UNSET,
+        question_source_id: Optional[int] = _UNSET,
         template_id: Optional[int] = None,
         goal_id: Optional[int] = None,
-        title: Optional[str] = None,
-        planned_start_time: Optional[str] = None,
-        planned_duration_minutes: Optional[int] = None,
-        planned_questions: Optional[int] = None,
+        title: Optional[str] = _UNSET,
+        planned_start_time: Optional[str] = _UNSET,
+        planned_duration_minutes: Optional[int] = _UNSET,
+        planned_questions: Optional[int] = _UNSET,
         notes: Optional[str] = None,
         recurrence_rule: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create a plan, or a weekly series when ``recurrence_rule`` is given.
 
-        A template supplies any field the caller left ``None``. Every refusal
+        A template supplies any field the caller did not name (#1047). Every refusal
         is a :class:`PlannedSessionError` sentence, never an ``IntegrityError``
         from three frames down (#66 2.2).
         """
-        day = _as_date(planned_date, "planned_date")
-        template = self._calendar_check_template(template_id)
-        if template is not None:
-            if exam_context_id is None:
-                exam_context_id = template["exam_context_id"]
-            if question_source_id is None:
-                question_source_id = template["question_source_id"]
-            if planned_start_time is None:
-                planned_start_time = template["default_start_time"]
-            if planned_duration_minutes is None:
-                planned_duration_minutes = template["default_duration_minutes"]
-            if planned_questions is None:
-                planned_questions = template["default_questions"]
-            if title is None:
-                title = template["name"]
-        self._calendar_check_exam(exam_context_id)
-        self._calendar_check_source(question_source_id, exam_context_id)
-        self._calendar_check_goal(goal_id)
-        start_time = _check_time(planned_start_time)
-        duration = _check_minutes(planned_duration_minutes, "planned_duration_minutes")
-        questions = _check_positive(planned_questions, "planned_questions")
-        rule = self._calendar_check_rule(recurrence_rule, day)
+        f = self.normalise_planned_fields(
+            planned_date, exam_context_id=exam_context_id,
+            question_source_id=question_source_id, template_id=template_id,
+            goal_id=goal_id, title=title, planned_start_time=planned_start_time,
+            planned_duration_minutes=planned_duration_minutes,
+            planned_questions=planned_questions, notes=notes,
+            recurrence_rule=recurrence_rule)
+        day = date.fromisoformat(f["planned_date"])
+        exam_context_id, question_source_id = f["exam_context_id"], f["question_source_id"]
+        template_id, goal_id, title, notes = f["template_id"], f["goal_id"], f["title"], f["notes"]
+        start_time, duration = f["planned_start_time"], f["planned_duration_minutes"]
+        questions, rule = f["planned_questions"], f["recurrence_rule"]
         with self.transaction():
             cur = self.execute(
                 "INSERT INTO planned_sessions (uid, user_id, exam_context_id, question_source_id, "
@@ -266,6 +425,15 @@ class CalendarMixin:
             raise PlannedSessionError("An occurrence cannot carry its own recurrence rule; edit the series")
         merged = {**row, **fields}
         day = _as_date(merged["planned_date"], "planned_date")
+        if row["recurrence_parent_id"] is not None and day.isoformat() != row["planned_date"]:
+            # The Calendar matches an occurrence's own row to its series by
+            # series and DAY, so a moved occurrence is drawn nowhere and the
+            # generated one comes back on the old day; the reminders and the
+            # export lose it too. The assistant's change refuses the same
+            # move (proposal_ops_plans._change_plan_validate) (#1044).
+            raise PlannedSessionError(
+                "An occurrence of a weekly series stays on its own day. To study on "
+                "another day, skip this one and plan a new session there")
         self._calendar_check_exam(merged["exam_context_id"])
         self._calendar_check_source(merged["question_source_id"], merged["exam_context_id"])
         self._calendar_check_goal(merged["goal_id"])
@@ -273,20 +441,28 @@ class CalendarMixin:
             "title": merged["title"],
             "planned_date": day.isoformat(),
             "planned_start_time": _check_time(merged["planned_start_time"]),
-            "planned_duration_minutes": _check_minutes(merged["planned_duration_minutes"], "planned_duration_minutes"),
-            "planned_questions": _check_positive(merged["planned_questions"], "planned_questions"),
+            "planned_duration_minutes": _check_minutes(merged["planned_duration_minutes"], "The planned length"),
+            "planned_questions": _check_question_count(merged["planned_questions"], "The number of questions"),
             "question_source_id": merged["question_source_id"],
             "goal_id": merged["goal_id"],
             "notes": merged["notes"],
             "exam_context_id": merged["exam_context_id"],
             "recurrence_rule": self._calendar_check_rule(merged["recurrence_rule"], day),
         }
-        with self.transaction():
-            self.execute(
-                "UPDATE planned_sessions SET " + ", ".join(f"{k} = ?" for k in values)
-                + " WHERE id = ?",
-                tuple(values.values()) + (planned_id,),
-            )
+        try:
+            with self.transaction():
+                self.execute(
+                    "UPDATE planned_sessions SET " + ", ".join(f"{k} = ?" for k in values)
+                    + " WHERE id = ?",
+                    tuple(values.values()) + (planned_id,),
+                )
+        except DatabaseIntegrityError:
+            # idx_planned_sessions_occurrence: one row per series and day. The
+            # move above is refused first, so this is the backstop that keeps
+            # a raw "UNIQUE constraint failed" off the page (#1044).
+            raise PlannedSessionError(
+                f"This weekly series already has a plan of its own on {values['planned_date']}"
+            ) from None
         return self.get_planned_session(planned_id)
 
     def set_planned_session_status(self, planned_id: int, status: str) -> Dict[str, Any]:
@@ -349,6 +525,29 @@ class CalendarMixin:
             new_id = cur.lastrowid
         return self.get_planned_session(new_id)
 
+    def get_planned_occurrence(self, series_id: int, occurrence_date: Any) -> Dict[str, Any]:
+        """One occurrence of a series as the page sees it, WITHOUT writing
+        anything (#1058). The occurrence's own row if it has one (made by
+        Skip, Edit or an earlier start); otherwise the generated occurrence
+        (``id`` None, ``series_id`` set), as the calendar range read draws it.
+        Session setup reads this to pre-fill from an occurrence, so that
+        backing out of the page leaves no row behind."""
+        series = self._plan_row_or_raise(series_id)
+        if not series["recurrence_rule"]:
+            raise PlannedSessionError(f"Planned session {series_id} is not a series")
+        day = _as_date(occurrence_date, "occurrence_date")
+        existing = self.fetchone(
+            "SELECT * FROM planned_sessions WHERE recurrence_parent_id = ? AND planned_date = ?",
+            (series_id, day.isoformat()))
+        if existing:
+            return self._plan_dict(existing)
+        rule = parse_rrule(series["recurrence_rule"])
+        start = date.fromisoformat(series["planned_date"])
+        if day not in expand_weekly(start, rule, day, day):
+            raise PlannedSessionError(
+                f"{day.isoformat()} is not a day this series falls on")
+        return self._plan_dict(series, occurrence_date=day)
+
     def _expand_series_rows(self, rows: Iterable[Dict[str, Any]], range_start: date,
                             range_end: date) -> List[Dict[str, Any]]:
         """Plain rows pass through; a series row becomes its occurrences in
@@ -386,47 +585,78 @@ class CalendarMixin:
         self,
         planned_id: int,
         *,
-        total_questions: int,
-        total_incorrect: int,
+        total_questions: Optional[int] = None,
+        total_incorrect: Optional[int] = None,
         date_encountered: Any = None,
         session_name: Optional[str] = None,
         exam_context_id: Optional[int] = None,
         occurrence_date: Any = None,
+        question_source_id: Any = _FROM_PLAN,
+        session_duration_minutes: Any = _FROM_PLAN,
+        session_kind: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Turn a plan into a real review session, in one transaction.
+
+        ``session_kind`` is the kind the student chose on Session setup
+        (#998): ``'practice'``, ``'practice_exam'``, or ``None`` for
+        unspecified. A plan has no kind of its own.
 
         Calls :meth:`create_review_session` (the one ``INSERT INTO
         review_sessions``), then stamps the plan ``started`` with the new
         session's id. ``date_encountered`` defaults to the planned day (owner
         decision 4). An exam-less plan must be given ``exam_context_id`` here,
-        because a review session always has one. For a series, pass
-        ``occurrence_date``; the occurrence is materialised first.
+        because a review session always has one, and the plan row keeps that
+        exam (#1046). For a series, pass ``occurrence_date``; the occurrence
+        is materialised first, INSIDE this method's transaction, so a start
+        that is refused or fails leaves no occurrence row behind (#1058). An
+        occurrence that already had its row keeps it.
+
+        ``question_source_id`` and ``session_duration_minutes`` are what the
+        student chose on Session setup (#1045); ``None`` means *no bank* /
+        *no time limit*. Left out, they fall back to the plan's own values,
+        and a plan bank that no longer fits the exam is dropped quietly. A
+        bank the caller passes that does not fit the exam is refused.
+
+        With no totals the session is a new one, counted from its entries
+        (``totals_source='logged'``, #831 Wave 2): Session setup no longer
+        asks for them. Given both, it is the older, typed kind.
         """
-        row = self._plan_row_or_raise(planned_id)
-        if row["recurrence_rule"]:
-            if occurrence_date is None:
-                raise PlannedSessionError("Starting a series needs the occurrence_date to start")
-            row = dict(self.materialise_occurrence(planned_id, occurrence_date))
-            row = self._plan_row_or_raise(row["id"])
-        if row["status"] == "started":
-            raise PlannedSessionError(
-                f"Planned session {row['id']} was already started as review session "
-                f"{row['review_session_id']}")
-        if row["status"] in ("skipped", "cancelled"):
-            raise PlannedSessionError(
-                f"Planned session {row['id']} is {row['status']}; mark it planned again before starting it")
-        exam_id = exam_context_id if exam_context_id is not None else row["exam_context_id"]
-        if exam_id is None:
-            raise PlannedSessionError("This plan has no exam; choose one to start a session")
-        self._calendar_check_exam(exam_id)
-        source_id = row["question_source_id"]
-        if source_id is not None:
-            src = self.get_question_source(source_id)
-            if src is None or not self._calendar_source_fits_exam(src, exam_id):
-                source_id = None
-        day = _as_date(date_encountered, "date_encountered") if date_encountered is not None \
-            else date.fromisoformat(row["planned_date"])
+        logged = total_questions is None and total_incorrect is None
+        # One transaction from the materialise to the link (#1058): a refusal
+        # or failure anywhere below rolls the new occurrence row back too.
         with self.transaction():
+            row = self._plan_row_or_raise(planned_id)
+            if row["recurrence_rule"]:
+                if occurrence_date is None:
+                    raise PlannedSessionError("Starting a series needs the occurrence_date to start")
+                row = dict(self.materialise_occurrence(planned_id, occurrence_date))
+                row = self._plan_row_or_raise(row["id"])
+            if row["status"] == "started":
+                raise PlannedSessionError(
+                    f"Planned session {row['id']} was already started as review session "
+                    f"{row['review_session_id']}")
+            if row["status"] in ("skipped", "cancelled"):
+                raise PlannedSessionError(
+                    f"Planned session {row['id']} is {row['status']}; mark it planned again before starting it")
+            exam_id = exam_context_id if exam_context_id is not None else row["exam_context_id"]
+            if exam_id is None:
+                raise PlannedSessionError("This plan has no exam; choose one to start a session")
+            self._calendar_check_exam(exam_id)
+            if question_source_id is _FROM_PLAN:
+                source_id = row["question_source_id"]
+                if source_id is not None:
+                    src = self.get_question_source(source_id)
+                    if src is None or not self._calendar_source_fits_exam(src, exam_id):
+                        source_id = None
+            else:
+                source_id = question_source_id
+                self._calendar_check_source(source_id, exam_id)
+            if session_duration_minutes is _FROM_PLAN:
+                duration = row["planned_duration_minutes"]
+            else:
+                duration = _check_minutes(session_duration_minutes, "The session length")
+            day = _as_date(date_encountered, "date_encountered") if date_encountered is not None \
+                else date.fromisoformat(row["planned_date"])
             session = self.create_review_session(
                 exam_context_id=exam_id,
                 question_source_id=source_id,
@@ -434,7 +664,9 @@ class CalendarMixin:
                 date_encountered=day,
                 total_questions=total_questions,
                 total_incorrect=total_incorrect,
-                session_duration_minutes=row["planned_duration_minutes"],
+                totals_source='logged' if logged else 'typed',
+                session_duration_minutes=duration,
+                session_kind=session_kind,
             )
             self.execute(
                 "UPDATE planned_sessions SET status = 'started', review_session_id = ?, "
@@ -495,8 +727,11 @@ class CalendarMixin:
             sess_params.append(exam_context_id)
         sessions = self.fetchall(
             "SELECT rs.id, rs.exam_context_id, ec.exam_name, rs.question_source_id, "
-            "rs.session_name, rs.date_encountered, rs.total_questions, rs.total_incorrect, "
-            "rs.entries_completed, rs.session_status, rs.session_duration_minutes, "
+            "rs.session_name, rs.date_encountered, "
+            + self.session_totals_select('rs') + ", "
+            # The page draws a new session with nothing logged as such (#831).
+            + ("rs.totals_source, " if self._has_totals_source() else "")
+            + "rs.entries_completed, rs.session_status, rs.session_duration_minutes, "
             "ps.id AS planned_session_id "
             "FROM review_sessions rs "
             "JOIN exam_contexts ec ON ec.id = rs.exam_context_id "
@@ -531,10 +766,32 @@ class CalendarMixin:
         return {
             "range": {"start": range_start.isoformat(), "end": range_end.isoformat()},
             "planned": planned,
-            "sessions": [dict(s) for s in sessions],
+            # A session's totals as they are (#831: a logged session's are
+            # counted from its entries), under the keys the page reads.
+            "sessions": [self._calendar_session_row(s) for s in sessions],
             "entry_counts": [dict(c) for c in entry_counts],
             "exam_dates": [dict(e) for e in exam_dates],
+            # #984 decision 10: what an assistant proposes for the calendar
+            # is reviewed IN the calendar, so the range read carries every
+            # pending calendar proposal with the days it would be drawn on.
+            "proposals": self.calendar_proposals_in_range(
+                range_start, range_end, exam_context_id=exam_context_id),
         }
+
+    @staticmethod
+    def _calendar_session_row(row) -> Dict[str, Any]:
+        out = dict(row)
+        out["total_questions"] = out.pop("counted_total_questions")
+        out["total_incorrect"] = out.pop("counted_total_incorrect")
+        return out
+
+    def calendar_proposals_in_range(self, range_start: date, range_end: date, *,
+                                    exam_context_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Pending calendar proposals with a ghost on a day in range, each a
+        review card plus ``ghosts`` (one per day to draw). See
+        :func:`database.proposal_ops_plans.calendar_ghosts`."""
+        from ..proposal_ops_plans import calendar_ghosts
+        return calendar_ghosts(self, range_start, range_end, exam_context_id)
 
     # ------------------------------------------------------------- reminders
 
@@ -600,8 +857,8 @@ class CalendarMixin:
         self._calendar_check_source(question_source_id, exam_context_id)
         values = (self.user_id, exam_context_id, question_source_id, name.strip(),
                   _check_time(default_start_time),
-                  _check_minutes(default_duration_minutes, "default_duration_minutes"),
-                  _check_positive(default_questions, "default_questions"), notes)
+                  _check_minutes(default_duration_minutes, "The template's length"),
+                  _check_question_count(default_questions, "The template's number of questions"), notes)
         clash = self.fetchone(
             "SELECT id FROM session_templates WHERE user_id = ? AND COALESCE(exam_context_id, 0) = "
             "COALESCE(?, 0) AND name = ? AND is_active = 1",
@@ -658,8 +915,8 @@ class CalendarMixin:
             "question_source_id": merged["question_source_id"],
             "name": name.strip(),
             "default_start_time": _check_time(merged["default_start_time"]),
-            "default_duration_minutes": _check_minutes(merged["default_duration_minutes"], "default_duration_minutes"),
-            "default_questions": _check_positive(merged["default_questions"], "default_questions"),
+            "default_duration_minutes": _check_minutes(merged["default_duration_minutes"], "The template's length"),
+            "default_questions": _check_question_count(merged["default_questions"], "The template's number of questions"),
             "notes": merged["notes"],
         }
         with self.transaction():

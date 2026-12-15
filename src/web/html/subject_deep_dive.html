@@ -12,6 +12,9 @@
          Per-page CSS links are the rule here, not the exception — the
          classes below render as browser defaults without this line. -->
     <link rel="stylesheet" href="../css/subject_relations.css">
+    <!-- #1007 Wave 4: the graph view, drawn inside the Related Topics
+         card above its list. -->
+    <link rel="stylesheet" href="../css/subject_map.css">
     <!-- #848 Wave 2b: the Quick note dialog (quick_note.js) and the rich
          text editor inside it. Per-page links, as on the entry form. -->
     <link rel="stylesheet" href="../lib/katex/katex.min.css">
@@ -20,6 +23,8 @@
     <!-- #898 Wave 4: the difficulty and time card, shared with the
          dashboard. Its tip's .card-info-* rules are in styles.css. -->
     <link rel="stylesheet" href="../css/difficulty_time.css">
+    <link rel="stylesheet" href="../css/include_correct_switch.css">
+    <link rel="stylesheet" href="../css/assistant_mark.css">
 </head>
 <body>
     <div class="page-container">
@@ -263,6 +268,7 @@
     <script src="../js/escape.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -270,7 +276,9 @@
     <!-- #301: the archived-ancestor note the filtered breadcrumb needs.
          Styled in styles.css, which this page already links. -->
     <script src="../js/archived_ancestor_note.js"></script>
+    <script src="../js/assistant_mark.js"></script>
     <script src="../js/subject_relations.js"></script>
+    <script src="../js/subject_map.js"></script>
     <script src="../js/text_preview.js"></script>
     <script src="../js/local_date.js"></script>
     <!-- #848 Wave 2b: the Quick note dialog, in the order the entry form
@@ -284,6 +292,8 @@
     <script src="../js/difficulty.js"></script>
     <script src="../js/difficulty_time_links.js"></script>
     <script src="../js/difficulty_time_card.js"></script>
+    <script src="../js/include_correct_switch.js"></script>
+    <script src="../js/assistant_redraw.js"></script>
     <script src="../js/subject_deep_dive.js"></script>
 </body>
 </html>

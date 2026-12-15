@@ -18,6 +18,8 @@ const EntryState = {
     entries: [],
     currentEntry: null,
     isDirty: false,
+    // validateForm's last answer, read by updateDraftIndicator.
+    formComplete: false,
     // "The form is still markup." Cleared by markEntryFormReady(), which is
     // also what removes `inert` from .entry-page -- one flag, one gate, so the
     // flag can never say ready while the page still refuses input (#114).
@@ -26,6 +28,18 @@ const EntryState = {
     // one place and polls itself while the editors mount.
     isFormReady: false,
     isNavigating: false, // Mutex to prevent auto-save during navigation
+    // #1117 Wave 3: the "Entered by the AI assistant" marks on the entry on
+    // screen (getAssistantMarks rows), and a counter so a read that lands
+    // after the form moved to another entry is dropped.
+    assistantMarks: [],
+    assistantMarksToken: 0,
+    // #831 Wave 2: the save in progress, as a promise. saveEntryAsDraft()
+    // waits for it before it reads currentEntry, so an autosave tick and a
+    // Save (or Got it right) can never both see "no entry yet" and both
+    // create one.
+    saveInFlight: null,
+    // Got it right pressed and not finished yet; a second press is ignored.
+    gotItRightBusy: false,
     autoSaveTimer: null,
     autoSaveInterval: 30000, // 30 seconds
     lastSaveTime: null,
@@ -91,6 +105,10 @@ const EntryState = {
     // (owner, 2026-11-04); a parentless subject there would land in no axis,
     // which is the state the "Subjects not in any axis" panel (#605) repairs.
     examUsesDimensions: false,
+    // #1131. Whether each active axis of the exam takes more than one primary
+    // subject, keyed by dimension id, read once at load with the flag above.
+    // The Primary search sinks an axis that is already full.
+    dimensionAllowsMultiple: {},
     // Which subject row Quick Add was opened for, and therefore which row the
     // new or chosen subject is selected into (#694, absorbed by #856). It used
     // to be 'primary' unconditionally.
@@ -123,70 +141,13 @@ const EntryState = {
 // Toast Notification System
 // =========================================================================
 
-const Toast = {
-    container: null,
-    
-    init() {
-        if (!this.container) {
-            this.container = document.createElement('div');
-            this.container.className = 'toast-container';
-            document.body.appendChild(this.container);
-            // Here rather than in page init, so the lift is in place for any
-            // toast, including one raised by an init that failed part-way.
-            trackFooterClearance();
-        }
-    },
-    
-    show(type, title, message, duration = 4000) {
-        this.init();
-        
-        const icons = { success: '✓', error: '✕', warning: '⚠', info: 'ℹ' };
-        
-        // Built from nodes (#548): callers put the student's subject, tag
-        // and group names into the title and message ("Removed \"<name>\""),
-        // and a toast has nothing in it worth a template.
-        const toast = document.createElement('div');
-        toast.className = `toast toast--${type}`;
-        const icon = document.createElement('span');
-        icon.className = 'toast-icon';
-        icon.textContent = icons[type] || 'ℹ';
-        const content = document.createElement('div');
-        content.className = 'toast-content';
-        const titleEl = document.createElement('p');
-        titleEl.className = 'toast-title';
-        titleEl.textContent = title;
-        content.appendChild(titleEl);
-        if (message) {
-            const messageEl = document.createElement('p');
-            messageEl.className = 'toast-message';
-            messageEl.textContent = message;
-            content.appendChild(messageEl);
-        }
-        const close = document.createElement('button');
-        close.className = 'toast-close';
-        close.setAttribute('aria-label', 'Close');
-        close.textContent = '×';
-        toast.append(icon, content, close);
-        
-        this.container.appendChild(toast);
-        requestAnimationFrame(() => toast.classList.add('show'));
-        
-        toast.querySelector('.toast-close').addEventListener('click', () => this.dismiss(toast));
-        if (duration > 0) setTimeout(() => this.dismiss(toast), duration);
-        
-        return toast;
-    },
-    
-    dismiss(toast) {
-        toast.classList.remove('show');
-        setTimeout(() => toast.remove(), 300);
-    },
-    
-    success(title, message) { return this.show('success', title, message); },
-    error(title, message) { return this.show('error', title, message); },
-    warning(title, message) { return this.show('warning', title, message); },
-    info(title, message) { return this.show('info', title, message); }
-};
+// Toasts are toast.js's (#417): one implementation, announced through a live
+// region that exists before the first toast. `Toast` is its window global and
+// takes the same calls this file's own copy did. session.css paints the card.
+// The footer lift is hung on the container's creation rather than on page
+// init, so it is in place for any toast, including one raised by an init
+// that failed part-way.
+WimiToast.configure({ look: 'card', onContainer: () => trackFooterClearance() });
 
 /**
  * Keep toasts clear of the sticky footer (#932).
@@ -318,6 +279,7 @@ function initDifficultyRating() {
             
             EntryState.formData.perceivedDifficulty = hiddenInput.value ? parseInt(hiddenInput.value) : null;
             markDirty();
+            assistantFieldEdited('perceived_difficulty');
         });
     });
 }
@@ -393,14 +355,275 @@ async function loadAllSubjectsForFuzzySearch() {
  */
 async function loadExamUsesDimensions() {
     EntryState.examUsesDimensions = false;
+    EntryState.dimensionAllowsMultiple = {};
     const examContextId = EntryState.session?.exam_context_id;
     if (!examContextId) return;
     try {
         const result = await api.examUsesDimensions(examContextId);
         EntryState.examUsesDimensions = !!(result && result.uses_dimensions);
+        if (EntryState.examUsesDimensions) {
+            const dimensions = await api.getDimensions(examContextId);
+            for (const d of dimensions || []) {
+                EntryState.dimensionAllowsMultiple[d.id] = !!d.allow_multiple;
+            }
+        }
     } catch (error) {
         console.warn('Could not read whether the exam uses axes; Quick Add keeps the plain-exam rule:', error);
     }
+}
+
+// =========================================================================
+// Missing-dimension notice (#442)
+//
+// Owner, 2026-11-11: a non-blocking notice on the entry form. An entry that
+// leaves a Required dimension empty can still be saved, and the form says
+// which dimension it is missing; it also names a dimension that has
+// "Allow multiple selections" off and carries more than one subject, which
+// is what the tree editor's and the wizard's badges promise. Drafts show it
+// too (owner, 2026-11-11). Nothing here may gate a save (#209): no save
+// path reads EntryState.dimensionCoverage.
+//
+// It reads the PRIMARY subjects only (#13) through getEntryDimensionCoverage,
+// which shares one rule with validate_entry_dimensions_complete, so the
+// notice and a saved entry's check cannot disagree.
+//
+// The visible notice is drawn from nodes (names are stored text) and carries
+// no role; #dimension-notice-announcer, outside the gated container, speaks
+// a change once. It is never toasted.
+// =========================================================================
+
+let dimensionNoticeGeneration = 0;
+let dimensionNoticeLastSpoken = '';
+// Set by populateFormWithEntry just before it draws a saved entry's primary
+// chips, and taken by the next refresh: arriving on an entry is not a
+// change the student made, so its notice paints without being spoken
+// (#442 review). EntryState.isLoading covers only the first load.
+let dimensionNoticeArriving = false;
+
+/** "A", "A and B", "A, B and C". */
+function joinDimensionNames(names) {
+    if (names.length <= 1) return names.join('');
+    return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+}
+
+/**
+ * The notice's sentences for a coverage report, or [] when there is
+ * nothing to say. Pure, so the copy can be read without a bridge.
+ */
+function dimensionNoticeSentences(report) {
+    if (!report) return [];
+    const sentences = [];
+    const missing = (report.missing_dimension_details || [])
+        .map(d => d.dimension_name);
+    if (missing.length === 1) {
+        sentences.push(`No subject yet from ${missing[0]}, a required dimension.`);
+    } else if (missing.length > 1) {
+        sentences.push(`No subject yet from ${joinDimensionNames(missing)}, which are required dimensions.`);
+    }
+    (report.over_tagged_dimensions || []).forEach(d => {
+        sentences.push(`${d.dimension_name} expects one subject; this entry has ${d.count}.`);
+    });
+    if (sentences.length) {
+        sentences.push('This is a reminder only: the entry still saves.');
+    }
+    return sentences;
+}
+
+/**
+ * Draw the notice. ``allClear`` is true only when a coverage report came
+ * back complete; every other empty paint (no subjects, a reset form, a
+ * failed read) clears the announcer without speaking, because "every
+ * required dimension now has a subject" would be false there (#442
+ * review). ``quiet`` paints without speaking at all.
+ */
+function paintDimensionNotice(sentences, { allClear = false, quiet = false } = {}) {
+    const notice = document.getElementById('dimension-notice');
+    if (!notice) return;
+    notice.replaceChildren(...sentences.map(text => {
+        const p = document.createElement('p');
+        p.textContent = text;
+        return p;
+    }));
+    notice.hidden = sentences.length === 0;
+
+    // Speak a change once, and only once the student has the form: the
+    // notice an entry opens with is part of the page, not news.
+    const announcer = document.getElementById('dimension-notice-announcer');
+    if (!announcer) return;
+    const spoken = sentences.join(' ');
+    if (spoken === dimensionNoticeLastSpoken) return;
+    const wasShowing = dimensionNoticeLastSpoken !== '';
+    dimensionNoticeLastSpoken = spoken;
+    if (EntryState.isLoading || quiet) {
+        announcer.textContent = '';
+        return;
+    }
+    if (spoken) {
+        announcer.textContent = spoken;
+    } else if (wasShowing && allClear) {
+        announcer.textContent = 'Every required dimension now has a subject.';
+    } else {
+        announcer.textContent = '';
+    }
+}
+
+/**
+ * Recompute the notice from the primary subjects on screen. Called whenever
+ * the primary chips are redrawn and once the exam's axes are known. A
+ * generation counter keeps a slow answer from painting over a newer one.
+ */
+async function refreshDimensionNotice() {
+    const generation = ++dimensionNoticeGeneration;
+    const quiet = dimensionNoticeArriving;
+    dimensionNoticeArriving = false;
+    const examContextId = EntryState.session?.exam_context_id;
+    if (!EntryState.examUsesDimensions || !examContextId) {
+        EntryState.dimensionCoverage = null;
+        paintDimensionNotice([], { quiet });
+        return;
+    }
+    const ids = (EntryState.formData.primarySubjects || []).map(s => s.id);
+    if (ids.length === 0) {
+        // A blank entry is missing every axis, and the form already marks
+        // Primary Subject(s) as required; listing the axes on an untouched
+        // form would be noise, not news. The notice starts with the first
+        // primary subject.
+        EntryState.dimensionCoverage = null;
+        paintDimensionNotice([], { quiet });
+        return;
+    }
+    try {
+        const report = await api.getEntryDimensionCoverage(examContextId, ids);
+        if (generation !== dimensionNoticeGeneration) return;
+        EntryState.dimensionCoverage = report || null;
+        const sentences = dimensionNoticeSentences(report);
+        paintDimensionNotice(sentences, {
+            quiet,
+            allClear: !!report && !!report.is_complete && sentences.length === 0,
+        });
+    } catch (error) {
+        if (generation !== dimensionNoticeGeneration) return;
+        // A failed read says nothing rather than something false.
+        console.warn('Could not check the entry against the exam\'s dimensions:', error);
+        EntryState.dimensionCoverage = null;
+        paintDimensionNotice([], { quiet });
+    }
+}
+
+// =========================================================================
+// Ranking the subject search by what the entry still needs (#1131)
+// =========================================================================
+//
+// On an exam with axes one large axis used to fill all ten rows: the list was
+// cut to ten straight from the fuzzy index, which knows nothing of axes, and
+// kept the subjects already on the entry. Owner 2026-11-26 (#1131): in the
+// PRIMARY box, axes with no primary subject yet come first, axes that have one
+// and take more come next, and a full axis (one primary subject, allow_multiple
+// off) is SUNK, never hidden; the Secondary box keeps the index's order. Both
+// boxes drop subjects already on the entry, and every row names its axis.
+
+/** How many candidates the index is asked for before ranking and cutting. */
+const SUBJECT_SEARCH_CANDIDATES = 50;
+/** How many rows the dropdown shows. */
+const SUBJECT_SEARCH_ROWS = 10;
+
+/**
+ * Pure ranking step, exposed for tests as window.WimiSubjectRanking.rank.
+ *
+ * results                     the index's results, best first
+ * options.excludeIds          subject ids already on the entry (either row)
+ * options.orderByNeed         true for the Primary box on an exam with axes
+ * options.primaryDimensionIds axis ids of the entry's primary subjects
+ * options.allowsMultiple      map of axis id -> allow_multiple
+ * options.limit               rows to keep
+ *
+ * Within a group the index's order is kept (a stable sort by group). A
+ * subject in no axis, or whose axis is unknown, ranks with the axes still
+ * needed: nothing about it says it is full.
+ */
+function rankSubjectResults(results, options = {}) {
+    const exclude = new Set((options.excludeIds || []).map(Number));
+    const limit = options.limit || SUBJECT_SEARCH_ROWS;
+    const kept = (results || []).filter(r => r && !exclude.has(Number(r.id)));
+    if (!options.orderByNeed) return kept.slice(0, limit);
+    const covered = new Set((options.primaryDimensionIds || [])
+        .filter(id => id != null).map(Number));
+    const allows = options.allowsMultiple || {};
+    const group = (r) => {
+        const dim = r.dimension_id;
+        if (dim == null || !covered.has(Number(dim))) return 0;
+        return allows[dim] ? 1 : 2;
+    };
+    return kept
+        .map((r, i) => [r, i])
+        .sort((a, b) => group(a[0]) - group(b[0]) || a[1] - b[1])
+        .map(pair => pair[0])
+        .slice(0, limit);
+}
+
+window.WimiSubjectRanking = { rank: rankSubjectResults };
+
+/** The axis of a subject id, from the form's full subject list. */
+function subjectDimensionFor(id) {
+    const s = (EntryState.subjects || []).find(x => Number(x.id) === Number(id));
+    return s
+        ? { dimension_id: s.dimension_id ?? null, dimension_name: s.dimension_name ?? null }
+        : { dimension_id: null, dimension_name: null };
+}
+
+/**
+ * Rank one box's results from the entry's chips as they are now, not from
+ * the asynchronous coverage report, which lags a pick by a bridge call.
+ * API-fallback rows carry no axis, so it is filled in from the full list.
+ */
+function rankSubjectResultsForBox(results, type) {
+    const fd = EntryState.formData;
+    const primary = fd.primarySubjects || [];
+    const withDims = (results || []).map(r => (r && r.dimension_id === undefined)
+        ? { ...r, ...subjectDimensionFor(r.id) } : r);
+    return rankSubjectResults(withDims, {
+        excludeIds: [...primary, ...(fd.secondarySubjects || [])].map(s => s.id),
+        orderByNeed: type === 'primary' && EntryState.examUsesDimensions,
+        primaryDimensionIds: primary.map(s => subjectDimensionFor(s.id).dimension_id),
+        allowsMultiple: EntryState.dimensionAllowsMultiple,
+        limit: SUBJECT_SEARCH_ROWS,
+    });
+}
+
+/**
+ * Close a field's open list once the field has scrolled under the sticky
+ * header (#1133).
+ *
+ * The subject lists, the error-type list and its palette sit at z-index 120
+ * so that they draw over the sticky header and footer (z-index 100) when
+ * they open near either one. The cost is that a list still open while the
+ * page scrolls travels up with its field and paints over the header. Each
+ * list hangs from a zero-height `.fact-dropdown-anchor` directly under its
+ * field, so the list's top is the anchor's top: while the anchor is below
+ * the header's bottom edge nothing can overlap the header, and once it is
+ * above, the field itself is out of sight and the list is closed.
+ *
+ * The lists also carry `overscroll-behavior: contain` (entry.css), so a
+ * wheel turn over a list that has reached its end no longer scrolls the
+ * page. This guard covers every other way the page moves: a wheel outside
+ * the list, the scrollbar, the keyboard.
+ */
+function initDropdownScrollGuard() {
+    const header = document.querySelector('.entry-header');
+    if (!header) return;
+    const closeCovered = () => {
+        const headerBottom = header.getBoundingClientRect().bottom;
+        document.querySelectorAll('.fact-dropdown-anchor').forEach((anchor) => {
+            if (anchor.getBoundingClientRect().top >= headerBottom) return;
+            anchor.querySelectorAll('.subject-dropdown.visible, .tag-dropdown.visible')
+                .forEach((list) => list.classList.remove('visible'));
+            anchor.querySelectorAll('.tag-palette:not([hidden])')
+                .forEach((palette) => { palette.hidden = true; });
+        });
+    };
+    // Capture, so a scroll of any scrolling ancestor is seen, not only the
+    // document's own; a list's own scroll moves no anchor and closes nothing.
+    window.addEventListener('scroll', closeCovered, { capture: true, passive: true });
 }
 
 function initSubjectSearch() {
@@ -437,8 +660,8 @@ function initSubjectSearchField(inputId, dropdownId, chipsId, type) {
         
         // Use fuzzy search if available, otherwise fall back to API
         if (typeof fuzzySearch !== 'undefined' && fuzzySearch.isReady()) {
-            const results = fuzzySearch.searchSubjects(query, 10);
-            renderSubjectDropdown(dropdown, results, type, query);
+            const results = fuzzySearch.searchSubjects(query, SUBJECT_SEARCH_CANDIDATES);
+            renderSubjectDropdown(dropdown, rankSubjectResultsForBox(results, type), type, query);
         } else {
             // Fallback to API search (debounced)
             searchSubjectsViaAPI(query, dropdown, type);
@@ -448,8 +671,9 @@ function initSubjectSearchField(inputId, dropdownId, chipsId, type) {
     // Debounced API fallback
     const searchSubjectsViaAPI = debounce(async (query, dropdown, type) => {
         try {
-            const results = await api.searchSubjects(EntryState.session.exam_context_id, query, 10);
-            renderSubjectDropdown(dropdown, results, type, query);
+            const results = await api.searchSubjects(
+                EntryState.session.exam_context_id, query, SUBJECT_SEARCH_CANDIDATES);
+            renderSubjectDropdown(dropdown, rankSubjectResultsForBox(results, type), type, query);
         } catch (error) {
             console.error('Error searching subjects:', error);
         }
@@ -647,6 +871,11 @@ function renderSubjectDropdown(dropdown, results, type, query = '') {
                     const aliasHtml = matchedAlias
                         ? `<span class="alias-match"><span class="alias-label">matched:</span> ${WimiEscape.html(matchedAlias)}</span>`
                         : '';
+                    // #1131: the row names its axis, so a student looking
+                    // for the second axis can tell the two apart.
+                    const dimensionHtml = subject.dimension_name
+                        ? `<span class="subject-option-dimension" data-testid="entry-form-subject-dimension">${WimiEscape.html(subject.dimension_name)}</span>`
+                        : '';
 
                     return `
                         <div class="subject-option ${isBestMatch ? 'best-match' : ''}"
@@ -662,7 +891,7 @@ function renderSubjectDropdown(dropdown, results, type, query = '') {
                             ${isBestMatch ? '<span class="best-match-icon" title="Best match">🎯</span>' : ''}
                             <div class="subject-option-content">
                                 <div class="subject-option-name">${highlightFn(subject.name)}</div>
-                                <div class="subject-option-path"><span class="subject-option-path-text">${WimiEscape.html(subject.path)}</span>${aliasHtml}</div>
+                                <div class="subject-option-path"><span class="subject-option-path-text">${WimiEscape.html(subject.path)}</span>${aliasHtml}${dimensionHtml}</div>
                             </div>
                         </div>
                     `;
@@ -722,6 +951,7 @@ function selectSubject(id, name, path, type) {
 
     // Add to state
     subjects.push({ id, name, path });
+    assistantFieldEdited(type === 'primary' ? 'primary_subject_ids' : 'secondary_subject_ids');
 
     // Render chip
     renderSubjectChips(chipsId, subjects, type);
@@ -766,6 +996,7 @@ function addSubjectChip(type, subject) {
         name: subject.name,
         path: subject.path || subject.name
     });
+    assistantFieldEdited(type === 'primary' ? 'primary_subject_ids' : 'secondary_subject_ids');
 
     // Render chip
     renderSubjectChips(chipsId, subjects, type);
@@ -925,6 +1156,7 @@ function removeSubject(id, type) {
     const index = subjects.findIndex(s => s.id === id);
     if (index > -1) {
         subjects.splice(index, 1);
+        assistantFieldEdited(type === 'primary' ? 'primary_subject_ids' : 'secondary_subject_ids');
     }
 
     // Tag context pill housekeeping (§7.3): when a primary subject
@@ -1220,13 +1452,17 @@ function _attachBuildMediaRow(media) {
         const img = document.createElement('img');
         img.className = 'attach-existing-thumb';
         img.src = thumbUrl;
-        img.alt = media.user_filename || media.original_filename || 'image';
+        // #1031: the caption is the alt text, else the file name.
+        img.alt = WimiMediaCaption.altText(media, 'image');
         img.loading = 'lazy';
         row.appendChild(img);
     } else {
         const placeholder = document.createElement('div');
         placeholder.className = 'attach-existing-thumb-placeholder';
-        placeholder.setAttribute('aria-hidden', 'true');
+        // #1031: an image whose file is missing is still described by its
+        // caption (or name).
+        placeholder.setAttribute('role', 'img');
+        placeholder.setAttribute('aria-label', WimiMediaCaption.altText(media, 'image'));
         placeholder.textContent = '🖼';
         row.appendChild(placeholder);
     }
@@ -1240,6 +1476,14 @@ function _attachBuildMediaRow(media) {
     label.textContent = name;
     label.title = name;
     body.appendChild(label);
+
+    // #1031: the image's caption, as text, under its name.
+    const captionLine = WimiMediaCaption.captionElement(media, {
+        tag: 'div',
+        className: 'attach-existing-caption',
+        testid: `attach-existing-item-media-${id}-caption`,
+    });
+    if (captionLine) body.appendChild(captionLine);
 
     const meta = document.createElement('div');
     meta.className = 'attach-existing-meta';
@@ -1458,6 +1702,8 @@ function renderSubjectChips(containerId, subjects, type) {
         subjects.forEach(subject => {
             mountTagContextPill(subject.id);
         });
+        // The notice follows the primary chips (#442).
+        refreshDimensionNotice();
     }
 }
 
@@ -2534,6 +2780,7 @@ async function createTagInline(tagName) {
         }
 
         // Add the tag to the current selection
+        assistantFieldEdited('tag_ids');
         EntryState.formData.tags.push({
             id: newTag.id,
             name: tagName,
@@ -2578,6 +2825,7 @@ function selectTagFromDropdown(id, name, color) {
     } else {
         // Add the tag
         EntryState.formData.tags.push({ id, name, color, description: getTagDescriptionById(id) });
+        assistantFieldEdited('tag_ids');
         renderTagHierarchy();
         renderTagChips();
         markDirty();
@@ -2659,6 +2907,7 @@ function toggleTag(id, name, color) {
         EntryState.formData.tags.push({ id, name, color, description: getTagDescriptionById(id) });
     }
     
+    assistantFieldEdited('tag_ids');
     renderTagHierarchy();
     renderTagChips();
     markDirty();
@@ -2683,6 +2932,7 @@ function removeTag(id) {
     const index = EntryState.formData.tags.findIndex(t => t.id === id);
     if (index > -1) {
         EntryState.formData.tags.splice(index, 1);
+        assistantFieldEdited('tag_ids');
     }
 
     renderTagHierarchy();
@@ -2763,6 +3013,12 @@ function closeManageTagsModal() {
  */
 function manageTagActions(node, isGroup) {
     const actions = manageEl('span', 'manage-tag-actions');
+    // #1142: rename a type or a group. One library row, so the new name
+    // shows on every exam and entry; the editor says how many first.
+    const rename = manageButton('btn btn-sm btn-ghost manage-tag-rename', 'Rename',
+                                `manage-tag-rename-${node.id}`, 'rename', node.id);
+    rename.setAttribute('aria-label', `Rename "${node.name}"`);
+    actions.appendChild(rename);
     actions.appendChild(manageButton(
         'btn btn-sm btn-ghost manage-tag-remove', 'Remove from this exam',
         `manage-tag-remove-${node.id}`, 'remove', node.id));
@@ -2853,6 +3109,51 @@ function renderManageTagsModal() {
         groupEl.appendChild(rows);
         container.appendChild(groupEl);
     }
+    drawManageTagMarks();
+}
+
+/**
+ * The assistant's bubbles in Manage error types (#1117 Wave 4): one under
+ * each type or group an assistant made or listed on this exam, until the
+ * student edits it here. Read every time the list is drawn.
+ */
+async function drawManageTagMarks() {
+    const container = document.getElementById('manage-tags-list');
+    if (!container || typeof AssistantMark === 'undefined') return;
+    const ids = [];
+    for (const group of (EntryState.tagHierarchy || [])) {
+        ids.push(group.id);
+        for (const tag of (group.children || [])) ids.push(tag.id);
+    }
+    const token = (EntryState.manageTagMarksToken = (EntryState.manageTagMarksToken || 0) + 1);
+    const marks = await AssistantMark.fetchMarks('error_type', ids);
+    if (token !== EntryState.manageTagMarksToken) return;
+    AssistantMark.unmountAll(container, 'manage-tag-mark-');
+    AssistantMark.byTarget(marks).forEach((list, tagId) => {
+        const mark = AssistantMark.newest(list);
+        const usage = container.querySelector(`[data-testid="manage-tag-usage-${tagId}"]`);
+        const anchor = usage && (usage.closest('.manage-tag-row-main') || usage.closest('.manage-tag-group-header'));
+        if (!mark || !anchor) return;
+        const found = findTagNodeById(tagId);
+        AssistantMark.mount(anchor, mark, {
+            key: `manage-tag-mark-${tagId}`,
+            where: 'after',
+            fieldLabel: found ? `"${found.node.name}"` : 'this error type',
+            confirm: AssistantMark.confirmFor(mark),
+            onUndone: async () => {
+                Toast.success('Undone', 'The assistant\'s change was undone.');
+                await refreshAfterTagChange();
+            },
+            onRefused: (message) => Toast.warning('Not undone', message)
+        });
+    });
+}
+
+/** The student changed error type `tagId` here: its bubble goes. */
+async function manageTagEdited(tagId) {
+    if (typeof AssistantMark === 'undefined') return;
+    AssistantMark.unmount(`manage-tag-mark-${tagId}`);
+    await AssistantMark.edited('error_type', tagId, null);
 }
 
 /**
@@ -2928,6 +3229,7 @@ function onManageTagsClick(event) {
         case 'delete': confirmDeleteTag(tagId); break;
         case 'save': saveTagDefinition(tagId); break;
         case 'add': addTagFromOtherExam(tagId); break;
+        case 'rename': openTagRename(tagId, button); break;
     }
 }
 
@@ -2936,6 +3238,17 @@ function initManageTagsModal() {
     if (modal && !modal.dataset.manageWired) {
         modal.dataset.manageWired = '1';
         modal.addEventListener('click', onManageTagsClick);
+        // #1117 Wave 4: an assistant made or listed an error type while the
+        // modal is open. Redraw it, unless a definition is being typed.
+        if (typeof AssistantMark !== 'undefined') {
+            AssistantMark.onApplied(['error_type'], () => {
+                if (!modal.classList.contains('active')) return;
+                const typing = Array.from(modal.querySelectorAll('.manage-tag-save'))
+                    .some(btn => !btn.hidden);
+                if (typing) return;
+                refreshAfterTagChange().catch(err => console.warn('Could not redraw the error types:', err));
+            });
+        }
     }
 }
 
@@ -2964,6 +3277,7 @@ async function saveTagDefinition(tagId) {
     try {
         const result = await api.updateTagDescription(tagId, value);
         const newDescription = (result && result.description) || '';
+        await manageTagEdited(tagId);
 
         // Update the in-memory hierarchy node
         const found = findTagNodeById(tagId);
@@ -3000,6 +3314,120 @@ async function saveTagDefinition(tagId) {
     } finally {
         if (saveBtn) saveBtn.disabled = false;
     }
+}
+
+// =========================================================================
+// Renaming a type or a group (#1142)
+// =========================================================================
+
+/** The most characters a name may have; the domain refuses past it too. */
+const TAG_NAME_MAX = 60;
+
+/**
+ * Turn a type's or a group's name into a text box, in place. Enter or Save
+ * renames; Escape or Cancel puts the name back. A line under the box says
+ * where the new name will show (every exam that lists it, every entry that
+ * carries it), read before anything changes, and a refusal (a blank name,
+ * a name already taken in the same place) is said there too.
+ */
+function openTagRename(tagId, button) {
+    const found = findTagNodeById(tagId);
+    const holder = button.closest('.manage-tag-row-main, .manage-tag-group-header');
+    if (!found || !holder || holder.querySelector('.manage-tag-rename-form')) return;
+    const isGroup = holder.classList.contains('manage-tag-group-header');
+    const nameEl = holder.querySelector(isGroup ? '.manage-tag-group-name' : '.manage-tag-name');
+    const actions = holder.querySelector('.manage-tag-actions');
+    const usage = holder.querySelector('.manage-tag-usage');
+    const oldName = found.node.name;
+
+    const form = manageEl('div', 'manage-tag-rename-form');
+    form.setAttribute('role', 'group');
+    form.setAttribute('aria-label', `Rename "${oldName}"`);
+    const input = manageEl('input', 'manage-tag-rename-input');
+    input.type = 'text';
+    input.value = oldName;
+    input.maxLength = TAG_NAME_MAX;
+    input.setAttribute('aria-label', isGroup ? 'Group name' : 'Error type name');
+    input.setAttribute('data-testid', `manage-tag-rename-input-${tagId}`);
+    const save = manageEl('button', 'btn btn-sm btn-primary manage-tag-rename-save', 'Save name');
+    save.type = 'button';
+    save.setAttribute('data-testid', `manage-tag-rename-save-${tagId}`);
+    const cancel = manageEl('button', 'btn btn-sm btn-ghost manage-tag-rename-cancel', 'Cancel');
+    cancel.type = 'button';
+    cancel.setAttribute('data-testid', `manage-tag-rename-cancel-${tagId}`);
+    const note = manageEl('p', 'manage-tag-rename-note');
+    note.id = `manage-tag-rename-note-${tagId}`;
+    note.setAttribute('data-testid', `manage-tag-rename-note-${tagId}`);
+    note.setAttribute('aria-live', 'polite');
+    input.setAttribute('aria-describedby', note.id);
+    form.append(input, save, cancel, note);
+
+    nameEl.hidden = true;
+    if (actions) actions.hidden = true;
+    if (usage) usage.hidden = true;
+    nameEl.after(form);
+    input.focus();
+    input.select();
+
+    const close = (focusRename) => {
+        form.remove();
+        nameEl.hidden = false;
+        if (actions) actions.hidden = false;
+        if (usage) usage.hidden = false;
+        if (focusRename) holder.querySelector('.manage-tag-rename')?.focus();
+    };
+
+    let impact = '';
+    api.getTagRenameImpact(tagId).then((r) => {
+        const exams = (r && r.exam_count) || 0;
+        const entries = (r && r.entry_count) || 0;
+        impact = `The new name shows on ${exams} ${exams === 1 ? 'exam' : 'exams'}`
+            + ` and ${manageUsageLabel(entries)}`
+            + (isGroup ? ' with a type in this group.' : '.');
+        if (!note.classList.contains('is-error')) note.textContent = impact;
+    }).catch(() => {});
+
+    const submit = async () => {
+        const name = input.value.trim();
+        if (name === oldName) { close(true); return; }
+        save.disabled = true;
+        try {
+            const result = await api.renameTag(tagId, name);
+            const newName = (result && result.name) || name;
+            await manageTagEdited(tagId);
+            let chipsChanged = false;
+            (EntryState.formData.tags || []).forEach((t) => {
+                if (t.id === tagId) { t.name = newName; chipsChanged = true; }
+            });
+            await refreshAfterTagChange();
+            if (chipsChanged) renderTagChips();
+            Toast.success('Renamed', `"${oldName}" is now "${newName}".`);
+            document.querySelector(`[data-testid="manage-tag-rename-${tagId}"]`)?.focus();
+        } catch (error) {
+            note.classList.add('is-error');
+            note.textContent = (error && error.message) || 'WIMI could not rename it.';
+            save.disabled = false;
+            input.focus();
+        }
+    };
+
+    save.addEventListener('click', submit);
+    cancel.addEventListener('click', () => close(true));
+    input.addEventListener('input', () => {
+        if (note.classList.contains('is-error')) {
+            note.classList.remove('is-error');
+            note.textContent = impact;
+        }
+    });
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); submit(); }
+        else if (e.key === 'Escape') {
+            // The modal closes on Escape; here it only cancels the rename.
+            e.preventDefault();
+            e.stopPropagation();
+            close(true);
+        }
+    });
 }
 
 /**
@@ -3157,6 +3585,7 @@ async function executeDeleteTag() {
 async function addTagFromOtherExam(tagId) {
     try {
         const result = await api.addTagToExam(currentTagExamName(), tagId);
+        await manageTagEdited(tagId);
         Toast.success('Error Type Added',
             `"${(result && result.name) || 'Error type'}" is now offered on this exam`);
     } catch (error) {
@@ -3222,6 +3651,10 @@ function collectFormData() {
     EntryState.formData.notes = '';
     EntryState.formData.notes_json = null;
 
+    // #831 Wave 2: right or wrong comes from the Result radio, and only in a
+    // new session; an older one records only mistakes.
+    EntryState.formData.isCorrect = isCorrectResult();
+
     return EntryState.formData;
 }
 
@@ -3244,12 +3677,19 @@ function validateForm() {
     const hasUnassignedImages = EntryState.mediaUpload?.hasUnassignedMedia() || false;
     const allImagesHaveSubjects = !hasUnassignedImages;
 
-    const isComplete = hasUserAnswer && hasCorrectAnswer && hasPrimarySubject && hasReflection && hasExplanation && allImagesHaveSubjects;
-    
-    // Determine if this is the last entry
+    // #831 Wave 2: a correct answer is complete once it has a subject (the
+    // owner's rule, and missing_required_fields' on the backend); the five
+    // mistake fields are optional for it.
+    const isComplete = data.isCorrect
+        ? hasPrimarySubject && allImagesHaveSubjects
+        : hasUserAnswer && hasCorrectAnswer && hasPrimarySubject && hasReflection && hasExplanation && allImagesHaveSubjects;
+
+    // Determine if this is the last entry. A new session has none: its open
+    // slot is always there, so Save & Next always moves on.
     const totalEntries = getEntrySlotCount();
     const currentIndex = EntryState.currentEntryIndex;
-    const isLastEntry = totalEntries > 0 && currentIndex >= totalEntries - 1;
+    const isLastEntry = !isLoggedSession()
+        && totalEntries > 0 && currentIndex >= totalEntries - 1;
     
     // Update save button state
     const saveBtn = document.getElementById('btn-save-next');
@@ -3272,16 +3712,28 @@ function validateForm() {
         }
     }
     
-    // Update draft indicator
-    const draftIndicator = document.getElementById('draft-indicator');
-    if (draftIndicator) {
-        draftIndicator.classList.toggle('hidden', isComplete);
-    }
+    EntryState.formComplete = isComplete;
+    updateDraftIndicator();
     
     // Update section indicators
     updateSectionIndicators();
-    
+
+    updateGotItRightButton();
+
     return isComplete;
+}
+
+/**
+ * The footer's Draft badge. Shown only for an entry that exists or is being
+ * written (2026-11-27): an untouched empty slot has nothing saved, so it is
+ * not a draft, and the badge there sent a student hunting for a draft that was
+ * really entry 39.
+ */
+function updateDraftIndicator() {
+    const draftIndicator = document.getElementById('draft-indicator');
+    if (!draftIndicator) return;
+    const started = !!(EntryState.currentEntry && EntryState.currentEntry.id) || EntryState.isDirty;
+    draftIndicator.classList.toggle('hidden', !!EntryState.formComplete || !started);
 }
 
 /**
@@ -3318,6 +3770,17 @@ function markFieldState(elementId, hasContent) {
 function updateSectionIndicators() {
     const data = EntryState.formData;
 
+    if (data.isCorrect) {
+        // #831 Wave 2: only the subject is required of a correct answer, so
+        // only the subject row is marked; the others are left unmarked.
+        markFieldState('primary-subjects-chips', data.primarySubjects.length > 0);
+        for (const id of ['user-answer', 'correct-answer', 'reflection-editor', 'explanation-editor']) {
+            const row = document.getElementById(id)?.closest('.fact-line, .fact-row, .write-block, .form-group');
+            if (row) row.classList.remove('field-has-content', 'field-has-error');
+        }
+        return;
+    }
+
     markFieldState('user-answer', Boolean(data.userAnswer));
     markFieldState('correct-answer', Boolean(data.correctAnswer));
     markFieldState('primary-subjects-chips', data.primarySubjects.length > 0);
@@ -3345,6 +3808,7 @@ function markDirty() {
     // edit sites already go through, so a new one cannot forget.
     EntryState.editGeneration += 1;
     updateAutoSaveIndicator('unsaved');
+    updateDraftIndicator();
     // Only start pointing at empty required fields once the student has
     // actually touched the entry. Flagging them on a blank new entry
     // would mark every required field the moment the page loads.
@@ -3366,22 +3830,35 @@ function markClean() {
 function updateAutoSaveIndicator(state) {
     const indicator = document.getElementById('auto-save-indicator');
     if (!indicator) return;
-    
+
     indicator.classList.remove('saving', 'saved');
-    
+
+    let text;
     switch (state) {
         case 'saving':
             indicator.classList.add('saving');
-            indicator.querySelector('.auto-save-text').textContent = 'Saving...';
+            text = 'Saving...';
             break;
-        case 'saved':
+        case 'saved': {
             indicator.classList.add('saved');
             const time = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-            indicator.querySelector('.auto-save-text').textContent = `Saved at ${time}`;
+            text = `Saved at ${time}`;
             break;
+        }
         default:
-            indicator.querySelector('.auto-save-text').textContent = 'Unsaved changes';
+            text = 'Unsaved changes';
     }
+    // The indicator is a polite live region (#1029): in the compact header
+    // its words are not painted, so a change to them is how a reader learns
+    // the status. markDirty() calls this on every keystroke, so the text is
+    // written only when it differs -- rewriting the same words would be
+    // spoken again. The title and the More menu's line are the same words
+    // for a pointer and for sight.
+    const textEl = indicator.querySelector('.auto-save-text');
+    if (textEl && textEl.textContent !== text) textEl.textContent = text;
+    indicator.title = text;
+    const menuLine = document.getElementById('entry-more-status');
+    if (menuLine && menuLine.textContent !== text) menuLine.textContent = text;
 }
 
 function startAutoSave() {
@@ -3390,6 +3867,9 @@ function startAutoSave() {
     }
     
     EntryState.autoSaveTimer = setInterval(async () => {
+        // An entry the assistant made autosaves like the student's own
+        // typing (#1117 decision 5); only the student's Save finishes its
+        // review, so a form left unsaved stays a draft.
         if (EntryState.isDirty && !EntryState.isLoading && !EntryState.isNavigating) {
             await saveEntryAsDraft(true);
         }
@@ -3438,7 +3918,44 @@ function stopAutoSave() {
  * text, and until it does every surface that reads `isDirty` tells the truth.
  * On a path with no next tick -- navigating away -- see `saveBeforeLeaving`.
  */
-async function saveEntryAsDraft(silent = false) {
+async function saveEntryAsDraft(silent = false, { studentSave = false } = {}) {
+    // #831 Wave 2: one save at a time. Before this guard an autosave tick and
+    // a Save & Next that both started with currentEntry === null both called
+    // createQuestionEntry, and the session gained a duplicate. Waiting here,
+    // BEFORE anything reads currentEntry, means the second save sees the
+    // entry the first one made and updates it.
+    let waited = false;
+    while (EntryState.saveInFlight) {
+        waited = true;
+        try { await EntryState.saveInFlight; } catch (e) { /* reported by its own caller */ }
+    }
+    // A silent save that WAITED and finds nothing left to write stops: the
+    // save it waited for wrote the form, which may since have moved to a new
+    // slot, and saving that clean, empty form would create an entry nobody
+    // asked for. Only after a wait. The student's own Save still finishes
+    // the review of an assistant's entry the save it waited for wrote
+    // (#1117 Wave 3), because that entry is the one on screen.
+    if (waited && silent && !EntryState.isDirty) {
+        if (studentSave) await finishAssistantReviewOfCurrentEntry();
+        return null;
+    }
+    const run = saveEntryAsDraftNow(silent, studentSave);
+    EntryState.saveInFlight = run;
+    try {
+        return await run;
+    } finally {
+        if (EntryState.saveInFlight === run) EntryState.saveInFlight = null;
+    }
+}
+
+/**
+ * `studentSave` is true for the student's own press -- Save & Next, Save as
+ * Draft, Got it right -- and false for the autosave and the save on leaving.
+ * Only a student save finishes the review of an entry an assistant made
+ * (#1117 decision 4): an autosave writes their typing and leaves the entry a
+ * draft to go through (decision 5).
+ */
+async function saveEntryAsDraftNow(silent, studentSave = false) {
     const data = collectFormData();
     // Snapshot the form and the edit counter in the same synchronous block.
     // Anything the student types from here on is not in `data`.
@@ -3465,7 +3982,10 @@ async function saveEntryAsDraft(silent = false) {
             notes_json: data.notes_json || null,
             primary_subject_ids: data.primarySubjects.map(s => s.id),
             secondary_subject_ids: data.secondarySubjects.map(s => s.id),
-            tag_ids: data.tags.map(t => t.id)
+            tag_ids: data.tags.map(t => t.id),
+            // #831 Wave 2. Sent only in a new session, where the Result
+            // control exists; is_draft stays derived by the backend (#462).
+            ...(isLoggedSession() ? { is_correct: !!data.isCorrect } : {})
         };
         
         let result;
@@ -3494,6 +4014,9 @@ async function saveEntryAsDraft(silent = false) {
             // Runs after primary_subject_ids land via the create/update
             // call above so the entry_subject_mappings rows exist.
             await syncTagContextChoices(entryId);
+            // #1117 Wave 3: the student's own Save of an entry the
+            // assistant made ends its review. Never an autosave.
+            if (studentSave) await finishAssistantReviewOfCurrentEntry();
         }
 
         if (EntryState.editGeneration === savedGeneration) {
@@ -3516,7 +4039,11 @@ async function saveEntryAsDraft(silent = false) {
         // Reload entries to update navigation
         await loadSessionEntries();
         renderEntryNavigation(false);
-        
+        // A saved change to a field the assistant filled means its Undo can
+        // no longer work (the store compares the entry with what the
+        // assistant left); re-read the marks so no bubble offers it (#174).
+        if (EntryState.assistantMarks.length) refreshAssistantMarks();
+
         return result;
     } catch (error) {
         console.error('Error saving draft:', error);
@@ -3553,10 +4080,19 @@ async function saveEntryAndNext() {
     }
     
     try {
-        await saveEntryAsDraft(true);
-        
+        await saveEntryAsDraft(true, { studentSave: true });
+
         // Reload session to get updated completion status
         await loadSessionEntries();
+
+        if (isLoggedSession()) {
+            // #831 Wave 2: a new session never completes here. Its open slot
+            // is always there, so this always moves on; Finish session is
+            // the only way it completes.
+            Toast.success('Entry Saved', 'Moving to next entry...');
+            await navigateToNextEntry();
+            return;
+        }
         
         // Count completed entries (non-draft entries)
         const completedCount = EntryState.entries.filter(e => !e.is_draft).length;
@@ -3639,6 +4175,11 @@ async function loadSessionEntries() {
  * rather than the array length or a stray high slot becomes unreachable.
  */
 function getEntrySlotCount() {
+    if (isLoggedSession()) {
+        // #831 Wave 2: every logged entry, plus the open slot after them,
+        // which is always there. No declared count to reach.
+        return (EntryState.entries || []).length + 1;
+    }
     const declared = EntryState.session?.total_incorrect || 0;
     const highestOrder = (EntryState.entries || []).reduce(
         (max, e) => Math.max(max, e.entry_order || 0), 0);
@@ -3660,21 +4201,25 @@ function renderEntryNavigation(shouldScroll = true) {
     
     // Update counter
     if (counter) {
-        counter.textContent = `Entry ${currentIndex + 1} of ${totalEntries}`;
+        if (isLoggedSession()) {
+            renderLoggedCounter(counter, currentIndex);
+        } else {
+            counter.textContent = `Entry ${currentIndex + 1} of ${totalEntries}`;
+        }
     }
-    
+
     // Update navigation buttons
     if (prevBtn) {
         prevBtn.disabled = currentIndex <= 0;
     }
     if (nextBtn) {
-        nextBtn.disabled = isLastEntry;
+        nextBtn.disabled = isLoggedSession() ? currentIndex >= totalEntries - 1 : isLastEntry;
     }
     
     // Update Save & Next button text for last entry (only if button is enabled)
     // Note: validateForm() handles the disabled state and text when form is invalid
     if (saveNextBtn && !saveNextBtn.disabled) {
-        if (isLastEntry) {
+        if (isLastEntry && !isLoggedSession()) {
             saveNextBtn.textContent = 'Complete Review ✓';
             saveNextBtn.classList.add('btn-complete');
         } else {
@@ -3687,14 +4232,21 @@ function renderEntryNavigation(shouldScroll = true) {
     let dots = [];
 
     for (let i = 0; i < totalEntries; i++) {
-        const entry = EntryState.entries.find(e => e.entry_order === i + 1);
+        const entry = entryAtSlot(i);
         let dotClass = 'entry-dot';
 
         if (i === currentIndex) {
             dotClass += ' current';
         } else if (entry) {
-            dotClass += entry.is_draft ? ' draft' : ' complete';
+            // #831 Wave 2: a correct answer is a ring with a check, so the
+            // state is not told by colour alone. Filled green stays a
+            // finished mistake and amber a draft.
+            dotClass += entry.is_correct ? ' correct' : (entry.is_draft ? ' draft' : ' complete');
+            // A correct draft (no primary subject) keeps its check and turns
+            // amber, so it no longer looks finished (2026-11-27).
+            if (entry.is_correct && entry.is_draft) dotClass += ' draft';
         }
+        if (i === currentIndex && entry && entry.is_correct) dotClass += ' correct';
 
         // #304/#306: a real <button>, not a <div onclick>. The div was
         // unreachable by keyboard (31 of 31 dots on the audited session) and
@@ -3703,18 +4255,33 @@ function renderEntryNavigation(shouldScroll = true) {
         // <span> keeping the `entry-dot` class, so neither the look nor the
         // existing `.entry-dot.current` lookups change.
         const isCurrent = i === currentIndex;
+        // #1030: one Tab stop. The current dot is the row's stop and the
+        // arrow keys move between the rest (handleEntryDotsKey).
         dots.push(
             `<button type="button" class="entry-dot-btn" data-index="${i}"`
             + ` data-testid="entry-form-nav-dot-${i}"`
             + ` onclick="navigateToEntry(${i})"`
+            + ` tabindex="${isCurrent ? 0 : -1}"`
             + (isCurrent ? ' aria-current="true"' : '')
-            + ` aria-label="Go to entry ${i + 1} of ${totalEntries}"`
+            + ` aria-label="Go to entry ${i + 1} of ${totalEntries}${entryDotState(entry)}"`
             + ` title="Entry ${i + 1}">`
             + `<span class="${dotClass}" aria-hidden="true"></span>`
             + `</button>`);
     }
 
+    // The rebuild below destroys the focused button. A student moving with
+    // the arrow keys (or who pressed a dot) must not be dropped to <body>,
+    // so the intent is read before and the current dot focused after.
+    const refocus = EntryState.refocusDotAfterRender
+        || dotsContainer.contains(document.activeElement);
+    EntryState.refocusDotAfterRender = false;
+
     dotsContainer.innerHTML = dots.join('');
+
+    if (refocus) {
+        const current = dotsContainer.querySelector('[aria-current="true"]');
+        if (current) current.focus({ preventScroll: true });
+    }
 
     // Scroll current dot into view if container is scrollable
     if (shouldScroll) {
@@ -3774,9 +4341,9 @@ async function navigateToEntry(index) {
 
         EntryState.currentEntryIndex = index;
 
-        // Check if entry exists at this index (entry_order is 1-indexed)
-        const targetOrder = index + 1;
-        const existingEntry = EntryState.entries.find(e => e.entry_order === targetOrder);
+        // The entry in this slot, if any (entryAtSlot: by entry_order in an
+        // older session, by position in a new one).
+        const existingEntry = entryAtSlot(index);
 
         if (existingEntry) {
             await loadExistingEntry(existingEntry.id);
@@ -3798,7 +4365,10 @@ async function navigateToEntry(index) {
  */
 function firstUnfinishedSlot(totalEntries) {
     for (let i = 0; i < totalEntries; i++) {
-        const entry = (EntryState.entries || []).find(e => e.entry_order === i + 1);
+        const entry = entryAtSlot(i);
+        // A new session's open slot is not unfinished work: it is where the
+        // next question goes (#831 Wave 2). Only its drafts are.
+        if (!entry && isLoggedSession()) continue;
         if (!entry || entry.is_draft) return i;
     }
     return -1;
@@ -3807,7 +4377,8 @@ function firstUnfinishedSlot(totalEntries) {
 function unfinishedSlotCount(totalEntries) {
     let n = 0;
     for (let i = 0; i < totalEntries; i++) {
-        const entry = (EntryState.entries || []).find(e => e.entry_order === i + 1);
+        const entry = entryAtSlot(i);
+        if (!entry && isLoggedSession()) continue;
         if (!entry || entry.is_draft) n += 1;
     }
     return n;
@@ -3853,6 +4424,9 @@ async function loadExistingEntry(entryId) {
         EntryState.currentEntry = entry;
 
         populateFormWithEntry(entry);
+        // The assistant's bubbles on this entry (#1117 Wave 3). Not awaited:
+        // the form is usable before they are drawn.
+        refreshAssistantMarks();
 
         // Reload media for this entry (MediaUpload component persists across navigations)
         if (EntryState.mediaUpload) {
@@ -3869,6 +4443,9 @@ function populateFormWithEntry(entry) {
         console.error('populateFormWithEntry called with null/undefined entry');
         return;
     }
+    // Another entry's bubbles are not this one's; loadExistingEntry() draws
+    // this entry's once it is on screen (#1117 Wave 3).
+    clearAssistantMarksFromForm();
     
     // Basic fields
     document.getElementById('question-id').value = entry.question_id || '';
@@ -3923,6 +4500,7 @@ function populateFormWithEntry(entry) {
         }
     });
 
+    dimensionNoticeArriving = true;
     renderSubjectChips('primary-subjects-chips', EntryState.formData.primarySubjects, 'primary');
     renderSubjectChips('secondary-subjects-chips', EntryState.formData.secondarySubjects, 'secondary');
     
@@ -3997,6 +4575,10 @@ function populateFormWithEntry(entry) {
     syncMediaUploadSubjects();
     syncNoteSubjects();
 
+    // #831 Wave 2: the entry's result, and the labels that go with it.
+    setResultChoice(!!entry.is_correct);
+    applyResultMode();
+
     // Update form state
     collectFormData();
     validateForm();
@@ -4005,6 +4587,7 @@ function populateFormWithEntry(entry) {
 }
 
 function resetFormForNewEntry() {
+    clearAssistantMarksFromForm();
     EntryState.currentEntry = null;
     // Last entry's suggestions are not this entry's. The module also
     // discards a result that lands for the wrong entry, but that only covers
@@ -4031,7 +4614,8 @@ function resetFormForNewEntry() {
         notes_json: null,
         media: [],
         notesList: [],
-        primaryParentChoices: {}
+        primaryParentChoices: {},
+        isCorrect: false
     };
     // Drop the per-subject sync ledger too; a fresh entry has no
     // previously-synced choices to deduplicate against.
@@ -4067,6 +4651,10 @@ function resetFormForNewEntry() {
     if (EntryState.mediaUpload) {
         EntryState.mediaUpload.clear();
     }
+
+    // #831 Wave 2: a new question starts as a mistake (owner, decision 8).
+    setResultChoice(false);
+    applyResultMode();
 
     validateForm();
 
@@ -4125,6 +4713,15 @@ function showUnsavedChangesModal() {
 // =========================================================================
 
 function showSessionComplete() {
+    if (isLoggedSession()) {
+        // #831 Wave 2: a new session's own count, right and wrong.
+        const message = document.getElementById('complete-message');
+        const { total, right, wrong } = loggedCounts();
+        if (message) {
+            message.textContent = `You logged ${total} question${total === 1 ? '' : 's'}: `
+                + `${right} right, ${wrong} wrong.`;
+        }
+    }
     const countEl = document.getElementById('complete-count');
     if (countEl) {
         countEl.textContent = EntryState.session?.total_incorrect || 0;
@@ -4155,7 +4752,8 @@ function showSessionComplete() {
         // last-entry branch) leave the session in a coherent state.
         // Only when nothing is unfinished (#714): the modal is reached from
         // a complete session, and this must not complete one that is not.
-        if (firstUnfinishedSlot(getEntrySlotCount()) === -1) {
+        // A new session was finished by Finish session already (#831).
+        if (!isLoggedSession() && firstUnfinishedSlot(getEntrySlotCount()) === -1) {
             try {
                 await api.updateReviewSession(EntryState.sessionId, {
                     session_status: 'completed',
@@ -4535,6 +5133,9 @@ function initRichTextEditors() {
                 markDirty();
                 validateForm();
             },
+            // TinyMCE's own input event: the student typing, never the
+            // load's setContent (#1117 decision 3).
+            onInput: () => assistantFieldEdited('explanation'),
             onReady: handleEditorReady
         });
         console.log('Explanation editor initialized');
@@ -4552,6 +5153,7 @@ function initRichTextEditors() {
                 markDirty();
                 validateForm();
             },
+            onInput: () => assistantFieldEdited('reflection'),
             onReady: handleEditorReady
         });
         console.log('Reflection editor initialized');
@@ -4608,13 +5210,19 @@ function initDictation() {
         exam_context_id: EntryState.session?.exam_context_id ?? null
     });
 
-    const applied = () => {
+    // A transcript the student dictated is their edit of that field.
+    const applied = (fieldKey) => {
         markDirty();
         validateForm();
+        if (fieldKey) assistantFieldEdited(fieldKey);
     };
 
+    // dictation.js writes every outcome to the field's own role="status"
+    // line just before it calls this, so the toast paints and stays silent
+    // (#417): announcing it too would speak each failure twice, and an error
+    // through the assertive region would cut the polite line off.
     const notify = (level, title, message) => {
-        if (Toast && typeof Toast[level] === 'function') Toast[level](title, message);
+        WimiToast.show({ type: level, title, message, announce: false });
     };
 
     EntryState.dictation = [
@@ -4628,7 +5236,7 @@ function initDictation() {
         return window.attachDictation({
             editor, mountEl, fieldKey, label,
             getContext: context,
-            onInserted: applied,
+            onInserted: () => applied(fieldKey),
             notify
         });
     }).filter(Boolean);
@@ -4670,10 +5278,11 @@ function initRelationProposals() {
             entry_id: EntryState.currentEntry?.id ?? null,
             has_explanation: hasExplanationText()
         }),
+        // Painted, never spoken (#417, owner 2026-11-11): the proposals'
+        // own status region (#397) announces every one of these outcomes,
+        // and announcing the toast as well would say each of them twice.
         notify: (level, title, message) => {
-            if (Toast && typeof Toast[level] === 'function') {
-                Toast[level](title, message);
-            }
+            WimiToast.show({ type: level, title, message, announce: false });
         }
     });
 }
@@ -4879,7 +5488,7 @@ function editNoteSubjects(tempId) {
  * through its `chooseSubjects` option rather than owning a copy, so the two
  * cannot drift.
  *
- * Tick boxes for the entry's own subjects, a search over every subject in the
+ * Checkboxes for the entry's own subjects, a search over every subject in the
  * exam underneath. Resolves to the chosen ids on Save and to `null` on Cancel
  * or a backdrop click, so a caller can tell "nothing chosen" from "chose
  * nothing".
@@ -5364,6 +5973,14 @@ function initMediaUpload() {
         onSubjectAssigned: () => {
             markDirty();
             validateForm();
+        },
+        // #1153 Wave 2: an image bubble's Undo took an assistant's image
+        // off the entry. Nothing of the form's changed, so it stays as clean
+        // or as dirty as it was.
+        onAssistantUndo: (result) => {
+            EntryState.formData.media = [...EntryState.mediaUpload.mediaItems];
+            validateForm();
+            Toast.success('Undone', (result && result.message) || 'The image was taken off the entry.');
         }
     });
 
@@ -5503,6 +6120,7 @@ async function initializeEntryPage() {
     }
     
     EntryState.sessionId = parseInt(sessionId);
+    initAssistantScreen();
     EntryState.editEntryId = editEntryId ? parseInt(editEntryId) : null;
     EntryState.isEditMode = isEditMode;
     
@@ -5550,7 +6168,7 @@ async function initializeEntryPage() {
             const targetEntry = EntryState.entries.find(e => e.id === EntryState.editEntryId);
             if (targetEntry) {
                 await loadExistingEntry(targetEntry.id);
-                EntryState.currentEntryIndex = targetEntry.entry_order - 1;
+                EntryState.currentEntryIndex = slotOfEntry(targetEntry);
             } else {
                 // Entry not in list, try loading directly
                 await loadExistingEntry(EntryState.editEntryId);
@@ -5562,10 +6180,15 @@ async function initializeEntryPage() {
             EntryState.currentEntryIndex = 0;
         } else {
             // Edit mode - find first incomplete or create new
-            const incompleteEntry = EntryState.entries.find(e => e.is_draft);
+            const incompleteEntry = entriesInSlotOrder().find(e => e.is_draft);
             if (incompleteEntry) {
                 await loadExistingEntry(incompleteEntry.id);
-                EntryState.currentEntryIndex = incompleteEntry.entry_order - 1;
+                EntryState.currentEntryIndex = slotOfEntry(incompleteEntry);
+            } else if (isLoggedSession()) {
+                // #831 Wave 2: a new session continues at its open slot, the
+                // next question, never at entry 1.
+                EntryState.currentEntryIndex = EntryState.entries.length;
+                resetFormForNewEntry();
             } else if (EntryState.entries.length < EntryState.session.total_incorrect) {
                 // Need to create new entry
                 EntryState.currentEntryIndex = EntryState.entries.length;
@@ -5591,6 +6214,9 @@ async function initializeEntryPage() {
 
         // Whether the exam has an axis, for Quick Add's parent rule (#856)
         await loadExamUsesDimensions();
+        // ...and for the missing-dimension notice, whose first paint had to
+        // wait for that answer (#442).
+        await refreshDimensionNotice();
 
         // Initialize tag fuzzy search index (Stage 4)
         if (typeof fuzzySearch !== 'undefined' && EntryState.tagHierarchy) {
@@ -5602,17 +6228,21 @@ async function initializeEntryPage() {
         initSubjectSearch();
         initQuickAddSubject();
         initTagSearch();
+        initDropdownScrollGuard();
         initCharacterCounts();
         initFormInputHandlers();
         initMediaUpload();
         initAddEntries();
+        initCorrectAnswers();
         initQuickNote();
+        initEntryKeyboardNavigation();
         await initSessionTimer();
         setupTimerHotkeys();
 
         // Set up event handlers
         document.getElementById('btn-back').addEventListener('click', handleBackButton);
-        document.getElementById('btn-save-draft').addEventListener('click', () => saveEntryAsDraft(false));
+        document.getElementById('btn-save-draft').addEventListener('click',
+            () => saveEntryAsDraft(false, { studentSave: true }));
         document.getElementById('btn-save-next').addEventListener('click', saveEntryAndNext);
         document.getElementById('btn-prev-entry').addEventListener('click', navigateToPrevEntry);
         document.getElementById('btn-next-entry').addEventListener('click', navigateToNextEntry);
@@ -5633,6 +6263,16 @@ async function initializeEntryPage() {
         EntryState.relationProposals?.loadTypes(
             EntryState.session?.exam_context_id ?? null);
 
+        // Take the assistant's one-use token off the address (a reload must
+        // not ask again). Nothing arrives with it since #1117 Wave 3: an
+        // assistant's entry is made at once and opened by entry id
+        // (open_entry_in_form), so the form loads it like any other entry.
+        if (typeof AiScreen !== 'undefined') await AiScreen.takeArrival();
+
+        // The assistant made a change somewhere: redraw this entry if it
+        // was one of them and the form holds nothing of the student's.
+        listenForAssistantChanges();
+
         // Initial validation
         validateForm();
         
@@ -5651,6 +6291,339 @@ async function initializeEntryPage() {
 }
 
 // =========================================================================
+// New sessions and correct answers (#831 Wave 2)
+// =========================================================================
+//
+// A NEW session (totals_source 'logged') logs every question, right or
+// wrong, and counts its totals from its entries. An OLDER one ('typed')
+// keeps the totals the student typed and stays mistake-only: no Result
+// control, no Got it right, and its slots are its typed number missed
+// (owner, 2026-11-17). Everything below branches on isLoggedSession() and
+// nothing else, so the two kinds cannot be told apart two different ways.
+
+/** Whether this form is on a new session, counted from its entries. */
+function isLoggedSession() {
+    return !!EntryState.session && EntryState.session.totals_source === 'logged';
+}
+
+/** The Result radio's answer: true only for Correct in a new session. */
+function isCorrectResult() {
+    if (!isLoggedSession()) return false;
+    return !!document.getElementById('entry-result-correct')?.checked;
+}
+
+/** Set the Result radio without a change event (loading is not an edit). */
+function setResultChoice(correct) {
+    const right = document.getElementById('entry-result-correct');
+    const wrong = document.getElementById('entry-result-incorrect');
+    if (right) right.checked = !!correct;
+    if (wrong) wrong.checked = !correct;
+    EntryState.formData.isCorrect = isCorrectResult();
+}
+
+const MISTAKE_REFLECTION_LABEL = 'Why did you get this wrong?';
+const CORRECT_REFLECTION_LABEL = 'Anything worth noting? (optional)';
+const MISTAKE_TAG_PLACEHOLDER = 'Search why you got this wrong...';
+const CORRECT_TAG_PLACEHOLDER = 'Error types (optional)';
+
+/**
+ * Show the page for the kind of session and the entry's result. Nothing is
+ * hidden from a correct answer (decision 2: the same fields as a mistake);
+ * the five mistake fields simply stop being required, so their asterisks go
+ * and the reflection's question is asked as an optional one. Plain
+ * textContent, called from reset, populate and every Result change.
+ */
+function applyResultMode() {
+    const logged = isLoggedSession();
+    const correct = isCorrectResult();
+    const group = document.getElementById('entry-result');
+    if (group) group.hidden = !logged;
+    document.querySelectorAll('[data-mistake-only]').forEach(el => { el.hidden = correct; });
+    const reflection = document.getElementById('reflection-editor-label');
+    if (reflection) reflection.textContent = correct ? CORRECT_REFLECTION_LABEL : MISTAKE_REFLECTION_LABEL;
+    const tags = document.getElementById('tag-search');
+    if (tags) tags.placeholder = correct ? CORRECT_TAG_PLACEHOLDER : MISTAKE_TAG_PLACEHOLDER;
+    // A correct answer is never kept as a draft on purpose, so there is no
+    // Save as Draft for one; Save & Next does the same thing.
+    const draftBtn = document.getElementById('btn-save-draft');
+    if (draftBtn) draftBtn.hidden = correct;
+    document.getElementById('entry-form')?.classList.toggle('entry-form--correct', correct);
+    // A new session has no slot count to raise and completes only by Finish
+    // session; an older one keeps + Add Entries and completes itself.
+    const add = document.getElementById('btn-add-entries');
+    if (add) add.hidden = logged;
+    const finish = document.getElementById('btn-finish-session');
+    if (finish) finish.hidden = !logged;
+    updateGotItRightButton();
+}
+
+/** The session's entries in slot order (entry_order, never renumbered). */
+function entriesInSlotOrder() {
+    return [...(EntryState.entries || [])].sort(
+        (a, b) => (a.entry_order || 0) - (b.entry_order || 0));
+}
+
+/**
+ * The entry in slot `index`, or null. An older session keeps today's
+ * mapping, entry_order - 1, holes included. A new session has no declared
+ * slots, so its slots are its entries in order and a deleted entry leaves no
+ * hole in the dots; the open slot is index === entries.length.
+ */
+function entryAtSlot(index) {
+    if (isLoggedSession()) return entriesInSlotOrder()[index] || null;
+    return (EntryState.entries || []).find(e => e.entry_order === index + 1) || null;
+}
+
+/** The slot an entry sits in: the inverse of entryAtSlot(). */
+function slotOfEntry(entry) {
+    if (!entry) return 0;
+    if (isLoggedSession()) {
+        const i = entriesInSlotOrder().findIndex(e => e.id === entry.id);
+        return i >= 0 ? i : 0;
+    }
+    return (entry.entry_order || 1) - 1;
+}
+
+/** The state a dot's name carries, so it is not told by colour alone. */
+function entryDotState(entry) {
+    if (!entry) return ', not started';
+    if (entry.is_correct) return entry.is_draft ? ', correct, draft' : ', correct';
+    return entry.is_draft ? ', mistake, draft' : ', mistake';
+}
+
+/** A new session's counts, from its entries (never stored, #831). */
+function loggedCounts() {
+    const entries = EntryState.entries || [];
+    const right = entries.filter(e => e.is_correct).length;
+    return { total: entries.length, right, wrong: entries.length - right };
+}
+
+/**
+ * "Entry 13 · 9 right, 3 wrong". The full and short spans follow the
+ * draft notice's pattern, so the compact header stays one row: it paints
+ * "Entry 13" and a reader hears the whole line.
+ */
+function renderLoggedCounter(counter, currentIndex) {
+    const { right, wrong } = loggedCounts();
+    const position = `Entry ${currentIndex + 1}`;
+    const full = document.createElement('span');
+    full.className = 'counter-text-full';
+    full.textContent = `${position} · ${right} right, ${wrong} wrong`;
+    const short = document.createElement('span');
+    short.className = 'counter-text-short';
+    short.setAttribute('aria-hidden', 'true');
+    short.textContent = position;
+    counter.replaceChildren(full, short);
+}
+
+/**
+ * Why Got it right cannot be pressed now, or '' when it can. It saves what
+ * the form already holds, so it needs a primary subject and refuses a form
+ * that already holds a mistake's details: those belong to a mistake, and
+ * turning them into a correct answer silently would lose the decision.
+ */
+function gotItRightBlocker() {
+    const data = EntryState.formData;
+    if (!data.primarySubjects || data.primarySubjects.length === 0) {
+        return 'Choose a primary subject first.';
+    }
+    const hasText = (v) => typeof v === 'string' && v.trim().length > 0;
+    const reflection = EntryState.reflectionEditor
+        ? !EntryState.reflectionEditor.isEmpty() : hasText(data.reflection);
+    const explanation = EntryState.explanationEditor
+        ? !EntryState.explanationEditor.isEmpty() : hasText(data.explanation);
+    if (hasText(data.userAnswer) || hasText(data.correctAnswer) || reflection || explanation
+            || (data.tags || []).length > 0) {
+        return 'Has mistake details. Set Result to Correct instead.';
+    }
+    if (EntryState.mediaUpload?.hasUnassignedMedia()) {
+        return 'Assign subjects to images first.';
+    }
+    return '';
+}
+
+function updateGotItRightButton() {
+    const btn = document.getElementById('btn-got-it-right');
+    if (!btn) return;
+    // Hidden when Result already reads Correct: Save & Next does the same.
+    btn.hidden = !isLoggedSession() || isCorrectResult();
+    if (btn.hidden) return;
+    const reason = gotItRightBlocker();
+    if (reason) {
+        btn.setAttribute('aria-disabled', 'true');
+        btn.title = reason;
+    } else {
+        btn.removeAttribute('aria-disabled');
+        btn.title = 'Save this question as one you got right (Ctrl+Shift+G)';
+    }
+}
+
+/**
+ * Got it right: save the form as a correct answer and move to the open slot,
+ * ready for the next question. It updates the entry an autosave already made
+ * (pick a subject, wait 30 s, and an incorrect draft exists) and creates one
+ * otherwise; saveEntryAsDraft's in-flight guard is what makes a fast second
+ * press, or a press during an autosave, update rather than duplicate.
+ */
+async function pressGotItRight() {
+    if (!isLoggedSession() || !EntryState.isFormReady || EntryState.isNavigating) return;
+    if (window.ModalDialog && window.ModalDialog.openSurfaces().length > 0) return;
+    if (EntryState.gotItRightBusy || isCorrectResult()) return;
+    collectFormData();
+    const reason = gotItRightBlocker();
+    if (reason) {
+        Toast.info('Not saved as correct', reason);
+        return;
+    }
+    EntryState.gotItRightBusy = true;
+    try {
+        const names = EntryState.formData.primarySubjects.map(x => x.name).join(', ');
+        setResultChoice(true);
+        markDirty();
+        assistantFieldEdited('is_correct');
+        applyResultMode();
+        await saveEntryAsDraft(true, { studentSave: true });
+        await navigateToEntry(EntryState.entries.length);
+        document.getElementById('primary-subject-search')?.focus();
+        Toast.success('Saved as correct', names);
+    } catch (error) {
+        console.error('Got it right failed:', error);
+        // The form still holds the question; put Result back so the student
+        // sees the mistake form they had and can try again.
+        setResultChoice(false);
+        applyResultMode();
+        validateForm();
+        Toast.error('Not saved', error.message || 'Could not save the entry.');
+    } finally {
+        EntryState.gotItRightBusy = false;
+    }
+}
+
+/** Ctrl+Shift+G, nothing else held (#831, owner's choice of chord). */
+function isGotItRightChord(key, mods) {
+    return !!mods.ctrlKey && !!mods.shiftKey && !mods.altKey && !mods.metaKey
+        && typeof key === 'string' && key.toUpperCase() === 'G';
+}
+
+/** The chord, unless the student bound it to the timer, which keeps it. */
+function handleGotItRightChord(key, mods) {
+    if (!isGotItRightChord(key, mods)) return false;
+    if (!isLoggedSession()) return false;
+    if (EntryState.timerHotkeyCombos && EntryState.timerHotkeyCombos.has('Ctrl+Shift+G')) return false;
+    pressGotItRight();
+    return true;
+}
+
+/**
+ * Ask the all-wrong question. Resolves 'add', 'finish' or 'cancel'.
+ */
+function askAboutTheRest() {
+    return new Promise((resolve) => {
+        Modal.open('all-wrong-modal');
+        const buttons = {
+            add: document.getElementById('all-wrong-add'),
+            finish: document.getElementById('all-wrong-finish'),
+            cancel: document.getElementById('all-wrong-cancel')
+        };
+        const handlers = {};
+        const done = (answer) => {
+            for (const [k, b] of Object.entries(buttons)) b?.removeEventListener('click', handlers[k]);
+            Modal.close('all-wrong-modal');
+            resolve(answer);
+        };
+        for (const [k, b] of Object.entries(buttons)) {
+            handlers[k] = () => done(k);
+            b?.addEventListener('click', handlers[k]);
+        }
+        buttons.add?.focus();
+    });
+}
+
+/**
+ * Finish session (#831 Wave 2), the one way a new session completes.
+ * Refused while a draft remains, opening the first one, as #714 does for the
+ * older form's Complete Review. A session whose every logged question is a
+ * mistake is asked whether the rest were right before it is finished.
+ */
+async function finishSession() {
+    if (!isLoggedSession() || EntryState.isNavigating) return;
+    if (EntryState.isDirty && !await saveBeforeLeaving()) {
+        Toast.warning('Still Unsaved',
+            'A change arrived while saving. Try Finish session again in a moment.');
+        return;
+    }
+    await loadSessionEntries();
+    renderEntryNavigation(false);
+    // Nothing logged is nothing to finish (#831 Wave 2, owner), refused the
+    // way a draft is: a sentence, and the session stays as it is.
+    if ((EntryState.entries || []).length === 0) {
+        Toast.info('Nothing to finish yet',
+            'Nothing is logged in this session yet. Log a question, then finish it.');
+        return;
+    }
+    const drafts = entriesInSlotOrder().filter(e => e.is_draft);
+    if (drafts.length > 0) {
+        // Say which entry and what it lacks (2026-11-27): a bare count sent a
+        // student looking at the empty slot they were on, not at entry 39.
+        const first = drafts[0];
+        const slot = slotOfEntry(first);
+        const name = `Entry ${slot + 1}` + (first.question_id ? ` (${first.question_id})` : '');
+        const reason = window.WimiDraftReason ? WimiDraftReason.needs(first) : 'is still a draft';
+        const others = drafts.length - 1;
+        Toast.info(drafts.length === 1 ? 'One entry is still a draft'
+                       : `${drafts.length} entries are still drafts`,
+            `${name} ${reason}. Opening it`
+            + (others > 0 ? `; ${others} more after it.` : '.'));
+        await navigateToEntry(slot);
+        return;
+    }
+    const { total, right } = loggedCounts();
+    if (total > 0 && right === 0) {
+        const answer = await askAboutTheRest();
+        if (answer === 'cancel') return;
+        if (answer === 'add') {
+            await navigateToEntry(EntryState.entries.length);
+            document.getElementById('primary-subject-search')?.focus();
+            return;
+        }
+    }
+    try {
+        EntryState.session = await api.finishReviewSession(EntryState.sessionId);
+    } catch (error) {
+        Toast.error('Not finished', error.message || 'Could not finish the session.');
+        return;
+    }
+    EntryState.completionShown = true;
+    renderEntryNavigation(false);
+    showSessionComplete();
+}
+
+function initCorrectAnswers() {
+    applyResultMode();
+    for (const id of ['entry-result-incorrect', 'entry-result-correct']) {
+        document.getElementById(id)?.addEventListener('change', (e) => {
+            if (e.isTrusted) assistantFieldEdited('is_correct');
+            markDirty();
+            applyResultMode();
+            validateForm();
+        });
+    }
+    document.getElementById('btn-got-it-right')?.addEventListener('click', () => pressGotItRight());
+    document.getElementById('btn-finish-session')?.addEventListener('click', () => finishSession());
+    // From anywhere on the page, the fields included: the moment for it is
+    // just after picking the subject. Inside a TinyMCE editor the keydown
+    // never reaches this document, so rich_editor.js forwards Ctrl+Shift
+    // chords as wimi:editor-shortcut, as it does Ctrl+Shift+N.
+    document.addEventListener('keydown', (e) => {
+        if (handleGotItRightChord(e.key, e)) e.preventDefault();
+    });
+    document.addEventListener('wimi:editor-shortcut', (e) => {
+        const d = e.detail || {};
+        if (handleGotItRightChord(d.key, d)) e.preventDefault();
+    });
+}
+
+// =========================================================================
 // Add Entries Feature
 // =========================================================================
 
@@ -5660,7 +6633,10 @@ function toggleAddEntriesPopover() {
 
     if (popover.style.display === 'none') {
         // Position near the button
-        const btn = document.getElementById('btn-add-entries');
+        // In the compact header (#1029) the button is inside the closed More
+        // menu and has no box, so the popover sits under More instead.
+        const own = document.getElementById('btn-add-entries');
+        const btn = window.EntryMoreMenu ? EntryMoreMenu.visibleAnchorFor(own) : own;
         if (btn) {
             const rect = btn.getBoundingClientRect();
             popover.style.top = (rect.bottom + 4) + 'px';
@@ -5675,6 +6651,9 @@ function toggleAddEntriesPopover() {
 }
 
 async function confirmAddEntries() {
+    // A new session has no slot count to raise (#831 Wave 2); the button is
+    // hidden there, and this refuses anything that reaches it another way.
+    if (isLoggedSession()) return;
     const countInput = document.getElementById('add-entries-count');
     const count = parseInt(countInput?.value);
 
@@ -5747,12 +6726,25 @@ async function initQuestionBankButton() {
     btn.hidden = false;
     setLabel(!!(status && status.open));
 
+    // Name this session to the pane (#991): its buttons become this exam's
+    // banks, and opening it opens the session's bank. Every page load
+    // clears the pane's session, so this runs on each load of the form.
+    if (EntryState.sessionId) {
+        try {
+            await api.setBrowserPaneSession(EntryState.sessionId);
+        } catch (e) {
+            console.warn('Could not tell the question bank pane the session:', e);
+        }
+    }
+
     btn.addEventListener('click', async () => {
         btn.disabled = true;
         try {
             const isOpen = btn.textContent.startsWith('Hide');
-            // No url: the pane lands wherever the student's "when the
-            // pane opens" setting says, and keeps its page if it has one.
+            // No url: the first open in this session lands on the session's
+            // bank, or its exam's first bank (#991); after that, or with no
+            // bank to open, the pane keeps its page or follows the "when
+            // the pane opens" setting.
             const next = isOpen
                 ? await api.closeBrowserPane()
                 : await api.openBrowserPane();
@@ -5812,7 +6804,7 @@ function isQuickNoteChord(key, mods) {
  * here touches the entry: a free note is not part of it, so no markDirty()
  * and no formData write anywhere on this path.
  */
-function openQuickNote() {
+function openQuickNote(extra) {
     if (typeof QuickNote === 'undefined') return false;
     // Not while the form is still gated (#114) -- its button is inert too --
     // and never over a dialog that is already open.
@@ -5897,6 +6889,147 @@ function initQuickNote() {
     });
 }
 
+// =========================================================================
+// Moving between entries from the keyboard (#1030)
+// =========================================================================
+
+/**
+ * The entry a key in the dot row moves to, or null for a key the row does not
+ * use. Clamped at both ends: the row does not wrap, so End then Right stays
+ * on the last entry.
+ */
+function entryDotsTarget(key, current, total) {
+    if (total < 1) return null;
+    switch (key) {
+        case 'ArrowLeft': return Math.max(0, current - 1);
+        case 'ArrowRight': return Math.min(total - 1, current + 1);
+        case 'Home': return 0;
+        case 'End': return total - 1;
+        default: return null;
+    }
+}
+
+/** Is this keydown the step-between-entries chord? Alt+PageUp or Alt+PageDown, nothing else held. */
+function entryStepOf(key, mods) {
+    if (!mods.altKey || mods.ctrlKey || mods.metaKey || mods.shiftKey) return 0;
+    if (key === 'PageUp') return -1;
+    if (key === 'PageDown') return 1;
+    return 0;
+}
+
+/**
+ * Move to another entry through the same path a dot press takes, so the
+ * unsaved-changes question (#267) and everything after it are unchanged.
+ * Says nothing and does nothing when the target is where the form already
+ * is, while a move is already under way, before the form is released, or
+ * over an open dialog.
+ */
+async function goToEntryFromKeyboard(index, { refocusDots = false } = {}) {
+    if (!EntryState.isFormReady || EntryState.isNavigating) return false;
+    if (window.ModalDialog && window.ModalDialog.openSurfaces().length > 0) return false;
+    if (index === null || index === EntryState.currentEntryIndex) return false;
+    EntryState.refocusDotAfterRender = refocusDots;
+    try {
+        await navigateToEntry(index);
+    } finally {
+        EntryState.refocusDotAfterRender = false;
+    }
+    return true;
+}
+
+/** Left/Right/Home/End in the dot row select the entry, as pressing its dot does. */
+function handleEntryDotsKey(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const target = entryDotsTarget(e.key, EntryState.currentEntryIndex, getEntrySlotCount());
+    if (target === null) return;
+    e.preventDefault();
+    goToEntryFromKeyboard(target, { refocusDots: true });
+}
+
+/**
+ * Alt+PageUp / Alt+PageDown from anywhere on the page. Returns whether the
+ * chord was taken, so the editor's forwarded copy can cancel the original.
+ */
+function handleEntryStepChord(key, mods) {
+    const step = entryStepOf(key, mods);
+    if (!step) return false;
+    // A timer hotkey the student set on this very chord keeps it (Settings ->
+    // timer hotkeys). The student chose that binding; this one is a default.
+    const combo = (step < 0 ? 'Alt+PageUp' : 'Alt+PageDown');
+    if (EntryState.timerHotkeyCombos && EntryState.timerHotkeyCombos.has(combo)) return false;
+    const total = getEntrySlotCount();
+    const target = Math.min(total - 1, Math.max(0, EntryState.currentEntryIndex + step));
+    // At either end there is nowhere to go; the chord is still the page's,
+    // so the browser does not page-scroll instead.
+    goToEntryFromKeyboard(target);
+    return true;
+}
+
+/**
+ * Where a plain Left or Right already means something, so it must not change
+ * the entry: typing in a field (input, textarea, select, the rich editors'
+ * own documents never reach here), and a widget that uses the arrows itself
+ * (the Result radio group, the More menu, a listbox, the dot row's own
+ * toolbar, which has its handler above).
+ */
+const ARROW_KEY_OWNERS = '[role="radiogroup"], [role="radio"], [role="menu"], '
+    + '[role="menuitem"], [role="menubar"], [role="listbox"], [role="option"], '
+    + '[role="tablist"], [role="tab"], [role="toolbar"], [role="slider"], '
+    + '[role="spinbutton"], [role="combobox"], [role="grid"], [role="tree"], '
+    + '[role="treeitem"]';
+
+function arrowKeyBelongsToTarget(target) {
+    if (!target || target === document.body || target === document.documentElement) {
+        return false;
+    }
+    if (target.isContentEditable) return true;
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'IFRAME') {
+        return true;
+    }
+    return !!(target.closest && target.closest(ARROW_KEY_OWNERS));
+}
+
+/**
+ * Plain Left / Right anywhere on the page that is not a field (owner,
+ * 2026-11-27, widening #1030): the previous or the next entry, through the
+ * same path as a dot press, so unsaved changes still ask first. Up and Down
+ * keep scrolling the page. Clamped at both ends, like the chord.
+ */
+function handleEntryArrowKey(e) {
+    if (e.defaultPrevented) return false;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return false;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+    if (arrowKeyBelongsToTarget(e.target)) return false;
+    // A timer hotkey the student set on a bare arrow keeps it, as for the chord.
+    if (EntryState.timerHotkeyCombos && EntryState.timerHotkeyCombos.has(e.key)) return false;
+    const total = getEntrySlotCount();
+    const step = e.key === 'ArrowLeft' ? -1 : 1;
+    const target = Math.min(total - 1, Math.max(0, EntryState.currentEntryIndex + step));
+    goToEntryFromKeyboard(target);
+    return true;
+}
+
+function initEntryKeyboardNavigation() {
+    document.getElementById('entry-dots')?.addEventListener('keydown', handleEntryDotsKey);
+
+    document.addEventListener('keydown', (e) => {
+        if (handleEntryArrowKey(e)) e.preventDefault();
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (handleEntryStepChord(e.key, e)) e.preventDefault();
+    });
+
+    // A keydown inside a TinyMCE iframe never reaches this document;
+    // rich_editor.js forwards Alt+PageUp/PageDown as this event, as it does
+    // Ctrl+Shift+N, and preventDefault() here cancels the original press.
+    document.addEventListener('wimi:editor-shortcut', (e) => {
+        const d = e.detail || {};
+        if (handleEntryStepChord(d.key, d)) e.preventDefault();
+    });
+}
+
 function initAddEntries() {
     document.getElementById('btn-add-entries')?.addEventListener('click', toggleAddEntriesPopover);
     initQuestionBankButton();
@@ -5909,8 +7042,10 @@ function initAddEntries() {
     document.addEventListener('mousedown', (e) => {
         const popover = document.getElementById('add-entries-popover');
         const btn = document.getElementById('btn-add-entries');
+        const more = document.getElementById('btn-entry-more');
         if (popover && popover.style.display !== 'none' &&
-            !popover.contains(e.target) && !btn?.contains(e.target)) {
+            !popover.contains(e.target) && !btn?.contains(e.target)
+            && !more?.contains(e.target)) {
             popover.style.display = 'none';
         }
     });
@@ -6495,6 +7630,10 @@ function setupTimerHotkeys() {
         bindings[prefs.hotkey_timer_end_round] = endCurrentRoundEarly;
     }
 
+    // #1030: Alt+PageUp/PageDown step between entries unless the student
+    // bound one of them to the timer, which then keeps it everywhere.
+    EntryState.timerHotkeyCombos = new Set(Object.keys(bindings));
+
     if (Object.keys(bindings).length === 0) return;
 
     const handler = (e) => {
@@ -6563,6 +7702,342 @@ window.dismissKeyboardHint = dismissKeyboardHint;
 window.startNewRound = startNewRound;
 window.cancelNewRound = cancelNewRound;
 window.openQuickNote = openQuickNote;
+
+
+// =========================================================================
+// What the assistant entered (#1117 Wave 3; owner's decisions 2-5)
+// =========================================================================
+//
+// An assistant's entry is made at once (Wave 2) and saved as a draft for the
+// student to go through (`assistant_review`, m057). This form opens it like
+// any other entry and draws an "Entered by the AI assistant" bubble
+// (assistant_mark.js) under each field the assistant filled. A bubble stays
+// until the student edits that field, and the edit handler says so
+// (`assistantFieldEdited`); nothing is inferred from the data, so a student
+// who only reads the entry keeps every bubble (decision 3). The autosave
+// writes the student's typing as it always has (decision 5); only their own
+// Save -- Save & Next, Save as Draft, Got it right -- ends the review
+// (`finishAssistantReview`, decision 4).
+//
+// This replaced #984 Wave 5's prefill (an entry PROPOSAL filled into the
+// form and saved by the student's Save), which retired with this wave: an
+// entry no longer waits for the form.
+
+/** Where each marked field's bubble goes: after the field's own line. */
+function assistantFieldLine(id) {
+    const el = document.getElementById(id);
+    return el ? (el.closest('.fact-line') || el) : null;
+}
+
+function assistantWritingLabel(editorId) {
+    return document.querySelector(`label[for="${editorId}"]`);
+}
+
+/** The entry fields a mark can name (Op.marks), in the form's order. */
+const ASSISTANT_ENTRY_FIELDS = [
+    ['question_id', () => assistantFieldLine('question-id'), 'Question ID'],
+    ['is_correct', () => (isLoggedSession() ? assistantFieldLine('entry-result') : null), 'Result'],
+    ['perceived_difficulty', () => assistantFieldLine('difficulty-rating'), 'Perceived Difficulty'],
+    ['user_answer', () => assistantFieldLine('user-answer'), 'Your Answer'],
+    ['correct_answer', () => assistantFieldLine('correct-answer'), 'Correct Answer'],
+    ['time_spent_seconds', () => assistantFieldLine('time-spent'), 'Time Spent'],
+    ['primary_subject_ids', () => assistantFieldLine('primary-subjects-chips'), 'Primary Subject(s)'],
+    ['secondary_subject_ids', () => assistantFieldLine('secondary-subjects-chips'), 'Secondary Subject(s)'],
+    ['tag_ids', () => assistantFieldLine('tags-chips'), 'Tags'],
+    ['reflection', () => assistantWritingLabel('reflection-editor'), 'the reflection'],
+    ['explanation', () => assistantWritingLabel('explanation-editor'), 'the explanation']
+];
+
+/** What Undo does for an operation that made a whole entry (or more). */
+const ASSISTANT_UNDO_CONFIRM = {
+    'entry.create': {
+        text: 'Undo removes this whole entry, which the assistant made.',
+        label: 'Remove the entry'
+    },
+    'entry.block_results': {
+        text: 'Undo takes back the whole block of results the assistant logged, every entry in it.',
+        label: 'Take back the block'
+    },
+    'import.session': {
+        text: 'Undo removes the whole session the assistant imported, with every entry in it.',
+        label: 'Remove the session'
+    }
+};
+
+/** The operations whose Undo removes the entry on screen. */
+const ASSISTANT_UNDO_REMOVES_ENTRY = new Set(['entry.create', 'entry.block_results', 'import.session']);
+
+/**
+ * Tell ai_screen.js what this page is. `isDirty` is the SAME flag the
+ * beforeunload guard below reads: a page that tells the assistant it is
+ * clean must be one that unloads without the modal, or an assistant's move
+ * would raise it and wedge the tab. Called before the first await, so a
+ * command that arrives while the form loads is refused screen_not_ready.
+ */
+function initAssistantScreen() {
+    if (typeof AiScreen === 'undefined') return;
+    AiScreen.register({
+        route: 'entry-form',
+        isReady: () => EntryState.isFormReady,
+        isDirty: () => EntryState.isDirty
+    });
+    watchForStudentEdit();
+}
+
+/**
+ * The plain fields' edits, from trusted input only: a scripted value or a
+ * synthetic event (custom-select.js, dropdown_keyboard.js) is not the
+ * student's and clears no bubble. Chips, difficulty, Result and the two
+ * editors report from their own handlers.
+ */
+function watchForStudentEdit() {
+    const form = document.getElementById('entry-form');
+    if (!form) return;
+    const byId = {
+        'question-id': 'question_id',
+        'user-answer': 'user_answer',
+        'correct-answer': 'correct_answer',
+        'time-spent': 'time_spent_seconds',
+        'time-unit': 'time_spent_seconds'
+    };
+    const onEdit = (e) => {
+        if (!e.isTrusted || !e.target) return;
+        const field = byId[e.target.id];
+        if (field) assistantFieldEdited(field);
+    };
+    form.addEventListener('input', onEdit, true);
+    form.addEventListener('change', onEdit, true);
+}
+
+/** Take every bubble off the form; the marks themselves are untouched. */
+function clearAssistantMarksFromForm() {
+    EntryState.assistantMarksToken += 1;
+    EntryState.assistantMarks = [];
+    if (typeof AssistantMark !== 'undefined') {
+        // Only the form's own field bubbles: an image's caption bubble
+        // (media_upload.js) lives in the same form and is its own.
+        AssistantMark.unmountAll(document.getElementById('entry-form') || document, 'entry-mark-');
+    }
+}
+
+/** Read the marks on the entry on screen and draw them. */
+async function refreshAssistantMarks() {
+    const entryId = EntryState.currentEntry && EntryState.currentEntry.id;
+    const token = ++EntryState.assistantMarksToken;
+    if (typeof AssistantMark === 'undefined' || !entryId) return;
+    let marks;
+    try {
+        const data = await api.getAssistantMarks('entry', [entryId]);
+        marks = (data && data.marks) || [];
+    } catch (err) {
+        // A failed read draws nothing: no bubble is better than a wrong one.
+        console.warn('Could not read the assistant\'s marks:', err);
+        return;
+    }
+    if (token !== EntryState.assistantMarksToken
+            || !EntryState.currentEntry || EntryState.currentEntry.id !== entryId) return;
+    EntryState.assistantMarks = marks;
+    drawAssistantMarks();
+}
+
+function drawAssistantMarks() {
+    const form = document.getElementById('entry-form') || document;
+    AssistantMark.unmountAll(form, 'entry-mark-');
+    const latest = AssistantMark.latestByField(EntryState.assistantMarks);
+    for (const [field, anchorOf, label] of ASSISTANT_ENTRY_FIELDS) {
+        const mark = latest[field];
+        if (!mark) continue;
+        const anchor = anchorOf();
+        if (!anchor) continue;
+        AssistantMark.mount(anchor, mark, {
+            key: `entry-mark-${field}`,
+            fieldLabel: label,
+            confirm: ASSISTANT_UNDO_CONFIRM[mark.op] || null,
+            beforeUndo: () => (EntryState.isDirty
+                ? 'Save your own changes first. Undo puts back only what the assistant changed, and only while nobody has changed it since.'
+                : null),
+            onUndone: (result, m) => afterAssistantUndo(result, m),
+            onRefused: (message) => Toast.warning('Not undone', message)
+        });
+    }
+}
+
+/**
+ * The student edited `field` of the entry on screen: its bubble goes, and
+ * the mark is cleared in the store (decision 3). A field with no mark costs
+ * nothing, so every edit site may call this.
+ */
+function assistantFieldEdited(field) {
+    const entryId = EntryState.currentEntry && EntryState.currentEntry.id;
+    if (!entryId || !EntryState.assistantMarks.some(m => m.field === field)) return;
+    EntryState.assistantMarks = EntryState.assistantMarks.filter(m => m.field !== field);
+    if (typeof AssistantMark !== 'undefined') AssistantMark.unmount(`entry-mark-${field}`);
+    api.clearAssistantMarks('entry', entryId, field).catch(err => {
+        console.warn('Could not clear the assistant\'s mark:', err);
+    });
+}
+
+/**
+ * The student's own Save of an entry the assistant made: it stops being a
+ * draft to go through, and is a draft now only if it is missing something.
+ */
+async function finishAssistantReviewOfCurrentEntry() {
+    const entry = EntryState.currentEntry;
+    if (!entry || !entry.id || !entry.assistant_review) return;
+    try {
+        const done = await api.finishAssistantReview(entry.id);
+        entry.assistant_review = !!(done && done.assistant_review);
+        if (done && 'is_draft' in done) entry.is_draft = !!done.is_draft;
+    } catch (err) {
+        Toast.warning('Still marked to review', err.message || String(err));
+    }
+}
+
+/** After a bubble's Undo worked: show what is there now. */
+async function afterAssistantUndo(result, mark) {
+    Toast.success('Undone', (result && result.message) || 'The assistant\'s change was undone.');
+    EntryState.isDirty = false;
+    if (mark.op === 'import.session') {
+        // The session itself is gone: there is nothing left to show here.
+        setTimeout(() => { window.location.href = 'index.html'; }, 1200);
+        return;
+    }
+    if (ASSISTANT_UNDO_REMOVES_ENTRY.has(mark.op)) {
+        EntryState.currentEntry = null;
+        await loadSessionEntries();
+        const slots = getEntrySlotCount();
+        const first = firstUnfinishedSlot(slots);
+        await navigateToEntry(first >= 0 ? first
+            : Math.max(0, Math.min(EntryState.currentEntryIndex, slots - 1)));
+        return;
+    }
+    const entryId = EntryState.currentEntry && EntryState.currentEntry.id;
+    if (entryId) await loadExistingEntry(entryId);
+    await loadSessionEntries();
+    renderEntryNavigation(false);
+    markClean();
+}
+
+/**
+ * An assistant change was applied (assistantEvent `applied`, Wave 2). If it
+ * marked the entry on screen, or added one to this session, show it -- but
+ * only while the form holds nothing of the student's: the page never
+ * discards their edits (#984 Wave 5's rule). A dirty form keeps what it
+ * has and says why.
+ */
+function listenForAssistantChanges() {
+    // #1193 Wave 11: through the shared watcher, so a burst of changes (a
+    // block of results, an import) is one redraw, and a change that lands
+    // while the form is still loading or moving is shown once it settles
+    // rather than dropped.
+    if (typeof AssistantRedraw !== 'undefined') {
+        AssistantRedraw.watch({
+            name: 'entry-form',
+            kinds: ['entry'],
+            redraw: (marks) => onAssistantChangedEntries(
+                new Set(marks.map(m => Number(m.target_id))), marks)
+        });
+        return;
+    }
+    if (typeof api.onAssistantEvent !== 'function') return;
+    api.onAssistantEvent((event) => {
+        if (!event || event.kind !== 'applied') return;
+        const entryMarks = (event.marks || []).filter(m => m.target_kind === 'entry');
+        const ids = new Set(entryMarks.map(m => Number(m.target_id)));
+        if (!ids.size) return;
+        onAssistantChangedEntries(ids, entryMarks).catch(err => {
+            console.warn('Could not show the assistant\'s change:', err);
+        });
+    });
+}
+
+/**
+ * Whether every mark an assistant's change left on entry `entryId` is its
+ * images' (`field === 'media'`, #1153's media.add and media.attach). Such a
+ * change is already saved and is not part of the form's unsaved state, so
+ * the grid can be redrawn whatever the student has typed.
+ */
+function assistantChangeIsOnlyImages(entryMarks, entryId) {
+    const here = (entryMarks || []).filter(m => Number(m.target_id) === entryId);
+    return here.length > 0 && here.every(m => m.field === 'media');
+}
+
+/**
+ * Redraw the entry's images and the bubbles on them, even on a dirty form
+ * (#1153 Wave 2): the images an assistant adds are saved the moment they
+ * arrive, so this discards nothing the student typed, and the form stays
+ * exactly as dirty or clean as it was.
+ */
+async function redrawAssistantImages(entryId) {
+    const upload = EntryState.mediaUpload;
+    if (!upload || typeof upload.reloadKeepingUnsaved !== 'function') return;
+    if (upload.entryId !== entryId) upload.entryId = entryId;
+    await upload.reloadKeepingUnsaved();
+    if (!EntryState.currentEntry || EntryState.currentEntry.id !== entryId) return;
+    EntryState.formData.media = [...(upload.mediaItems || [])];
+    refreshAssistantMarks();
+}
+
+/**
+ * A short highlight on the fields an assistant's change redrew on the entry
+ * shown (#1193 Wave 11), beside the bubbles drawAssistantMarks() puts there.
+ */
+function highlightAssistantFields(entryMarks, entryId) {
+    if (typeof AssistantRedraw === 'undefined') return;
+    const fields = new Set((entryMarks || [])
+        .filter(m => Number(m.target_id) === entryId).map(m => m.field));
+    const elements = [];
+    for (const [field, anchorOf] of ASSISTANT_ENTRY_FIELDS) {
+        if (!fields.has(field)) continue;
+        const anchor = anchorOf();
+        if (!anchor) continue;
+        elements.push(anchor.tagName === 'LABEL'
+            ? (anchor.closest('.form-group') || anchor.parentElement || anchor) : anchor);
+    }
+    if (fields.has('media')) {
+        const grid = document.getElementById('media-grid');
+        if (grid) elements.push(grid);
+    }
+    if (elements.length) {
+        AssistantRedraw.highlight(elements);
+        AssistantRedraw.announce('The assistant changed this entry. The form shows it now.');
+    }
+}
+
+async function onAssistantChangedEntries(ids, entryMarks) {
+    // Not yet: the watcher asks again a moment later (#1193 Wave 11).
+    if (!EntryState.isFormReady || EntryState.isNavigating) return false;
+    const onScreen = EntryState.currentEntry && EntryState.currentEntry.id;
+    const known = new Set((EntryState.entries || []).map(e => e.id));
+    let touchesThis = onScreen && ids.has(onScreen);
+    const maybeNew = [...ids].some(id => !known.has(id));
+    if (!touchesThis && !maybeNew) return;
+    if (touchesThis && assistantChangeIsOnlyImages(entryMarks, onScreen)) {
+        await redrawAssistantImages(onScreen);
+        highlightAssistantFields(entryMarks, onScreen);
+        if (!maybeNew) return;
+        touchesThis = false;
+    }
+    if (EntryState.isDirty) {
+        if (touchesThis) {
+            Toast.info('The assistant changed this entry',
+                'Your unsaved changes are kept. Save them, then open the entry again to see the assistant\'s.');
+        }
+        return;
+    }
+    await loadSessionEntries();
+    if (touchesThis) {
+        await loadExistingEntry(onScreen);
+        highlightAssistantFields(entryMarks, onScreen);
+    } else if (!EntryState.currentEntry) {
+        // A blank slot the assistant has just filled: show its entry rather
+        // than a form whose Save would make a second one.
+        const there = entryAtSlot(EntryState.currentEntryIndex);
+        if (there) await loadExistingEntry(there.id);
+    }
+    renderEntryNavigation(false);
+    if (!EntryState.isDirty) markClean();
+}
 
 // =========================================================================
 // Page Initialization

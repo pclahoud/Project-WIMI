@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import pytest
 
+from _helpers.analytics_ready import goto_analytics
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
@@ -78,7 +79,7 @@ def test_quadrants_and_recommendations_show_names_as_text(
             weight_source='user_defined',
         )
 
-    wimi_page.goto("analytics")
+    goto_analytics(wimi_page)
     state = wimi_page.eval_js(_RENDER_JS % exam.id, await_promise=True)
     # Positive control first: the payload subject must actually be drawn,
     # or every assertion below passes against an empty card.

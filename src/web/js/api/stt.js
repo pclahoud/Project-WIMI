@@ -86,12 +86,21 @@
      *
      * @param {string} [deviceId] a device id from `getSttStatus().mic.devices`,
      *     or omitted for this machine's stored choice and then the default.
+     * @param {object} [holder] `{holder, label}` (#1092): who is asking, and
+     *     what the other microphone (the WIMI panel's, or the other field's)
+     *     calls them while they have it.
      * @returns {Promise<object>} `{recording: true, device, format,
-     *     device_choice_honoured}`, or `{recording: false, error}`.
-     *     `device_choice_honoured: false` means the stored microphone is
-     *     gone and the default was used instead — worth saying once.
+     *     device_choice_honoured}`, or `{recording: false, error}`, or
+     *     `{recording: false, busy: true, microphone, error}` while somebody
+     *     else holds the microphone. `device_choice_honoured: false` means
+     *     the stored microphone is gone and the default was used instead —
+     *     worth saying once.
      */
-    api.startRecording = async function(deviceId) {
+    api.startRecording = async function(deviceId, holder) {
+        if (holder) {
+            return api._callBridge('startRecording', deviceId || '',
+                JSON.stringify(holder));
+        }
         return api._callBridge('startRecording', deviceId || '');
     };
 
@@ -130,8 +139,39 @@
      *
      * @returns {Promise<object>} `{recording: false, cancelled}`.
      */
-    api.cancelRecording = async function() {
+    api.cancelRecording = async function(holder) {
+        // With a holder (#1092) only that caller's own recording is
+        // cancelled, so the other view's recording survives this one leaving.
+        if (holder) {
+            return api._callBridge('cancelRecording', JSON.stringify(holder));
+        }
         return api._callBridge('cancelRecording');
+    };
+
+    /**
+     * Who has the microphone, whenever that changes (#1092).
+     *
+     * The entry form and the WIMI panel are different views with different
+     * JavaScript worlds, so the one lock both obey is in Python. The callback
+     * gets `{holder, label, view, phase}` (phase `recording` or
+     * `transcribing`), or `null` when the microphone is free.
+     *
+     * @param {function} callback
+     * @returns {Promise<function>} disconnect
+     */
+    api.onMicrophoneChanged = async function(callback) {
+        await api.ready();
+        var signal = api._bridge && api._bridge.microphoneChanged;
+        if (!signal || typeof signal.connect !== 'function') {
+            return function() {};
+        }
+        var handler = function(message) {
+            var payload = null;
+            try { payload = JSON.parse(message); } catch (e) { return; }
+            callback(payload || null);
+        };
+        signal.connect(handler);
+        return function() { signal.disconnect(handler); };
     };
 
     /**

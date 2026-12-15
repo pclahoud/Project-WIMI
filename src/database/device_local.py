@@ -81,6 +81,11 @@ DEVICE_LOCAL_SETTING_FIELDS: Tuple[str, ...] = (
     # one machine's processes.
     "mcp_server_enabled",
     "mcp_server_port",
+    # Whether an MCP client may file proposals (#984 Wave 1, owner's answer
+    # 2 on the plan): per computer, beside "Enable MCP Server", because the
+    # clients it governs are processes on THIS machine. A profile carried to
+    # another computer arrives with writing off there.
+    "mcp_write_enabled",
     # Speech-to-text (#59). The microphone id names a piece of hardware
     # plugged into THIS computer; on another machine it selects nothing.
     # The model size names a weights file in THIS machine's
@@ -91,6 +96,41 @@ DEVICE_LOCAL_SETTING_FIELDS: Tuple[str, ...] = (
     # ``realtime_update_delay_ms`` was rejected on above.
     "stt_model_size",
     "stt_input_device_id",
+    # The assistant panel's model (#984 Wave 6, m043). The provider and the
+    # model pair with a key kept in THIS computer's credential store and
+    # entered on each computer (owner's answer 15), so a choice that arrived
+    # from elsewhere would name a key that is not here. A local endpoint
+    # names a server process on THIS computer, the ``ankiconnect_host``
+    # case. The key itself is in neither database.
+    "assistant_provider",
+    "assistant_model",
+    "assistant_endpoint",
+    # The reasoning level sent with each request (#1020, m045). It belongs to
+    # the model chosen on THIS computer: a level one model takes, another may
+    # refuse with a 400.
+    "assistant_reasoning_effort",
+    # Find related topics' one-time disclosure (#1007 Wave 2, m044): it named
+    # THIS computer's provider, so it is remembered with that choice.
+    "relations_disclosure_seen",
+    # Whether the in-app assistant may read the question bank pane's page
+    # (#1078, m052). The pane's logins and pages are THIS computer's
+    # (``app_data/browser_pane/`` does not travel), and the switch is the
+    # owner's "behind its own switch, off until you turn it on", on
+    # ``mcp_write_enabled``'s reasoning: a profile carried to another
+    # computer arrives with reading off there.
+    "bank_page_read_enabled",
+    # Whether the in-app assistant may act in the question bank pane: navigate,
+    # click, type (#1079, m053). Device-local on m052's reasoning: the pane and
+    # its logins are THIS computer's, so a profile carried elsewhere arrives
+    # with control off there.
+    "browser_control_enabled",
+    # Whether an assistant may read, and change, the student's Anki (#1203
+    # Wave 2, m062; owner's Q8 on #1203: two switches, "No existing
+    # switch"). AnkiConnect is a process on THIS computer (the
+    # ``ankiconnect_host`` case), so a profile carried elsewhere arrives
+    # with both off there.
+    "assistant_anki_read_enabled",
+    "assistant_anki_change_enabled",
 )
 
 

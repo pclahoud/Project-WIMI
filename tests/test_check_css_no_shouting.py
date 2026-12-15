@@ -207,6 +207,59 @@ def test_no_all_caps_label_is_written_into_markup_or_js():
         "them: " + "; ".join(offenders))
 
 
+# The sweep above reads one line at a time, so a label whose text sits on
+# its own line between two tags -- the usual shape of hand-formatted markup
+# -- never matched it. entry_detail.html shouted four headings that way
+# (YOUR ANSWER, CORRECT ANSWER, QUESTION NOTES, RELATED TOPICS TO REVIEW)
+# with this file green, found by a screenshot rather than by the gate.
+_TEXT_RUN = re.compile(r">([^<>]*)<")
+_KNOWN_CAPS_WORDS = {
+    "WIMI", "MCP", "GPL", "LGPL", "MIT", "URL", "CSV", "JSON", "HTML",
+    "CSS", "AI", "ID", "OK", "PDF", "API", "UI", "CPU", "GPU", "DB",
+    "SQL", "USMLE", "NBME", "STT", "CDP",
+}
+
+
+def _multiline_caps_runs(text: str) -> list[str]:
+    """Text runs spanning a line break whose every word is in capitals."""
+    found = []
+    for match in _TEXT_RUN.finditer(text):
+        run = match.group(1)
+        if "\n" not in run:
+            continue    # single-line runs are the sweep above's business
+        words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9'\-]*", run)
+                 if len(w) > 1]
+        label = " ".join(run.split())
+        if (words and all(w.isupper() for w in words)
+                and not all(w in _KNOWN_CAPS_WORDS for w in words)
+                and label not in _SOURCE_CAPS_EXEMPT):
+            found.append(label)
+    return found
+
+
+def test_the_multiline_reader_catches_the_shape_it_exists_for():
+    planted = ("<div class=\"answer-label\">\n"
+               "    <span class=\"answer-icon\">x</span>\n"
+               "    YOUR ANSWER\n"
+               "</div>\n<h2>\n    Question notes\n</h2>\n<p>\n    WIMI\n</p>")
+    assert _multiline_caps_runs(planted) == ["YOUR ANSWER"]
+
+
+def test_no_all_caps_label_spans_lines_in_markup_or_js():
+    offenders, files_read = [], 0
+    for base in ("src/web/js", "src/web/html"):
+        for path in sorted((REPO_ROOT / base).rglob("*")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            if path.suffix not in (".js", ".html") or "/lib/" in rel:
+                continue
+            files_read += 1
+            for label in _multiline_caps_runs(path.read_text(encoding="utf-8")):
+                offenders.append(f"{rel}: {label}")
+    assert files_read >= 40, f"only {files_read} files were read"
+    assert offenders == [], (
+        "these labels shout from the source across a line break: "
+        + "; ".join(offenders))
+
 def test_the_source_caps_exemptions_are_all_still_present():
     """An exemption nobody re-checks outlives its reason (the xfail lesson).
 

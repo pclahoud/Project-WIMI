@@ -74,6 +74,9 @@ class SerializerMixin:
             'explanation_json': entry.explanation_json,
             'notes_json': entry.notes_json,
             'is_draft': entry.is_draft,
+            'is_correct': entry.is_correct,
+            # #1117: an assistant's entry, not yet gone through.
+            'assistant_review': entry.assistant_review,
             'draft_missing_fields': entry.draft_missing_fields,
             'created_at': entry.created_at,
             'updated_at': entry.updated_at,
@@ -99,6 +102,8 @@ class SerializerMixin:
                 'file_uuid': m.file_uuid,
                 'original_filename': m.original_filename,
                 'user_filename': m.user_filename,
+                'caption': m.caption,
+                'entry_count': self._media_entry_count(m.id),
                 'mime_type': m.mime_type,
                 'sort_order': m.sort_order,
                 'dimension_id': m.dimension_id,
@@ -142,6 +147,15 @@ class SerializerMixin:
         if note.question_entry_id is not None:
             data['question_entry_id'] = note.question_entry_id
         return data
+
+    def _media_entry_count(self, media_id) -> int:
+        """How many entries an image is on (#1031): the caption dialog says
+        so, because one caption is shared by all of them. ``0`` when there
+        is no database, so a count never costs the student their image."""
+        db = getattr(self, 'user_db', None)
+        if not db:
+            return 0
+        return db.count_media_entries(media_id)
 
     def _serialize_entry_media(self, media) -> dict:
         """Serialize an EntryMedia object to a dictionary with URLs."""
@@ -201,9 +215,17 @@ class SerializerMixin:
         return {
             'id': media.id,
             'question_entry_id': entry_id,
+            # #1153 Wave 2: this image's place on the entry being listed
+            # (entry_media_mapping.id), which an assistant's add or attach
+            # marks as ``("entry_media", mapping_id)``. Only
+            # ``get_entry_media_list`` knows which entry is being listed, so
+            # any other read (a search, one image's update) carries None.
+            'mapping_id': getattr(media, 'mapping_id', None),
             'file_uuid': media.file_uuid,
             'original_filename': media.original_filename,
             'user_filename': media.user_filename,
+            'caption': media.caption,
+            'entry_count': self._media_entry_count(media.id),
             'mime_type': media.mime_type,
             'file_size': media.file_size_bytes,
             'sort_order': media.sort_order,
@@ -242,7 +264,9 @@ class SerializerMixin:
             'status': node.status
         }
 
-    def _get_subject_mistake_buckets(self, exam_context_id: int) -> dict:
+    def _get_subject_mistake_buckets(self, exam_context_id: int,
+                                     session_kind=None,
+                                     include_correct: bool = False) -> dict:
         """Mistake counts per subject, split by the parent context chosen.
 
         Returns ``{subject_id: {primary_parent_id_or_None: count}}``.
@@ -266,6 +290,9 @@ class SerializerMixin:
 
         Pair with :meth:`_position_mistake_count`, which does the
         lookup; callers should not reach into the nesting themselves.
+
+        Mistakes only unless ``include_correct`` (#831, the By Subject
+        card's *Include correct answers* switch).
         """
         query = """
             SELECT esm.subject_node_id, esm.primary_parent_id,
@@ -274,9 +301,16 @@ class SerializerMixin:
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
             WHERE rs.exam_context_id = ? AND rs.user_id = ? AND esm.mapping_type = 'primary'
+              {kind}{correct}
             GROUP BY esm.subject_node_id, esm.primary_parent_id
         """
-        rows = self.user_db.fetchall(query, (exam_context_id, self.user_db.user_id))
+        # #998: the dashboard's Session kind filter; None filters nothing.
+        kind_sql, kind_params = self.user_db.session_kind_condition(session_kind)
+        query = query.replace('{kind}', f'AND {kind_sql}' if kind_sql else '')
+        query = query.replace('{correct}',
+                              self.user_db.correct_and(include_correct))
+        rows = self.user_db.fetchall(
+            query, (exam_context_id, self.user_db.user_id, *kind_params))
         buckets: dict = {}
         for row in rows:
             buckets.setdefault(row['subject_node_id'], {})[

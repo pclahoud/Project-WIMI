@@ -99,18 +99,18 @@ class AnkiMixin:
     def _anki_check_bank(self, question_source_id: Any, exam) -> None:
         """A bank is required (owner, #784 decision 7) and must fit the exam.
 
-        ``question_sources`` names its exam by *name* (``exam_context``), not
-        by id, and a bank with no exam name serves every exam -- the same rule
-        the calendar applies (``CalendarMixin._calendar_source_fits_exam``).
+        A bank fits an exam it is listed on (``question_source_exams``, #989),
+        the same rule the calendar applies
+        (``CalendarMixin._calendar_source_fits_exam``).
         """
         if isinstance(question_source_id, bool) or not isinstance(question_source_id, int):
             raise AnkiDataError("Choose a question bank; a search template belongs to one")
         source = self.get_question_source(question_source_id)
         if source is None or source.user_id != self.user_id:
             raise AnkiDataError(f"Question bank {question_source_id} does not exist")
-        if source.exam_context and source.exam_context != exam.exam_name:
+        if not self.source_is_on_exam(source.id, exam.id):
             raise AnkiDataError(
-                f"Question bank {question_source_id} belongs to a different exam")
+                f"Question bank {question_source_id} is not listed on this exam")
 
     @staticmethod
     def _anki_clean_template(template: Any) -> str:
@@ -383,6 +383,37 @@ class AnkiMixin:
             "DELETE FROM anki_reviews WHERE card_id NOT IN (SELECT card_id FROM anki_cards)")
         self.execute(
             "DELETE FROM anki_note_fields WHERE note_id NOT IN (SELECT note_id FROM anki_cards)")
+
+    def anki_forget_matches_for_cards(self, card_ids: Iterable[int]) -> int:
+        """Forget every match of this profile that holds any of these cards (#953).
+
+        For a suspend or unsuspend still unanswered when WIMI closed: Anki may
+        yet apply it, so the cache cannot claim either state. With no match
+        the entry reads as never synced, which is stale whatever the refresh
+        setting, so the next open refetches. There is no "stale" flag to set
+        instead -- ``last_synced_at`` is ``NOT NULL`` and manual-only never
+        reads it. The student's verdicts are keyed by entry and card, not by
+        match, and survive. Returns the number of matches forgotten.
+        """
+        ids = [c for c in card_ids if _int_or_none(c) is not None]
+        if not ids:
+            return 0
+        marks = ",".join("?" * len(ids))
+        with self.transaction():
+            match_ids = [r["id"] for r in self.fetchall(
+                "SELECT DISTINCT m.id FROM anki_question_matches m "
+                "JOIN anki_match_cards mc ON mc.match_id = m.id "
+                "JOIN exam_contexts e ON e.id = m.exam_context_id "
+                f"WHERE mc.card_id IN ({marks}) AND e.user_id = ?",
+                (*ids, self.user_id))]
+            if match_ids:
+                held = ",".join("?" * len(match_ids))
+                self.execute(f"DELETE FROM anki_match_cards WHERE match_id IN ({held})",
+                             tuple(match_ids))
+                self.execute(f"DELETE FROM anki_question_matches WHERE id IN ({held})",
+                             tuple(match_ids))
+            self._anki_sweep_orphans()
+        return len(match_ids)
 
     def anki_set_card_queue(self, card_ids: Iterable[int], queue: int) -> int:
         """Mirror a suspend (-1) or unsuspend (0) Anki accepted into the cache."""

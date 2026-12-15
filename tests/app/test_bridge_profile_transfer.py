@@ -722,7 +722,7 @@ class TestExecuteProfileImportErrors:
 
 @pytest.fixture
 def alice_archive_no_media(source_master, alice, tmp_path) -> Path:
-    """Alice exported with *Include media* unticked — the #150 case.
+    """Alice exported with *Include media* unchecked — the #150 case.
 
     The archive carries no ``media/`` members at all, so a replace that
     clears the target's media directory has nothing to put back.
@@ -804,7 +804,7 @@ class TestReplaceMediaChoice:
         })))
 
         assert not (media_dir / FLAT_IMG).exists(), (
-            "unticking the box is the student asking for the media to match "
+            "unchecking the box is the student asking for the media to match "
             "the archive exactly; it must still be obeyed"
         )
 

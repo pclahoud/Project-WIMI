@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!--
+      The assistant panel (#984 Wave 6). Not a main-view page: it lives in
+      its own view in the right-hand slot, beside the app, and its
+      QWebChannel carries ONE object, `assistant` (AssistantPanelBridge),
+      never the main bridge. So it loads neither api/_loader.js nor
+      ai_screen.js: no screen command can land on it, and it can reach no
+      database slot. The title deliberately leaves out "WIMI", which is how
+      the test harness tells the app's own page from the others, so it stays
+      "Assistant panel" although everything a student reads in the panel
+      says WIMI (#1090, owner 2026-11-21).
+    -->
+    <title>Assistant panel</title>
+    <link rel="stylesheet" href="../css/styles.css">
+    <link rel="stylesheet" href="../css/assistant.css">
+    <!-- #1193 Wave 8: the questions carousel. -->
+    <link rel="stylesheet" href="../css/assistant_questions.css">
+    <!-- #1193 Wave 9: the steps of a long job. -->
+    <link rel="stylesheet" href="../css/assistant_progress.css">
+    <!-- #1193 Wave 10: this turn's changes, with Undo. -->
+    <link rel="stylesheet" href="../css/assistant_turn_changes.css">
+    <!-- #1092: the message box's microphone, the entry form's own control. -->
+    <link rel="stylesheet" href="../css/dictation.css">
+    <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+    <!-- window.api for themes.js only, served by the panel's own object. -->
+    <script src="../js/assistant_channel.js"></script>
+    <!-- #1092: speech to text, through the panel's own object (it delegates
+         to the one recorder). api/stt.js alone, never the API loader. -->
+    <script src="../js/api/stt.js"></script>
+    <script src="../js/dictation.js"></script>
+    <script src="../js/themes.js"></script>
+    <!-- WIMI the Fox's poses (#1090). Before assistant.js, which draws them. -->
+    <script src="../js/wimi_fox.js"></script>
+    <!-- The page gate's voice (#127). Before assistant.js, which releases it. -->
+    <script src="../js/page_gate.js"></script>
+    <!-- The shared modal pattern (#319), for the step-limit dialog (#1095). -->
+    <script src="../js/modal_dialog.js"></script>
+</head>
+<body class="assistant-body">
+    <!--
+      The gate's voice (#127). Outside .assistant-page on purpose: `inert`
+      removes the gated subtree from the accessibility tree.
+    -->
+    <div class="page-gate" data-page-gate role="status" aria-live="polite"
+         aria-atomic="true">Opening WIMI, your assistant.</div>
+
+    <!--
+      Ships `inert` (docs/guides/PAGE_GATE.md): until the panel has read its
+      state from the bridge a message typed here could not be sent, so
+      nothing is accepted.
+    -->
+    <div class="assistant-page" inert data-page-gated>
+        <!-- #1077: one row. The model moved to the form's row, where the
+             status line is empty while nothing is happening. -->
+        <header class="assistant-header">
+            <!-- #1090 (owner, 2026-11-21): the assistant is WIMI the Fox.
+                 The heading's name is "WIMI, your assistant"; the eye reads
+                 WIMI beside the fox. -->
+            <span class="assistant-title-fox" id="assistant-title-fox" aria-hidden="true"></span>
+            <h1 class="assistant-title" aria-label="WIMI, your assistant">WIMI</h1>
+            <div class="assistant-header-actions">
+                <button type="button" class="btn btn-ghost btn-sm assistant-header-btn" id="assistant-history-toggle"
+                        data-testid="assistant-history-toggle" aria-expanded="false"
+                        aria-controls="assistant-history">Past conversations</button>
+                <button type="button" class="btn btn-ghost btn-sm assistant-header-btn" id="assistant-new"
+                        data-testid="assistant-new" aria-label="New conversation">New</button>
+                <button type="button" class="btn btn-ghost btn-sm assistant-header-btn" id="assistant-close"
+                        data-testid="assistant-close">Close</button>
+            </div>
+        </header>
+
+        <!-- #1077 change 2: conversations kept in this profile. -->
+        <section class="assistant-history" id="assistant-history" data-testid="assistant-history"
+                 aria-labelledby="assistant-history-title" hidden>
+            <h2 class="assistant-history-title" id="assistant-history-title">Past conversations</h2>
+            <p class="assistant-history-empty" id="assistant-history-empty" hidden>
+                No past conversations in this profile yet.
+            </p>
+            <ul class="assistant-history-list" id="assistant-history-list"
+                data-testid="assistant-history-list"></ul>
+        </section>
+
+        <p class="assistant-notice" id="assistant-problem" data-testid="assistant-problem" role="status" hidden></p>
+        <!-- #1193 Wave 2: under a plan's setup message, the press that opens
+             Settings, WIMI, at the plan section (openPlanSetting). -->
+        <p class="assistant-problem-settings" id="assistant-problem-settings-row" hidden>
+            <button type="button" class="btn-link" id="assistant-problem-settings"
+                    data-testid="assistant-problem-settings">Open Settings, WIMI</button>
+        </p>
+        <!-- #1193 N3 (owner: "Ask the student"): a reopened conversation too
+             long to hand the plan's engine whole. Nothing is sent until the
+             student answers; either answer sends the message in the box. -->
+        <div class="assistant-notice assistant-long" id="assistant-long" data-testid="assistant-long"
+             role="group" aria-labelledby="assistant-long-text" hidden>
+            <p class="assistant-notice-text" id="assistant-long-text"></p>
+            <p class="assistant-long-choices">
+                <button type="button" class="btn btn-secondary btn-sm" id="assistant-long-latest"
+                        data-testid="assistant-long-latest">Send the latest part</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="assistant-long-fresh"
+                        data-testid="assistant-long-fresh">Start fresh</button>
+            </p>
+        </div>
+        <!-- #1077 change 1: the notice carries the switch itself. It writes
+             the same setting as Settings, then MCP Server, and goes once on. -->
+        <div class="assistant-notice assistant-writes-off" id="assistant-writes-off" data-testid="assistant-writes-off" hidden>
+            <p class="assistant-notice-text" id="assistant-writes-off-text">
+                Changing things is off, so WIMI can look things up but not change them.
+            </p>
+            <label class="assistant-switch">
+                <input type="checkbox" id="assistant-write-toggle" data-testid="assistant-write-toggle"
+                       aria-describedby="assistant-writes-off-text">
+                Let assistants make changes
+            </label>
+        </div>
+
+        <!-- #1090: WIMI says hello while the conversation is empty. -->
+        <div class="assistant-empty" id="assistant-empty" data-testid="assistant-empty">
+            <span class="assistant-empty-fox" id="assistant-empty-fox" aria-hidden="true"></span>
+            <p class="assistant-empty-text">
+                <span class="assistant-empty-hello">Hi, I&rsquo;m WIMI.</span>
+                Tell me what tripped you up, or ask which subject to look at next.
+                I&rsquo;ll dig through your own mistakes and notes for the clues.
+                When I change something, I mark it as entered by me, and you can undo it.
+                I ask you before I remove anything.
+            </p>
+        </div>
+
+        <ol class="assistant-transcript" id="assistant-transcript" data-testid="assistant-transcript"
+            role="log" aria-live="polite" aria-label="Conversation" tabindex="0"></ol>
+
+        <!-- Shown only while the student has scrolled up from the newest
+             item (owner, 2026-11-21). -->
+        <button type="button" class="assistant-jump" id="assistant-jump"
+                data-testid="assistant-jump" hidden>Jump to latest</button>
+
+        <!-- #1193 Wave 9: the steps of a long job, as the assistant lists and
+             marks them (set_progress_steps, mark_progress_step). Kept on the
+             conversation, so a reopened one shows them and New takes them
+             away. Ships `hidden`; assistant_progress.js draws it, and each
+             step says its state in words. The list scrolls past a few
+             lines, so it takes focus for the keyboard. -->
+        <section class="assistant-progress" id="assistant-progress" data-testid="assistant-progress"
+                 aria-labelledby="assistant-progress-title" hidden>
+            <div class="assistant-progress-head">
+                <h2 class="assistant-progress-title" id="assistant-progress-title">Steps WIMI is working through</h2>
+                <span class="assistant-progress-count" id="assistant-progress-count"
+                      data-testid="assistant-progress-count"></span>
+                <button type="button" class="btn-link assistant-progress-toggle" id="assistant-progress-toggle"
+                        data-testid="assistant-progress-toggle" aria-expanded="true"
+                        aria-controls="assistant-progress-list">Hide steps</button>
+            </div>
+            <ol class="assistant-progress-list" id="assistant-progress-list" data-testid="assistant-progress-list"
+                aria-labelledby="assistant-progress-title" tabindex="0"></ol>
+            <p class="assistant-sr-only" id="assistant-progress-status" data-testid="assistant-progress-status"
+               role="status" aria-live="polite"></p>
+        </section>
+
+        <!-- #1102 Wave 3: a run over a session. The run going now and the
+             paused ones, each with its progress line ("Question 14 of 40,
+             2 skipped") and Stop, Resume or End. Paused runs are listed after
+             a restart too. The strip takes no room while nothing is listed
+             (#1180); the way into the run dialog is on the form's last line,
+             beside Assistant changes. -->
+        <section class="assistant-run" id="assistant-run" data-testid="assistant-run"
+                 aria-label="Runs over a session">
+            <ul class="assistant-run-list" id="assistant-run-list" data-testid="assistant-run-list"
+                aria-live="polite"></ul>
+        </section>
+
+        <form class="assistant-form" id="assistant-form" data-testid="assistant-form">
+            <label for="assistant-message" class="assistant-label">Message</label>
+            <textarea id="assistant-message" data-testid="assistant-message" rows="2"
+                      placeholder="Ask WIMI about your mistakes, or what to study next"></textarea>
+            <div class="assistant-form-actions">
+                <div class="assistant-form-info">
+                    <p class="assistant-model" id="assistant-model" data-testid="assistant-model" hidden></p>
+                    <div class="assistant-status-line">
+                        <!-- #1090: WIMI thinking while it waits on the model. -->
+                        <span class="assistant-status-fox" id="assistant-status-fox" data-testid="assistant-status-fox" aria-hidden="true" hidden></span>
+                        <p class="assistant-status" id="assistant-status" data-testid="assistant-status" role="status" aria-live="polite"></p>
+                    </div>
+                </div>
+                <!-- #1079, owner 2026-11-21: "this switch should also be in the
+                     message bar for quick toggling". The same setting as
+                     Settings, Assistant, on this computer only. -->
+                <label class="assistant-switch assistant-browser-switch"
+                       title="Let WIMI navigate, click and type in the question bank pane">
+                    <input type="checkbox" id="assistant-browser-toggle" data-testid="assistant-browser-toggle"
+                           aria-describedby="assistant-browser-help">
+                    Control the bank page
+                </label>
+                <span class="assistant-sr-only" id="assistant-browser-help">When on, WIMI can navigate, click and type in the question bank pane by itself. It asks you before a click that looks irreversible.</span>
+                <!-- #1092: speak into the message box. dictation.js renders
+                     the microphone here; what is said lands at the cursor
+                     and waits for Send. -->
+                <div class="assistant-dictation" id="assistant-dictation" data-testid="assistant-dictation"></div>
+                <!-- #1079: a turn that used its steps carries on with no new
+                     message. #1095: how many is Settings, Assistant's. -->
+                <button type="button" class="btn btn-secondary btn-sm" id="assistant-continue" data-testid="assistant-continue" hidden>Continue</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="assistant-stop" data-testid="assistant-stop" hidden>Stop</button>
+                <button type="submit" class="btn btn-primary btn-sm" id="assistant-send" data-testid="assistant-send">Send</button>
+            </div>
+            <!-- The microphone's status line (#1092), hidden while it has
+                 nothing to say. -->
+            <div class="assistant-dictation-status" id="assistant-dictation-status"></div>
+            <!-- #1117 Wave 5: changes are made at once and marked; the list
+                 is their history, with an Undo on each. The button keeps its
+                 id, assistant-review, which tests and the view name. -->
+            <p class="assistant-review">
+                <span class="assistant-review-text">WIMI marks every change it makes, and lists them with an Undo on each.</span>
+                <button type="button" class="btn-link" id="assistant-review" data-testid="assistant-review">Assistant changes</button>
+                <!-- #1102 Wave 3's way into the run dialog. It had a line of
+                     its own above the form, which took 32 px from the
+                     conversation (#1180); this line has the room. -->
+                <button type="button" class="btn-link assistant-run-open" id="assistant-run-open"
+                        data-testid="assistant-run-open" aria-haspopup="dialog"
+                        aria-controls="assistant-run-dialog">Run over a session&hellip;</button>
+            </p>
+        </form>
+
+        <!-- #1095 (owner 2026-11-22): "a pop-up that tells users they can
+             change the amount of actions an assistant can take if it reaches
+             the max in one turn". A dialog over the panel, on the shared
+             modal pattern (#319): a turn that reached its limit is a moment
+             to decide, and Continue, the setting and Not now are the three
+             answers. Not now leaves the Continue button beside Send, so
+             closing it loses nothing. Ships `hidden`; the [hidden] rule in
+             assistant.css is load-bearing (the calendar dialogs' lesson). -->
+        <div class="assistant-modal-backdrop" id="assistant-step-limit"
+             data-testid="assistant-step-limit" hidden>
+            <div class="assistant-modal" data-modal-surface role="dialog" aria-modal="true"
+                 aria-labelledby="assistant-step-limit-title"
+                 aria-describedby="assistant-step-limit-text">
+                <h2 class="assistant-modal-title" id="assistant-step-limit-title">WIMI stopped after <span id="assistant-step-limit-count">50</span> steps</h2>
+                <p class="assistant-modal-text" id="assistant-step-limit-text">
+                    WIMI may take up to <span id="assistant-step-limit-count-2">50</span> steps
+                    for each message, and this one used them all. A step is one answer
+                    from the model, which may read a page, click or type in the question
+                    bank, or look something up in WIMI. Press Continue to let it take up
+                    to that many more on the same message.
+                </p>
+                <p class="assistant-modal-text">
+                    <button type="button" class="btn-link" id="assistant-step-limit-settings"
+                            data-testid="assistant-step-limit-settings">Change how many steps WIMI may take</button>
+                </p>
+                <div class="assistant-modal-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="assistant-step-limit-close"
+                            data-testid="assistant-step-limit-close">Not now</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="assistant-step-limit-continue"
+                            data-testid="assistant-step-limit-continue">Continue</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- #1102 Wave 3 (owner's decisions on #1102): the run dialog. The
+             account warning is shown before EVERY run (decision 2); the
+             collect choice starts on metadata only every time and is never
+             remembered (decision 1); the number of questions and the pause
+             start from what the last run used (decision 5). Start is
+             refused with a sentence while "Control the bank page" is off.
+             The warnings' words are app/loop_run_panel.py's, and a test
+             keeps the two equal. Ships `hidden`, like the step-limit dialog. -->
+        <div class="assistant-modal-backdrop" id="assistant-run-dialog"
+             data-testid="assistant-run-dialog" hidden>
+            <div class="assistant-modal assistant-run-modal" data-modal-surface role="dialog"
+                 aria-modal="true" aria-labelledby="assistant-run-title"
+                 aria-describedby="assistant-run-intro">
+                <h2 class="assistant-modal-title" id="assistant-run-title">Run over a session</h2>
+                <p class="assistant-modal-text" id="assistant-run-intro">
+                    WIMI takes the questions of the block open in the question bank pane
+                    one at a time, follows your instruction for each, and files what it
+                    finds into <span id="assistant-run-session" data-testid="assistant-run-session">the session open on the entry form</span>.
+                </p>
+                <p class="assistant-run-warning" id="assistant-run-warning"
+                   data-testid="assistant-run-warning" role="note">WIMI will work through your question bank by itself, pressing its buttons one question after another. A question bank may treat that as automated use against its terms and could lock or close your account. Stay nearby: touching the question bank pane, or Stop, pauses the run.</p>
+                <form class="assistant-run-form" id="assistant-run-form" data-testid="assistant-run-form">
+                    <label class="assistant-run-label" for="assistant-run-instruction">Instruction for each question</label>
+                    <textarea id="assistant-run-instruction" data-testid="assistant-run-instruction" rows="3"
+                              placeholder="Log whether I got it right, and the subject"></textarea>
+                    <div class="assistant-run-numbers">
+                        <label class="assistant-run-label" for="assistant-run-cap">Questions, at most
+                            <input type="number" id="assistant-run-cap" data-testid="assistant-run-cap"
+                                   min="1" max="200" step="1" inputmode="numeric"></label>
+                        <label class="assistant-run-label" for="assistant-run-pause">Seconds between pages
+                            <input type="number" id="assistant-run-pause" data-testid="assistant-run-pause"
+                                   min="1" max="30" step="1" inputmode="numeric"></label>
+                    </div>
+                    <fieldset class="assistant-run-collect">
+                        <legend class="assistant-run-label">What WIMI may record</legend>
+                        <label class="assistant-run-choice">
+                            <input type="radio" name="assistant-run-collect" value="metadata"
+                                   id="assistant-run-collect-metadata" data-testid="assistant-run-collect-metadata" checked>
+                            Only right or wrong, the subject and the time
+                        </label>
+                        <label class="assistant-run-choice">
+                            <input type="radio" name="assistant-run-collect" value="with_text"
+                                   id="assistant-run-collect-text" data-testid="assistant-run-collect-text"
+                                   aria-describedby="assistant-run-text-warning">
+                            Also copy the question&rsquo;s text and explanation
+                        </label>
+                        <p class="assistant-run-text-warning" id="assistant-run-text-warning"
+                           data-testid="assistant-run-text-warning">WIMI copies the question's text and explanation from your question bank into your entries, each marked as copied from the bank. Your bank's terms may not allow copying, and the text goes to the model you chose. This choice is for this run only.</p>
+                    </fieldset>
+                    <p class="assistant-run-error" id="assistant-run-error" data-testid="assistant-run-error"
+                       role="alert" hidden></p>
+                    <div class="assistant-modal-actions">
+                        <button type="button" class="btn btn-secondary btn-sm" id="assistant-run-cancel"
+                                data-testid="assistant-run-cancel">Cancel</button>
+                        <button type="submit" class="btn btn-primary btn-sm" id="assistant-run-start"
+                                data-testid="assistant-run-start">Start</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- #1193 Wave 8: questions as choices. Before assistant.js, which uses it. -->
+    <script src="../js/assistant_questions.js"></script>
+    <!-- #1193 Wave 9: the steps of a long job. Before assistant.js, which uses it. -->
+    <script src="../js/assistant_progress.js"></script>
+    <!-- #1193 Wave 10: this turn's changes. Before assistant.js, which uses it. -->
+    <script src="../js/assistant_turn_changes.js"></script>
+    <script src="../js/assistant.js"></script>
+</body>
+</html>

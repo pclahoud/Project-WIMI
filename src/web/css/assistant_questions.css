@@ -1,0 +1,157 @@
+/*
+ * Questions as choices in the assistant panel (#1193 Wave 8, ask_user).
+ * The carousel assistant_questions.js draws in the conversation. Theme
+ * tokens only; no :empty (#134) and no capitals (#733).
+ */
+
+.assistant-questions {
+    border-left: 3px solid var(--color-primary);
+    background: var(--bg-secondary);
+}
+
+.assistant-questions-title {
+    margin: 0;
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
+}
+
+.assistant-questions-count {
+    margin: var(--space-xs) 0 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.assistant-questions-steps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    margin-top: var(--space-xs);
+}
+
+/* 24px targets, the WCAG 2.2 AA size the chips keep (2026-10-03). */
+.assistant-questions-step {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 var(--space-xs);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-full);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--font-size-xs);
+    cursor: pointer;
+}
+
+.assistant-questions-step[data-answered="true"] {
+    border-color: var(--color-primary);
+    color: var(--color-primary-text);
+}
+
+.assistant-questions-step[aria-current="step"] {
+    border-width: 2px;
+    font-weight: var(--font-weight-semibold);
+}
+
+.assistant-questions-step:focus-visible,
+.assistant-question-legend:focus-visible,
+.assistant-questions-note:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+}
+
+.assistant-question {
+    margin: var(--space-sm) 0 0;
+    padding: 0;
+    border: none;
+    min-width: 0;
+}
+
+.assistant-question[hidden] {
+    display: none;
+}
+
+.assistant-question-legend {
+    padding: 0;
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
+}
+
+.assistant-question-hint {
+    margin: var(--space-xs) 0 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.assistant-question-options {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    margin-top: var(--space-xs);
+}
+
+.assistant-question-option,
+.assistant-question-other-choice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    min-height: 24px;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.assistant-question-other {
+    flex-wrap: wrap;
+}
+
+.assistant-question-other-text {
+    flex: 1 1 10rem;
+    min-width: 0;
+}
+
+.assistant-question-text {
+    width: 100%;
+    margin-top: var(--space-xs);
+    resize: vertical;
+}
+
+.assistant-questions-error {
+    margin: var(--space-xs) 0 0;
+    color: var(--color-error-text);
+    font-size: var(--font-size-xs);
+}
+
+.assistant-questions-error[hidden] {
+    display: none;
+}
+
+.assistant-questions-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    margin-top: var(--space-sm);
+}
+
+.assistant-questions-nav .btn[hidden] {
+    display: none;
+}
+
+.assistant-questions-answers {
+    margin: var(--space-xs) 0 0;
+}
+
+.assistant-questions-answer-q {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}
+
+.assistant-questions-answer-a {
+    margin: 0 0 var(--space-xs);
+    color: var(--text-primary);
+    white-space: pre-wrap;
+}
+
+.assistant-questions-note {
+    margin: var(--space-xs) 0 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+}

@@ -50,14 +50,13 @@ NOTES_TAG_HEAVY = (
 )
 
 CARD = "!!document.querySelector('[data-testid=\"session-card-%d\"]')"
+# #831 Wave 2: the picker is now Edit Session's entries list, shown as soon
+# as the modal opens (it used to open only when Questions Incorrect went below
+# the logged count). The row's note preview is the same, so #34 still applies.
 OPEN_PICKER = """
 (() => {
   if (typeof editSession !== 'function') return false;
   editSession(%d);
-  const field = document.getElementById('edit-session-total-incorrect');
-  if (!field) return false;
-  field.value = '1';
-  field.dispatchEvent(new Event('input', {bubbles: true}));
   return true;
 })()
 """
@@ -110,8 +109,6 @@ def _seed(db) -> tuple[int, int, int, int]:
         ).id
         for i, notes in enumerate((NOTES_NESTED, NOTES_TAG_HEAVY))
     ]
-    # entries_completed drives the picker: it only opens when the edited
-    # incorrect count drops below the number of entries already logged.
     assert db.get_review_session(session.id).entries_completed == 2
     return exam.id, session.id, entries[0], entries[1]
 
@@ -124,7 +121,7 @@ def test_entry_picker_shows_notes_as_plain_text(
     # ---- Arrange -----------------------------------------------------
     exam_id, session_id, nested_id, tag_heavy_id = _seed(wimi_session.user.db)
 
-    # ---- Act: open the edit modal, then drop the incorrect count -----
+    # ---- Act: open the edit modal; its entries list draws the rows ----
     wimi_page.goto('session-setup', query={'exam_id': exam_id})
     assert _poll(wimi_page, CARD % session_id), f'Session card {session_id} never rendered'
     assert _poll(wimi_page, OPEN_PICKER % session_id), 'Edit modal never opened'

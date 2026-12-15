@@ -14,6 +14,37 @@ block_cipher = None
 project_root = Path(SPECPATH)
 src_dir = project_root / 'src'
 
+# ------------------------------------------------------------ bundle version
+# Info.plist's CFBundleShortVersionString, which Finder's Get Info shows. It
+# was the literal '1.0.0' until 0.5.0-beta, so every macOS release called
+# itself 1.0.0. It is now read from APP_VERSION, the one source the About
+# panel and the zip's name already use.
+#
+# Apple documents the key as three period-separated integers, so a
+# pre-release suffix ('-beta') is dropped here; the About panel and the
+# archive name keep the full version. An APP_VERSION that does not start
+# with three integers stops the build rather than shipping a guess.
+import re
+
+
+def _bundle_version(init_text):
+    """'0.5.0-beta' -> '0.5.0', from the text of src/app/__init__.py."""
+    for line in init_text.splitlines():
+        if line.startswith('APP_VERSION'):
+            value = line.split('=', 1)[1].strip().strip('\'"')
+            match = re.match(r'(\d+)\.(\d+)\.(\d+)(?:$|[-+])', value)
+            if match:
+                return '.'.join(match.groups())
+            raise SystemExit(
+                f"APP_VERSION {value!r} does not start with three numbers, "
+                "so the macOS bundle cannot carry it as its version"
+            )
+    raise SystemExit("APP_VERSION not found in src/app/__init__.py")
+
+
+BUNDLE_VERSION = _bundle_version(
+    (src_dir / 'app' / '__init__.py').read_text(encoding='utf-8'))
+
 # ---------------------------------------------------------------- build variant
 # Release or test (#144). Decided at BUILD time and baked into the bundle:
 # the test variant adds one runtime hook that marks the bundle as a test
@@ -29,36 +60,17 @@ if BUILD_VARIANT not in ('release', 'test'):
     raise SystemExit(f"WIMI_BUILD_VARIANT must be 'release' or 'test', not {BUILD_VARIANT!r}")
 TEST_BUILD = BUILD_VARIANT == 'test'
 
-# ------------------------------------------------- relation-extraction runtime
-# A SECOND, ORTHOGONAL flag (#60, owner's decision 2026-10-04): WIMI ships two
-# artifacts per platform, one carrying the relation-extraction runtime
-# (torch / transformers / gliner2) and one without. The user chooses at
-# download time, because bundling it for everyone roughly doubles the
-# installer -- PyQt6 + Qt + Chromium is 504 MB in the venv and this adds 1.2 GB
-# of site-packages, 769 MB of it torch (measured) -- for a feature many users
-# will not enable.
-#
-# WHY A SEPARATE FLAG AND NOT A THIRD VALUE OF WIMI_BUILD_VARIANT. The two
-# questions are independent: "does this bundle accept --test-mode" and "does
-# this bundle carry torch". A single enum would need release / test /
-# relations / test-relations, i.e. the product of the two spelled out by hand,
-# and a fifth concern later would make it eight names. Orthogonal flags
-# compose, and so does the folder name below. #144's instruction -- "Both
-# variants come from one spec and differ by that hook alone -- keep it that
-# way; a second spec would let them drift" -- is the reason this is here at all
-# rather than in a wimi_relations.spec.
-RELATIONS_FLAG = os.environ.get('WIMI_BUILD_RELATIONS', '0')
-if RELATIONS_FLAG not in ('0', '1'):
-    raise SystemExit(
-        f"WIMI_BUILD_RELATIONS must be '0' or '1', not {RELATIONS_FLAG!r}"
-    )
-RELATIONS_BUILD = RELATIONS_FLAG == '1'
-
-# The top-level distributions the relations artifact adds. Kept in step with
-# RELATIONS_RUNTIME_PACKAGES in scripts/check_relations_runtime_imports.py,
-# which is the gate that keeps them off the startup path; this list is what
-# keeps them out of the default BUNDLE (see `excludes` below).
-RELATIONS_RUNTIME_PACKAGES = [
+# ------------------------------------------------ packages never bundled
+# The local relation-extraction runtime (#60) shipped as a second, larger
+# artifact until #1007 Wave 3 (2026-11-15) retired it: Find related topics
+# asks the student's assistant, and there is one artifact again. Nothing in
+# WIMI imports these any more. They stay EXCLUDED so the artifact is the same
+# whatever happens to be installed on the build machine: PyInstaller's
+# analysis is static, and a maintainer whose venv still has the old relations
+# requirements installed must not collect gigabytes of torch through some
+# third-party optional import. Same list and same effect as the default build
+# had before the retirement.
+NEVER_BUNDLED_PACKAGES = [
     'torch',
     'torchvision',
     'torchaudio',
@@ -74,26 +86,19 @@ RELATIONS_RUNTIME_PACKAGES = [
 
 runtime_hooks = []
 
-# Per-module collection overrides, passed to Analysis below. Empty for the
-# default artifact; the relations block adds transformers (#364). Declared here
-# rather than inside that block so the name always exists -- an `if` that is the
-# only place a variable is defined is a NameError waiting for the other branch.
+# Per-module collection overrides, passed to Analysis below. Empty: the one
+# override (transformers as source, #364) left with the relations build.
 module_collection_mode = {}
 if TEST_BUILD:
     runtime_hooks.append(str(project_root / 'packaging' / 'rthook_test_build.py'))
-if RELATIONS_BUILD:
-    runtime_hooks.append(str(project_root / 'packaging' / 'rthook_relations_build.py'))
-# The folder name is what tells them apart on disk, and it composes exactly as
-# the flags do -- which is the point of keeping them orthogonal:
+# Every build, AFTER the test hook (hooks run in list order): a release
+# build drops Qt WebEngine's own remote-debugger environment (#1080).
+runtime_hooks.append(str(project_root / 'packaging' / 'rthook_no_remote_debugger.py'))
+# The folder name is what tells the variants apart on disk:
 #
-#   dist/WIMI                 default
+#   dist/WIMI                 release
 #   dist/WIMI-test            test
-#   dist/WIMI-relations       relations
-#   dist/WIMI-test-relations  test + relations
-#
-# One line per flag. If this ever becomes a four-way conditional, the flag
-# design has drifted back into an enum.
-DIST_NAME = 'WIMI' + ('-test' if TEST_BUILD else '') + ('-relations' if RELATIONS_BUILD else '')
+DIST_NAME = 'WIMI' + ('-test' if TEST_BUILD else '')
 
 # Collect all web assets (HTML, CSS, JS, libraries, data)
 web_datas = [
@@ -102,6 +107,7 @@ web_datas = [
     (str(src_dir / 'web' / 'js'), 'web/js'),
     (str(src_dir / 'web' / 'lib'), 'web/lib'),      # Quill, KaTeX, and other libraries
     (str(src_dir / 'web' / 'data'), 'web/data'),    # Exam templates JSON
+    (str(src_dir / 'assets'), 'assets'),            # the window icon PNGs
 ]
 
 # Collect database schema files
@@ -248,6 +254,50 @@ hiddenimports = [
     'mcp.server',
     'mcp.server.fastmcp',
     'mcp_server',
+    'mcp_tools',
+    'mcp_tools._paging',
+    'mcp_tools.context',
+    'mcp_tools._common',
+    'mcp_tools.analytics',
+    'mcp_tools.anki',  # #1203 Wave 2: the Anki read tools
+    'mcp_tools.anki_access',  # #1203 Wave 1: how a tool reaches Anki
+    'mcp_tools.assessments',
+    'mcp_tools.ask_user',  # #1193 Wave 8
+    'mcp_tools.progress',  # #1193 Wave 9
+    'mcp_tools.bank_browser',
+    'mcp_tools.assistant_memory',
+    'mcp_tools.bank_page',
+    'mcp_tools.pane_access',  # #1104
+    'mcp_tools.dev',
+    'mcp_tools.entries',
+    'mcp_tools.exams',
+    'mcp_tools.images',  # #1153 Wave 3
+    'mcp_tools.import_format',
+    'mcp_tools.loop_runs',  # #1102 Wave 3
+    'mcp_tools.plans',
+    'mcp_tools.profile',
+    'mcp_tools.prompts',
+    'mcp_tools.propose_content',
+    'mcp_tools.propose_anki',  # #1203 Wave 3: the Anki change tools
+    'mcp_tools.propose_anki_options',  # #1203 Wave 5: deck options, scheduling, note types
+    'mcp_tools.propose_anki_notes',  # #1203 Wave 4: notes, images and media in Anki
+    'mcp_tools.proposals',
+    'mcp_tools.propose_plans',
+    'mcp_tools.resources',
+    'mcp_tools.screens',
+    'mcp_tools.sessions',
+    'mcp_tools.subjects',
+    'mcp_tools.turn_policy',  # #1193 Wave 1
+    # #1159 Wave 4 (plan risk 10): imported from inside
+    # proposal_ops_content.content_operations, named here so a frozen
+    # build cannot lose the level operations.
+    'database.proposal_ops_levels',
+    'database.proposal_ops_anki',  # #1203 Wave 3, imported inside register_builtin_ops
+    'database.proposal_ops_anki_options',  # #1203 Wave 5, imported inside register_builtin_ops
+    'database.proposal_ops_anki_notes',  # #1203 Wave 4, imported inside register_builtin_ops
+    'app.anki.field_html',  # #1203 Wave 4, imported inside the note tools
+    'app.data_folder',
+    'app.profile_choice',
     'anyio',
     'anyio._backends',
     'anyio._backends._asyncio',
@@ -255,6 +305,122 @@ hiddenimports = [
     'pydantic_settings',
     'httpx',
     'httpx_sse',
+    # The assistant panel (#984 Wave 6). Its own modules, listed like the
+    # MCP tool modules above, and keyring's backends: keyring finds them
+    # through entry points at run time, which PyInstaller's analysis cannot
+    # follow, so each platform's backend and its helpers are named here.
+    # Listing another platform's backend is harmless: a module that is not
+    # installed is reported and skipped.
+    'app.assistant',
+    'app.assistant.client',
+    'app.assistant.conversation',
+    'app.assistant.engines',  # #1193 Wave 1
+    'app.assistant.engines.api',
+    'app.assistant.engines.base',
+    'app.assistant.engines.policy',
+    'app.assistant.jobs',
+    'app.assistant.keystore',
+    'app.assistant.loop',
+    'app.assistant.loop_runs',  # #1102 Wave 1
+    'app.loop_run_panel',  # #1102 Wave 3
+    'app.assistant.memory',  # #1089
+    'app.assistant.memory_ops',  # #1104
+    'app.assistant.providers',
+    'app.assistant.providers._http',
+    'app.assistant.providers._images',
+    'app.assistant.providers._sse',
+    'app.assistant.providers.anthropic',
+    'app.assistant.providers.base',
+    'app.assistant.providers.errors',
+    'app.assistant.providers.openai_compat',
+    'app.assistant.undone',  # #1128
+    'app.assistant_view',
+    'app.side_slot',
+    'app.browser_control',  # #1079
+    'app.browser_pane_control',  # #1079
+    'app.outside_activity',  # #1104
+    'app.browser_pane_activity',  # #1104
+    'app.bridge_domains.assistant_panel',
+    'app.bridge_domains.assistant_settings',
+    # #1193 Wave 5: the assistant's modules added since #984 Wave 6, so the
+    # list above is every module of app.assistant (a test reads the folder
+    # and both specs), and the plan engines behind them.
+    'app.assistant.actions',
+    'app.assistant.anki_actions',  # #1203 Wave 2
+    'app.assistant.direct_changes',  # #1117
+    'app.assistant.engine_install',  # #1193 Wave 2
+    'app.assistant.engine_signin',  # #1193 Wave 2
+    'app.assistant.engines.claude_plan',  # #1193 Wave 3
+    'app.assistant.engines.claude_scripted',  # #1193 Wave 3, test-mode slot
+    'app.assistant.engines.chatgpt_plan',  # #1193 Wave 4
+    'app.assistant.engines.codex_scripted',  # #1193 Wave 4, test-mode slot
+    'app.assistant.engines.panel_endpoint',  # #1193 Wave 4
+    'app.assistant.guard',  # #1079
+    'app.assistant.media_release',  # #1153
+    'app.assistant.progress',  # #1193 Wave 9
+    'app.assistant.questions',  # #1193 Wave 8
+    'app.assistant.relations',  # #1007 Wave 2
+    'app.assistant.writing_rules',
+    # The Claude Agent SDK (MIT) and its one new dependency, sniffio. The
+    # SDK is imported inside a function of engines.claude_plan only, so its
+    # modules are named here rather than left to that one import. Its
+    # PYTHON only: the wheel's claude_agent_sdk/_bundled/claude is a Claude
+    # Code binary WIMI may not redistribute (plan R1, "All rights
+    # reserved"). PyInstaller collects it only through a hook or this file,
+    # pyinstaller-hooks-contrib 2026.7 has no hook for the package, and
+    # tests/test_build_spec_engine_binaries.py fails on any spec line that
+    # would collect it (collect_data_files, collect_all, a `_bundled` path)
+    # and on any Claude Code or Codex program in a built folder. Do not add
+    # `claude_agent_sdk.testing`: nothing imports it.
+    'claude_agent_sdk',
+    'claude_agent_sdk._cli_version',
+    'claude_agent_sdk._errors',
+    'claude_agent_sdk._version',
+    'claude_agent_sdk.client',
+    'claude_agent_sdk.query',
+    'claude_agent_sdk.types',
+    'claude_agent_sdk._internal',
+    'claude_agent_sdk._internal._client_app',
+    'claude_agent_sdk._internal._mcp_compat',
+    'claude_agent_sdk._internal._task_compat',
+    'claude_agent_sdk._internal.client',
+    'claude_agent_sdk._internal.message_parser',
+    'claude_agent_sdk._internal.query',
+    'claude_agent_sdk._internal.sdk_mcp_bridge',
+    'claude_agent_sdk._internal.session_import',
+    'claude_agent_sdk._internal.session_mutations',
+    'claude_agent_sdk._internal.session_resume',
+    'claude_agent_sdk._internal.session_store',
+    'claude_agent_sdk._internal.session_store_validation',
+    'claude_agent_sdk._internal.session_summary',
+    'claude_agent_sdk._internal.sessions',
+    'claude_agent_sdk._internal.transcript_mirror_batcher',
+    'claude_agent_sdk._internal.transport',
+    'claude_agent_sdk._internal.transport.subprocess_cli',
+    'sniffio',
+    'keyring',
+    'keyring.backend',
+    'keyring.core',
+    'keyring.errors',
+    'keyring.backends',
+    'keyring.backends.chainer',
+    'keyring.backends.fail',
+    'keyring.backends.null',
+    'keyring.backends.Windows',
+    'keyring.backends.macOS',
+    'keyring.backends.macOS.api',
+    'keyring.backends.SecretService',
+    'keyring.backends.libsecret',
+    'keyring.backends.kwallet',
+    'jaraco.classes',
+    'jaraco.functools',
+    'jaraco.context',
+    'win32ctypes',
+    'win32ctypes.core',
+    'win32ctypes.pywin32',
+    'win32ctypes.pywin32.win32cred',
+    'secretstorage',
+    'jeepney',
     'uvicorn',
     'uvicorn.config',
     'uvicorn.main',
@@ -282,81 +448,6 @@ hiddenimports = [
     'typing_extensions',
     'typing_inspection',
 ]
-
-# ------------------------------------------- relations runtime, when asked for
-# UNVERIFIED ON A REAL BUILD. Written on Linux, where WIMI does not ship, so
-# nothing below has been through PyInstaller on Windows or macOS. A torch
-# bundle is well known for hidden-import and DLL/dylib-collection surprises,
-# and the first real build on each platform should be expected to need
-# additions here. Say so rather than letting a later maintainer read this as
-# tested (#60).
-#
-# torch and transformers are left to pyinstaller-hooks-contrib, which carries
-# maintained hooks for both. That package is already pinned in
-# requirements-prod.txt (2026.7) for precisely this class of reason: it is a
-# build-time code generator that decides what ends up in the bundle, and an
-# unpinned transitive is how #135 shipped a Chromium nobody had tested.
-# Re-implementing its torch hook here would mean maintaining a copy that
-# drifts from it.
-#
-# gliner2 gets collect_all because it almost certainly has no contributed hook
-# and ships package data (model and schema configuration) that a pure import
-# scan does not see.
-#
-# Model WEIGHTS are not here and must never be: they download on first use
-# into app_data/models/ (owner's decision, #59's D2). Only the runtime ships.
-if RELATIONS_BUILD:
-    from PyInstaller.utils.hooks import collect_all
-
-    hiddenimports = hiddenimports + ['torch', 'transformers', 'gliner2']
-
-    try:
-        _g_datas, _g_binaries, _g_hidden = collect_all('gliner2')
-    except Exception as exc:
-        raise SystemExit(
-            "WIMI_BUILD_RELATIONS=1 but gliner2 could not be collected: "
-            f"{exc!r}.\n"
-            "Install the runtime from the CPU index first:\n"
-            "    pip install -r requirements-relations.txt "
-            "--index-url https://download.pytorch.org/whl/cpu "
-            "--extra-index-url https://pypi.org/simple\n"
-            "scripts/check_build_env.py --relations checks this before the "
-            "build reaches here."
-        )
-    datas = datas + _g_datas
-    binaries = binaries + _g_binaries
-    hiddenimports = hiddenimports + _g_hidden
-
-    # transformers must be collected as SOURCE FILES, not into the PYZ (#364).
-    #
-    # transformers 5.18's `auto_docstring` decorator reads a decorated
-    # function's source path and assumes it is at least `.../models/<x>/f.py`:
-    #
-    #     transformers/utils/auto_docstring.py:2979, in get_model_name
-    #         if path.split(os.path.sep)[-3] != "models":
-    #     IndexError: list index out of range
-    #
-    # Inside the PYZ archive `co_filename` is a short relative path, so `[-3]`
-    # does not exist and the import dies. The chain is
-    # `gliner2 -> peft -> transformers.models.bloom -> processing_utils`, so it
-    # fires the moment GLiNER2 is imported -- i.e. the first time a student
-    # uses the feature, in the artifact they took the larger download for.
-    #
-    # Measured on a MacBook Pro M1 inside the frozen .app:
-    #
-    #     as master, + peft        -> IndexError
-    #     'pyz+py'                 -> SAME IndexError (code still runs from PYZ)
-    #     'py'                     -> works; model loads, extraction correct
-    #
-    # `'pyz+py'` looking like the safer, more inclusive option and NOT working
-    # is the part worth remembering.
-    #
-    # Scoped to RELATIONS_BUILD so the default artifact is untouched. The
-    # mechanism is not macOS-specific -- it is about PyInstaller's archive, not
-    # the platform -- but it has only been MEASURED on macOS. If a Windows
-    # relations build ever fails differently here, that is new information
-    # rather than a contradiction.
-    module_collection_mode['transformers'] = 'py'
 
 a = Analysis(
     [str(src_dir / 'app' / 'main.py')],
@@ -406,50 +497,14 @@ a = Analysis(
         'isort',
         'app_data_test',
         'app_data_test_diag',
-        # The relation-extraction runtime, unless this is the relations build
-        # (#60). Excluding it is not belt-and-braces -- it is what makes the
-        # DEFAULT artifact deterministic. PyInstaller's analysis is static and
-        # ignores import scope and try/except guards, so a developer building
-        # the default artifact on a machine that has the relations venv
-        # installed would otherwise collect gigabytes of torch into it from a
-        # function-level import. scripts/check_relations_runtime_imports.py
-        # stops a module-scope import reaching the startup path; this stops
-        # either kind reaching the default BUNDLE.
-        *([] if RELATIONS_BUILD else RELATIONS_RUNTIME_PACKAGES),
+        # The retired relation-extraction runtime (#60, #1007 Wave 3); see
+        # NEVER_BUNDLED_PACKAGES above for why it is still excluded.
+        *NEVER_BUNDLED_PACKAGES,
     ],
     cipher=block_cipher,
     noarchive=False,
     module_collection_mode=module_collection_mode,
 )
-
-# Drop torch's VENDORED LICENCE TREE from the bundle (#408, owner's decision
-# 2026-10-06). PyInstaller copies torch's .dist-info in whole, and its
-# licenses/ subtree nests third_party/flash-attention/third_party/aiter/
-# 3rdparty/composable_kernel/docs/LICENSE.rst -- 137 characters relative to the
-# Windows dist root, 149 inside a macOS .app. Under Windows' default MAX_PATH
-# that leaves a recipient ~123 characters for wherever they unzip, and an
-# extractor that runs out skips the file SILENTLY.
-#
-# Only licenses/ goes. The rest of the .dist-info (METADATA, RECORD, ...) stays,
-# because transformers reads torch's version through importlib.metadata.
-#
-# THIS IS A PATH FIX THAT COULD REMOVE A LICENCE TEXT, so it is paired with
-# #336: scripts/stage_license_files.py copies the same texts from the
-# installed distribution -- not from this bundle -- flattened into
-# licenses/third-party/torch-<version>/ with a FILES.txt map, and REFUSES the
-# build if that folder comes out empty. Both halves key off the same
-# WIMI_BUILD_RELATIONS=1, set by both build scripts. Never land one without
-# the other.
-if RELATIONS_BUILD:
-    def _is_torch_licence_tree(dest):
-        parts = dest.replace('\\', '/').split('/')
-        return (len(parts) > 2 and parts[0].startswith('torch-')
-                and parts[0].endswith('.dist-info') and parts[1] == 'licenses')
-
-    _dropped = [d for d in a.datas if _is_torch_licence_tree(d[0])]
-    a.datas = [d for d in a.datas if not _is_torch_licence_tree(d[0])]
-    print(f"[#408] dropped {len(_dropped)} files of torch's vendored licence "
-          f"tree; conveyed via licenses/third-party/ instead")
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
@@ -478,7 +533,7 @@ exe = EXE(
     target_arch='arm64',
     codesign_identity=None,
     entitlements_file='entitlements.plist',
-    icon=None,  # Future: 'assets/wimi.icns'
+    icon=str(project_root / 'assets' / 'wimi.icns'),  # WIMI the fox (scripts/build_icons.py)
 )
 
 coll = COLLECT(
@@ -495,12 +550,19 @@ coll = COLLECT(
 app = BUNDLE(
     coll,
     name=DIST_NAME + '.app',
-    icon=None,  # Future: 'assets/wimi.icns'
+    icon=str(project_root / 'assets' / 'wimi.icns'),  # WIMI the fox (scripts/build_icons.py)
     bundle_identifier='com.wimi.app.test' if TEST_BUILD else 'com.wimi.app',
+    # Written by PyInstaller as CFBundleShortVersionString; see
+    # BUNDLE_VERSION at the top. Not in info_plist, which would override it.
+    version=BUNDLE_VERSION,
     info_plist={
         'NSHighResolutionCapable': True,
-        'CFBundleShortVersionString': '1.0.0',
         'CFBundleDisplayName': 'WIMI',
+        # Qt 6.11.2's frameworks are built with minos 13.0 (#993, read off
+        # QtCore's LC_BUILD_VERSION). Declaring it makes macOS 12 and older
+        # refuse the app with "requires a newer version of macOS" instead
+        # of letting it crash at launch with a dyld error.
+        'LSMinimumSystemVersion': '13.0',
         # Required before anything in this bundle touches the microphone
         # (#59). macOS does not hand a process without this key an error
         # -- it KILLS it, so the absence would surface as an unexplained

@@ -241,3 +241,36 @@ def test_the_docstring_states_the_guarantee_it_now_has():
     assert 're-entrant since #95' in doc, (
         'the reason the old claim was false should stay recorded'
     )
+
+
+@pytest.mark.database
+def test_1159_a_failure_after_the_level_sync_leaves_the_list_unchanged(user_db, seeded):
+    """The outline's new levels are written inside the import's transaction.
+
+    The file adds the level `Cusp`; the injection trips on the first subject
+    created, after the list has been rewritten. Kills syncing the list in a
+    transaction of its own, before the import's.
+    """
+    def levels():
+        return [tuple(row) for row in user_db.fetchall(
+            "SELECT * FROM hierarchy_level_definitions WHERE exam_context_id = ?"
+            " ORDER BY id", (seeded.id,))]
+
+    before = levels()
+    real_execute = user_db.execute
+
+    def failing_execute(sql, params=()):
+        if 'INSERT INTO subject_nodes' in sql:
+            raise sqlite3.OperationalError('injected failure after the level sync')
+        return real_execute(sql, params)
+
+    file = _busy_file() + [{'name': 'Cuspy', 'level_type': 'Cusp'}]
+    assert user_db.plan_subject_import(seeded.id, file)['levels']['added']
+    user_db.execute = failing_execute
+    try:
+        with pytest.raises(Exception):
+            user_db.apply_subject_import(seeded.id, file)
+    finally:
+        user_db.execute = real_execute
+
+    assert levels() == before

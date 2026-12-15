@@ -19,7 +19,16 @@ old "Related Topics (Siblings)" panel had before issue #14 removed it.
 What may exist at zero is exactly one quiet action and nothing else — no
 section, no card, no heading, no empty-state text.
 
-The subject seeded below has entries and children, so the rest of the
+**Narrowed by #1007 Wave 4 (owner's decision 6, coordinator 2026-11-15):
+"no relations" became "no neighbours".** The deep dive now draws a graph of
+a subject's parents, children and confirmed relations inside this card, so a
+subject with a parent or a child has something to show even with zero
+relations, and gets the card. Only a subject with nothing around it -- no
+parent, no child, no relation -- still degrades to the one quiet action.
+The first test below pins that case (its subject is a root with no
+children); the second pins the new one.
+
+The subject seeded for the first test has an entry, so the rest of the
 page is full: the panel being absent has to be a decision about
 relations, not a page that failed to render.
 
@@ -45,9 +54,10 @@ def _seed(db):
         exam_context=exam.exam_name, name='EM Cardiovascular',
         level_type='System', exam_weight_low=20, exam_weight_high=20,
     )
+    # A root with no children and no relations: no neighbours at all.
     htn = db.create_subject_node(
         exam_context=exam.exam_name, name='EM Hypertension',
-        level_type='Topic', parent_id=cardio.id,
+        level_type='Topic',
     )
     session = db.create_review_session(
         exam_context_id=exam.id, total_questions=1, total_incorrect=1,
@@ -59,7 +69,7 @@ def _seed(db):
         explanation='Renin-angiotensin.', primary_subject_ids=[htn.id],
     )
     db.conn.commit()
-    return exam.id, htn.id
+    return exam.id, htn.id, cardio.id
 
 
 @pytest.mark.slow
@@ -68,7 +78,7 @@ def test_zero_relations_renders_no_empty_container(
     wimi_session: WimiTestSession, wimi_page: WimiPage,
 ) -> None:
     # ---- Arrange -----------------------------------------------------
-    exam_id, subject_id = _seed(wimi_session.user.db)
+    exam_id, subject_id, _cardio = _seed(wimi_session.user.db)
 
     # ---- Act ---------------------------------------------------------
     wimi_page.goto('subject-deep-dive', query={'subject': subject_id,
@@ -132,3 +142,45 @@ def test_zero_relations_renders_no_empty_container(
         "(() => { const el = document.getElementById('totalMistakes'); "
         "return el ? el.textContent.trim() : null; })()"
     ) == '1'
+
+
+@pytest.mark.slow
+@pytest.mark.regression
+def test_zero_relations_with_a_child_draws_the_map_card(
+    wimi_session: WimiTestSession, wimi_page: WimiPage,
+) -> None:
+    """#1007 Wave 4's half: a neighbour is enough for the card.
+
+    ``EM Cardiovascular`` has no relations and one child, so it gets the
+    card with the graph in it -- and still no list, because a list of zero
+    relations would be exactly the empty container decision 11 forbids.
+    """
+    exam_id, _htn, cardio_id = _seed(wimi_session.user.db)
+    wimi_session.user.db.add_edge(cardio_id, _htn)
+    wimi_session.user.db.conn.commit()
+    wimi_page.goto('subject-deep-dive', query={'subject': cardio_id, 'exam': exam_id})
+
+    drawn = None
+    for _ in range(100):
+        drawn = wimi_page.eval_js(
+            "!!document.querySelector('[data-testid=\"deep-dive-map-node-centre\"]')")
+        if drawn:
+            break
+        wimi_page.wait_for_timeout(100)
+    assert drawn, 'A subject with a child drew no graph'
+
+    state = wimi_page.eval_js(
+        """
+        (() => ({
+            panel: !!document.querySelector('[data-testid="deep-dive-relations-panel"]'),
+            list: !!document.querySelector('[data-testid="deep-dive-relations-list"]'),
+            child: !!document.querySelector(
+                '[data-testid^="deep-dive-map-node-child-"]'),
+            add: (document.querySelector('[data-testid="deep-dive-relations-add"]')
+                  || {}).textContent,
+        }))()
+        """
+    )
+    assert state == {
+        'panel': True, 'list': False, 'child': True, 'add': '+ Link a related topic',
+    }, state

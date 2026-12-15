@@ -45,12 +45,13 @@ def test_links_local_date_and_not_escape_js():
 
 
 @pytest.mark.unit
-def test_both_modals_follow_the_shared_pattern():
+def test_every_modal_follows_the_shared_pattern():
     surfaces = re.findall(r'<div class="cal-modal" data-modal-surface role="dialog" aria-modal="true" aria-labelledby="([^"]+)">', HTML)
-    assert sorted(surfaces) == ["cal-plan-title", "cal-remove-title"]
+    # The third is the series Remove dialog (#1003).
+    assert sorted(surfaces) == ["cal-plan-title", "cal-remove-title", "cal-series-title"]
     for title_id in surfaces:
         assert re.search(rf'<h2 class="modal-title" id="{title_id}">', HTML), title_id
-    assert HTML.count('class="cal-modal-backdrop"') == 2
+    assert HTML.count('class="cal-modal-backdrop"') == 3
     assert '../js/modal_dialog.js' in HTML
 
 

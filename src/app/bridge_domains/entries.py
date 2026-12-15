@@ -44,7 +44,9 @@ class EntryBridgeMixin:
                 notes_json=data.get('notes_json'),
                 primary_subject_ids=data.get('primary_subject_ids', []),
                 secondary_subject_ids=data.get('secondary_subject_ids', []),
-                tag_ids=data.get('tag_ids', [])
+                tag_ids=data.get('tag_ids', []),
+                # #831: absent means a mistake, as every entry was before.
+                is_correct=data.get('is_correct', False),
             )
 
             return serialize_response(True, data=self._serialize_question_entry(entry))
@@ -251,6 +253,10 @@ class EntryBridgeMixin:
             exam_context = config.exam_name
 
             all_subjects = []
+            # The entry form falls back to this list when the alias-aware one
+            # fails, and ranks and labels by axis either way (#1131).
+            dimensions = self.user_db.get_subject_dimension_names(exam_context)
+            no_dimension = {'dimension_id': None, 'dimension_name': None}
 
             def collect_subjects(nodes, parent_path=''):
                 for node in nodes:
@@ -261,7 +267,8 @@ class EntryBridgeMixin:
                         'name': node.name,
                         'path': current_path,
                         'level_type': node.level_type,
-                        'weight': node.exam_weight_low or 0
+                        'weight': node.exam_weight_low or 0,
+                        **dimensions.get(node.id, no_dimension),
                     })
 
                     if node.children:
@@ -316,13 +323,9 @@ class EntryBridgeMixin:
             else:
                 pp_id = int(primary_parent_id)
 
-            with self.user_db.transaction():
-                self.user_db.execute(
-                    "UPDATE entry_subject_mappings "
-                    "SET primary_parent_id = ? "
-                    "WHERE question_entry_id = ? AND subject_node_id = ?",
-                    (pp_id, entry_id, subject_node_id),
-                )
+            # #984 T4.0: the write is EntriesMixin.set_entry_primary_parent,
+            # which an accepted entry proposal calls too.
+            self.user_db.set_entry_primary_parent(entry_id, subject_node_id, pp_id)
 
             return serialize_response(True, data={'ok': True})
 

@@ -1,0 +1,32 @@
+/*
+ * The "Include correct answers" switch (#831 Wave 1), drawn by
+ * include_correct_switch.js in a card header or a section's title row.
+ * Linked by every page that mounts it: stylesheets here are per page.
+ */
+.include-correct-switch {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    min-height: 24px;
+    margin-left: auto;
+    margin-right: var(--space-sm);
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.include-correct-switch input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
+    accent-color: var(--color-primary);
+}
+
+/* The failed-save line: inline text, empty (and so zero-width) unless a
+   save failed. */
+.include-correct-switch-status {
+    color: var(--text-secondary);
+}

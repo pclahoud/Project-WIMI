@@ -12,7 +12,7 @@ positive control is the same link without ``time_max``, which must show more.
 The second is the bug the plan found: a type removed from the exam's list
 (#888) still sits on entries, so a link can carry it, but the error-type
 panel drew only the exam's list and ``applyTagFilter`` rebuilt the filter
-from the ticked boxes. With no box for the removed type, pressing Apply
+from the checked boxes. With no box for the removed type, pressing Apply
 silently dropped it and the page went on to show every entry under a
 "filtered" header. **This fails on master ``fde66e1``**: there the total
 after Apply is every entry (8), not the 2 that carry the type.
@@ -134,4 +134,4 @@ def test_a_removed_type_survives_apply(
     box = (f"document.querySelector('[data-testid=\"browser-tag-group-not-listed\"]"
            f" [data-testid=\"browser-tag-checkbox-{ids['removed']}\"]')")
     assert wimi_page.eval_js(f"!!{box} && {box}.checked"), (
-        "the removed type should be drawn, ticked, under 'No longer on this exam'")
+        "the removed type should be drawn, checked, under 'No longer on this exam'")

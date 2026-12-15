@@ -127,41 +127,10 @@ function hideBusyOverlay() {
 // Toasts
 // =========================================================================
 
-const Toast = {
-    container: null,
-
-    init() {
-        if (!this.container) {
-            this.container = document.createElement('div');
-            this.container.className = 'pf-toast-container';
-            document.body.appendChild(this.container);
-        }
-    },
-
-    show(type, title, message, duration = 5000) {
-        this.init();
-        const toast = document.createElement('div');
-        toast.className = `pf-toast pf-toast--${type}`;
-        toast.setAttribute('data-testid', 'profile-toast');
-        toast.innerHTML = `
-            <div>
-                <p class="pf-toast-title">${WimiEscape.html(title)}</p>
-                ${message ? `<p class="pf-toast-message">${WimiEscape.html(message)}</p>` : ''}
-            </div>
-        `;
-        this.container.appendChild(toast);
-        requestAnimationFrame(() => toast.classList.add('show'));
-        setTimeout(() => {
-            toast.classList.remove('show');
-            setTimeout(() => toast.remove(), 300);
-        }, duration);
-        return toast;
-    },
-
-    success(title, message) { return this.show('success', title, message); },
-    error(title, message) { return this.show('error', title, message); },
-    info(title, message) { return this.show('info', title, message); }
-};
+// Toasts are toast.js's (#417): one implementation, announced through a live
+// region that exists before the first toast. `Toast` is its window global and
+// takes the same calls this file's own copy did. profiles.css paints them.
+WimiToast.configure({ look: 'profile', testid: 'profile-toast' });
 
 // =========================================================================
 // Rendering
@@ -893,7 +862,7 @@ function openImportPreviewModal(preview) {
     }
     const replaceConfirm = document.getElementById('importReplaceConfirm');
     if (replaceConfirm) replaceConfirm.checked = false;
-    // Ticked every time the modal opens: keeping images is the answer that
+    // Checked every time the modal opens: keeping images is the answer that
     // cannot lose anything, and the student has to choose deletion (#150).
     const keepMedia = document.getElementById('importReplaceKeepMedia');
     if (keepMedia) keepMedia.checked = true;
@@ -948,7 +917,7 @@ function updateImportControls() {
 /**
  * Whether an archive actually holds image files (#497).
  *
- * Not `media.included`: that is the export-time CHOICE, ticked by default,
+ * Not `media.included`: that is the export-time CHOICE, checked by default,
  * so a profile with no images exports as `included: true, file_count: 0`.
  * Keying on it printed "Includes 0 media files" and, worse, the weaker
  * replace warning for an archive that puts nothing back.
@@ -963,7 +932,7 @@ function archiveCarriesImages(media) {
  *
  * The checkbox is abstract on its own: what matters is how many images the
  * chosen profile holds and whether the archive carries any. An archive
- * with no image files is the case the bug was filed for — unticking there
+ * with no image files is the case the bug was filed for — unchecking there
  * deletes every image and puts nothing back — and that includes the default
  * export of a profile that has none, not only an export without media.
  */

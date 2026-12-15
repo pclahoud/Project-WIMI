@@ -69,7 +69,9 @@ def _python_defaults() -> dict:
 def test_the_readers_find_what_they_should():
     """Controls: a reader that finds nothing makes every test below pass."""
     fields, defaults = _page_fields(), _defaults()
-    assert len(fields) >= 40 and len(defaults) >= 40, (len(fields), len(defaults))
+    # 39 fields since #146 retired the efficiency band control (2026-11-17);
+    # the floor is a reader check, not a count of the page.
+    assert len(fields) >= 35 and len(defaults) >= 35, (len(fields), len(defaults))
     assert {"theme_name", "pane_open_mode", "stt_model_size"} <= fields
 
 

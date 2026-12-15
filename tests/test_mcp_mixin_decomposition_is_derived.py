@@ -18,7 +18,7 @@ import pytest
 from database.user_db import UserDatabase
 
 REPO = Path(__file__).resolve().parents[1]
-SRC = REPO / "src" / "mcp_server.py"
+SRC = REPO / "src" / "mcp_tools" / "dev.py"  # moved out of mcp_server.py (#984 Wave 2)
 
 
 def _bases():
@@ -29,7 +29,7 @@ def _bases():
 def test_the_map_is_built_from_the_composed_class_not_a_literal():
     text = SRC.read_text(encoding="utf-8")
     body = text[text.index("def verify_mixin_decomposition"):]
-    body = body[:body.index("\ndef ", 10)]
+    body = body[:body.index("    def get_database_stats")]
     assert "UserDatabase.__bases__" in body
     assert "checks[base.__name__] = public" in body
 

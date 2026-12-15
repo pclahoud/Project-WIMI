@@ -46,7 +46,12 @@ from wimi_test.session import WimiTestSession
 from _helpers.tree_expand import expand_whole_tree
 
 
-CHIP_DUAL_PATTERN = re.compile(r"\d+(?:\.\d+)?\s*%\s*•\s*~\d+(?:\.\d+)?\s*q")
+# A relative share carries the "(rel)" marker between the percentage and the
+# question count. On an exam without dimensions it never drew until #454
+# put ``relative_weight`` in the plain hierarchy payload; the dimensioned
+# path always drew it.
+CHIP_DUAL_PATTERN = re.compile(
+    r"\d+(?:\.\d+)?\s*%\s*(?:\(rel\)\s*)?•\s*~\d+(?:\.\d+)?\s*q")
 CHIP_PCT_ONLY_PATTERN = re.compile(r"\d+(?:\.\d+)?\s*%(?!\s*•)")
 
 

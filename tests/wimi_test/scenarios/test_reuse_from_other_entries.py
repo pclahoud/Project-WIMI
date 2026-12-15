@@ -381,7 +381,7 @@ def test_attach_existing_header_buttons_and_picker(
         f"in renderAttachExistingList."
     )
 
-    # Tick the checkbox.
+    # Check the box.
     wimi_page.eval_js(
         f"""
         (() => {{
@@ -401,10 +401,10 @@ def test_attach_existing_header_buttons_and_picker(
         " return !!(b && !b.disabled);"
         "})()",
         timeout_ms=2000,
-        description="confirm button enabled after checkbox tick",
+        description="confirm button enabled after checking a checkbox",
     )
     assert confirm_enabled, (
-        "Confirm button did not enable after ticking a checkbox. "
+        "Confirm button did not enable after checking a checkbox. "
         "Check updateAttachExistingConfirmButton wiring on change."
     )
 

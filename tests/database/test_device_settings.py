@@ -322,3 +322,30 @@ class TestLegacyHandover:
             assert [r["device_id"] for r in rows] == [DESKTOP]
         finally:
             reopened.close()
+
+
+# ==================== the assistant's model settings (#984 Wave 6) ====================
+
+class TestAssistantSettingsStayOnTheirComputer:
+    def test_a_second_device_does_not_inherit_the_model_choice(
+        self, db_path, desktop
+    ):
+        """m043's three columns are this computer's: the provider pairs with
+        a key in this computer's credential store, and a local endpoint names
+        a server on this computer. The profile file is shared; the choice is
+        not."""
+        desktop.update_settings(
+            assistant_provider="local",
+            assistant_model="desktop-model",
+            assistant_endpoint="http://127.0.0.1:1234/v1",
+        )
+        laptop = _laptop(db_path)
+        try:
+            device = laptop.get_device_settings()
+            assert (device.assistant_provider, device.assistant_model,
+                    device.assistant_endpoint) == (None, None, None)
+            merged = laptop.get_all_settings()
+            assert merged["assistant_provider"] is None
+        finally:
+            laptop.close()
+        assert desktop.get_device_settings().assistant_model == "desktop-model"

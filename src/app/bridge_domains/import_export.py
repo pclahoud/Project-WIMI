@@ -1,7 +1,6 @@
 """WIMI Import/Export bridge operations."""
 import json
 import os
-from datetime import date
 
 from PyQt6.QtCore import pyqtSlot
 
@@ -156,96 +155,68 @@ class ImportExportBridgeMixin:
             if not questions:
                 return serialize_response(False, error='No questions found in JSON file')
 
-            field_mappings = config.get('field_mappings', [])
             import_images = config.get('import_images', False)
             images_directory = config.get('images_directory', '')
 
-            # Parse session duration: 0 or empty means no limit (None)
-            duration = config.get('session_duration_minutes')
-            if duration is not None:
-                duration = int(duration) if duration else None
-                if duration == 0:
-                    duration = None
-
-            # Create review session
-            date_encountered = None
-            if config.get('date_encountered'):
-                date_encountered = date.fromisoformat(config['date_encountered'])
-
-            session = self.user_db.create_review_session(
-                exam_context_id=config['exam_context_id'],
+            # #1107: the one writer, shared with an accepted assistant
+            # proposal (import.session), so the two cannot differ.
+            imported = self.user_db.import_session_questions(
+                config['exam_context_id'],
+                questions,
+                config.get('field_mappings', []),
                 question_source_id=config.get('question_source_id'),
                 session_name=config.get('session_name'),
-                date_encountered=date_encountered,
-                total_questions=len(questions),
-                total_incorrect=len(questions),
-                session_duration_minutes=duration
+                date_encountered=config.get('date_encountered') or None,
+                session_duration_minutes=config.get('session_duration_minutes'),
+                session_kind=config.get('session_kind'),
             )
-
-            entries_created = 0
+            session = imported['session']
+            entries_created = len(imported['entries'])
             images_imported = 0
-            errors = []
+            errors = list(imported['errors'])
             warnings = []
 
-            for idx, question in enumerate(questions):
-                try:
-                    # Flatten nested fields, then apply field mappings
-                    question_flat = self._flatten_question_fields(question)
-                    entry_data = self._apply_field_mappings(question_flat, field_mappings)
+            # Images are files beside the JSON, so they stay here, with the
+            # media store, after the entries exist.
+            if import_images and images_directory:
+                for idx, entry in imported['entries']:
+                    q_images = questions[idx].get('images', []) or []
+                    if not isinstance(q_images, list):
+                        warnings.append(f'Q{idx+1}: images is not a list, skipped')
+                        continue
+                    for img_info in q_images:
+                        img_filename = ''
+                        try:
+                            img_filename = img_info.get('filename', '')
+                            if not img_filename:
+                                continue
+                            img_path = os.path.join(images_directory, img_filename)
+                            if not os.path.isfile(img_path):
+                                warnings.append(f'Q{idx+1}: Image not found: {img_filename}')
+                                continue
 
-                    # Create the entry as a draft
-                    entry = self.user_db.create_question_entry(
-                        review_session_id=session.id,
-                        user_answer=entry_data.get('user_answer', ''),
-                        correct_answer=entry_data.get('correct_answer', ''),
-                        question_id=entry_data.get('question_id'),
-                        perceived_difficulty=entry_data.get('perceived_difficulty'),
-                        time_spent_seconds=entry_data.get('time_spent_seconds'),
-                        reflection=entry_data.get('reflection'),
-                        explanation=entry_data.get('explanation'),
-                        notes=entry_data.get('notes')
-                    )
-                    entries_created += 1
+                            with open(img_path, 'rb') as img_f:
+                                img_bytes = img_f.read()
 
-                    # Import images if enabled
-                    if import_images and images_directory:
-                        q_images = question.get('images', [])
-                        for img_info in q_images:
-                            try:
-                                img_filename = img_info.get('filename', '')
-                                if not img_filename:
-                                    continue
-                                import os
-                                img_path = os.path.join(images_directory, img_filename)
-                                if not os.path.isfile(img_path):
-                                    warnings.append(f'Q{idx+1}: Image not found: {img_filename}')
-                                    continue
-
-                                with open(img_path, 'rb') as img_f:
-                                    img_bytes = img_f.read()
-
-                                if hasattr(self, 'media_manager') and self.media_manager:
-                                    media_info = self.media_manager.save_media_from_bytes(
-                                        entry_id=entry.id,
-                                        data=img_bytes,
-                                        original_filename=img_filename
-                                    )
-                                    self.user_db.add_entry_media(
-                                        entry_id=entry.id,
-                                        file_uuid=media_info.file_uuid,
-                                        original_filename=media_info.original_filename,
-                                        mime_type=media_info.mime_type,
-                                        file_size_bytes=media_info.file_size
-                                    )
-                                    images_imported += 1
-                                else:
-                                    warnings.append(f'Q{idx+1}: Media manager not available, skipped images')
-                                    break
-                            except Exception as img_e:
-                                warnings.append(f'Q{idx+1}: Image error ({img_filename}): {img_e}')
-
-                except Exception as entry_e:
-                    errors.append(f'Question {idx+1}: {entry_e}')
+                            if hasattr(self, 'media_manager') and self.media_manager:
+                                media_info = self.media_manager.save_media_from_bytes(
+                                    entry_id=entry.id,
+                                    data=img_bytes,
+                                    original_filename=img_filename
+                                )
+                                self.user_db.add_entry_media(
+                                    entry_id=entry.id,
+                                    file_uuid=media_info.file_uuid,
+                                    original_filename=media_info.original_filename,
+                                    mime_type=media_info.mime_type,
+                                    file_size_bytes=media_info.file_size
+                                )
+                                images_imported += 1
+                            else:
+                                warnings.append(f'Q{idx+1}: Media manager not available, skipped images')
+                                break
+                        except Exception as img_e:
+                            warnings.append(f'Q{idx+1}: Image error ({img_filename}): {img_e}')
 
             # Clear cached data
             if hasattr(self, '_pending_import_data'):
@@ -273,85 +244,17 @@ class ImportExportBridgeMixin:
             return serialize_response(False, error=f'Failed to import session: {e}')
 
     def _apply_field_mappings(self, question: dict, mappings: list) -> dict:
-        """
-        Apply field mappings to a question dict to build entry data.
-
-        Handles multiple source fields mapping to the same target
-        by concatenating in merge_order with <hr> separator.
-        """
-        # Group mappings by target
-        target_groups = {}
-        for mapping in mappings:
-            source = mapping.get('source', '')
-            target = mapping.get('target', '')
-            if not source or not target or target == '(skip)':
-                continue
-            merge_order = mapping.get('merge_order', 0)
-            if target not in target_groups:
-                target_groups[target] = []
-            target_groups[target].append((merge_order, source))
-
-        result = {}
-        for target, sources in target_groups.items():
-            # Sort by merge_order
-            sources.sort(key=lambda x: x[0])
-            values = []
-            for _, source_key in sources:
-                val = question.get(source_key)
-                if val is not None:
-                    values.append(str(val))
-            if values:
-                if target in ('perceived_difficulty', 'time_spent_seconds'):
-                    # Numeric fields: take first valid value
-                    try:
-                        result[target] = int(values[0])
-                    except (ValueError, TypeError):
-                        pass
-                else:
-                    result[target] = '<hr>'.join(values) if len(values) > 1 else values[0]
-
-        return result
+        """Apply field mappings to one question (#1107: the shared reading in
+        ``database.session_import``)."""
+        from database.session_import import apply_field_mappings
+        return apply_field_mappings(question, mappings)
 
     @staticmethod
     def _flatten_question_fields(question: dict) -> dict:
-        """
-        Flatten nested fields in a question dict into mappable string fields.
-
-        Converts:
-        - answer_choices (array of objects) -> answer_choices_text (string)
-        - anki_cards (array of objects) -> anki_card_ids (string)
-        The original fields are preserved for image handling etc.
-        """
-        flat = dict(question)
-
-        # Flatten answer_choices
-        choices = question.get('answer_choices')
-        if isinstance(choices, list) and choices:
-            lines = []
-            for c in choices:
-                prefix = f"{c.get('letter', '')}. " if c.get('letter') else ''
-                marker = ' [CORRECT]' if c.get('is_correct') else ''
-                lines.append(f"{prefix}{c.get('text', '')}{marker}")
-            flat['answer_choices_text'] = '\n'.join(lines)
-
-        # Flatten anki_cards
-        cards = question.get('anki_cards')
-        if isinstance(cards, list) and cards:
-            parts = []
-            for c in cards:
-                card_parts = []
-                if c.get('card_id'):
-                    card_parts.append(c['card_id'])
-                if c.get('card_name'):
-                    card_parts.append(c['card_name'])
-                if c.get('deck'):
-                    card_parts.append(f"deck: {c['deck']}")
-                if card_parts:
-                    parts.append(' | '.join(card_parts))
-            if parts:
-                flat['anki_card_ids'] = '; '.join(parts)
-
-        return flat
+        """Flatten ``answer_choices`` and ``anki_cards`` into mappable text
+        (#1107: the shared reading in ``database.session_import``)."""
+        from database.session_import import flatten_question_fields
+        return flatten_question_fields(question)
 
     # --- Import Mapping Profile CRUD bridges ---
 

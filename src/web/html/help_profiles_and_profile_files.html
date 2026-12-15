@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 25</p>
+                <p class="help-eyebrow">Chapter 26</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Profiles, and carrying one to another computer</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -113,13 +114,13 @@ profile you are in, because Delete is not offered there at all.
 
 ## Which profile opens at startup
 
-**Always ask at startup** is a tick box at the foot of the picker. With it on,
+**Always ask at startup** is a checkbox at the foot of the picker. With it on,
 WIMI always opens on the picker. With it off — the default — WIMI tries to go
 straight in, in this order: the profile you used last, if it is still valid;
 otherwise the only active profile, if there is exactly one; otherwise the
 picker.
 
-That last fall-through is why a machine with two profiles and the box unticked
+That last fall-through is why a machine with two profiles and the box unchecked
 still shows you the picker after you delete the one you were using. Nothing has
 gone wrong; there is simply no longer an obvious answer.
 
@@ -151,7 +152,7 @@ Two places, the same thing with one difference:
 - **Settings → Profile → Export profile…** exports the profile that is open. The one decision sits in the panel above the button.
 - **Export…** in a card's menu on the picker exports *that* profile, whichever it is, and asks the same question in a small dialog first. Its confirm button reads **Choose location…** rather than *Export*, because that is honestly what pressing it does next.
 
-The decision either way is **Include media files**, which is **ticked**. Its
+The decision either way is **Include media files**, which is **checked**. Its
 hint is the whole of the trade: images attached to entries, skipping media
 makes the export much smaller, but images will be missing after import.
 
@@ -159,7 +160,7 @@ Then your system's save dialog opens, pre-filled with a filename taken from the
 profile's username, and WIMI writes the file. If you type a name without the
 extension it is added for you.
 
-Leave the tick alone unless you have a reason. An export without media is a
+Leave the box checked unless you have a reason. An export without media is a
 legitimate thing — it is small, it is quick, and it is fine for carrying your
 written work and your tree to a second machine — but it is not a backup of your
 images, and the section on replacing a profile below is about the one way that
@@ -170,7 +171,7 @@ difference can cost you something.
 Also two places, and they converge on one screen:
 
 - **Import profile…** at the foot of the picker.
-- **Settings → Profile → Import profile…**, which opens the file dialog and then *takes you to the picker* to finish. That is not a glitch — there is one import screen in WIMI and it lives on the picker — but it is worth expecting, because Settings gives you no warning and cancelling leaves you on the picker rather than back where you were.
+- **Settings → Profile → Import profile…**, which opens the file dialog and then *takes you to the picker* to finish. That is not a glitch — there is one import screen in WIMI and it lives on the picker — but it is worth expecting, because Settings gives you no warning and canceling leaves you on the picker rather than back where you were.
 
 Pick a file and WIMI reads it without unpacking anything, then shows you
 **Import profile** with what it found:
@@ -192,7 +193,7 @@ refuse and does not overwrite. It appends a number — a second copy of *alice*
 arrives as *alice_2* — and the dialog tells you the name it is going to use.
 
 **Replace existing profile** is the other radio button. It reveals a chooser of
-the profiles you could replace, a tick box reading *I understand this replaces
+the profiles you could replace, a checkbox reading *I understand this replaces
 all data in the selected profile*, and the images question in the next section.
 
 Two things the replace path will not do:
@@ -211,7 +212,7 @@ numbers tell you nothing either way; what matters is the two things below.
 
 Both are checked before anything on your disk changes:
 
-- **The shape of the file.** WIMI will not open a file whose format it does not recognise, and it says so in those terms: this archive was exported from a newer version of WIMI, please update and try again.
+- **The shape of the file.** WIMI will not open a file whose format it does not recognize, and it says so in those terms: this archive was exported from a newer version of WIMI, please update and try again.
 - **How far the profile's own internal structure has moved.** A profile carries a record of every structural upgrade WIMI has applied to it. A file from an older WIMI is **upgraded on import**, automatically, and the preview tells you in advance: *this profile was exported from an older version of WIMI and will be upgraded during import*. A file from a newer WIMI, whose structure has moved past what this copy understands, is refused — and refused rather than opened half way, which is the right answer: there is no safe way to read structure you do not have.
 
 The practical rule that falls out: **update the receiving computer, not the
@@ -251,25 +252,25 @@ of them.
 
 ## Replacing a profile, and the question about images
 
-The replace path has one tick box that is worth stopping on, because it is the
+The replace path has one checkbox that is worth stopping on, because it is the
 only control in this area that can lose you something.
 
-**Keep the images already in this profile** is **ticked whenever the dialog
+**Keep the images already in this profile** is **checked whenever the dialog
 opens**, and a hint below it names how many images the profile you are
 replacing currently has. The rule itself is two lines:
 
-- **Ticked** — the images already in the profile stay, and the file's images are added to them.
-- **Unticked** — the profile's images are made to match the file exactly. Any the file does not carry are deleted, and that cannot be undone.
+- **Checked** — the images already in the profile stay, and the file's images are added to them.
+- **Unchecked** — the profile's images are made to match the file exactly. Any the file does not carry are deleted, and that cannot be undone.
 
-Unticking it is a real choice with a real use: it is how you say *make this
+Unchecking it is a real choice with a real use: it is how you say *make this
 profile exactly what the file says, images included*. It is styled as the
 warning it is.
 
 The case that makes the default matter is **a file that carries no images at
-all** — either because it was exported with *Include media files* unticked, or
-because the profile it came from had none. Replace with one of those and untick
+all** — either because it was exported with *Include media files* unchecked, or
+because the profile it came from had none. Replace with one of those and uncheck
 the box, and you have asked WIMI to delete every image in the target and put
-nothing back. It will do it, because that is what you said. Ticked, which is
+nothing back. It will do it, because that is what you said. Checked, which is
 where it starts, the same import leaves your images alone.
 
 The counts shown on the preview above are the ones to read before you decide:
@@ -285,7 +286,7 @@ Two honest caveats. The copy is verified before anything is allowed to proceed,
 and if it cannot be taken the replace stops rather than continuing without a
 safety net — which is the right way round, since a safety net nobody checked is
 worse than none. But it is a copy of the profile's data and **not of its
-images**: images are the tick box above's business, and unticking it means they
+images**: images are the checkbox above's business, and unchecking it means they
 are gone once the replace succeeds. And recovering from the copy is not a button
 in the app. Knowing it exists is worth something anyway, and so is the habit in
 the next paragraph.
@@ -309,8 +310,8 @@ The test is therefore not *does this look like a machine setting* but **does
 this value point at a machine**. Several settings fail the obvious guess:
 
 - **The question bank pane's zoom, where you dragged the divider, and the page it was last on stay behind.** They are about one screen and one window. But **the three choices about how the pane opens travel**, and so do **your question banks and their web addresses** — a web address means the same thing everywhere.
-- **The speech model size and the chosen microphone stay behind.** The microphone names a piece of hardware plugged into one computer; the model size names a file that was downloaded onto one computer, so carrying it would name something that is not there. But **the speech priming preference travels**, because it is a judgement about how you want decoding to behave and it is true of you on any machine.
-- **Each question bank's Desktop site tick stays behind**, because it is about how one browser behaves on one machine, and so does which banks you opened recently.
+- **The speech model size and the chosen microphone stay behind.** The microphone names a piece of hardware plugged into one computer; the model size names a file that was downloaded onto one computer, so carrying it would name something that is not there. But **the speech priming preference travels**, because it is a judgment about how you want decoding to behave and it is true of you on any machine.
+- **Each question bank's Desktop site checkbox stays behind**, because it is about how one browser behaves on one machine, and so does which banks you opened recently.
 - **The link to a sync folder stays behind**, necessarily: the two computers reach the same folder by different paths.
 - **The Anki switch and port stay behind; everything else about Anki travels**: your search templates, the refresh setting, how cards are shown, which fields are shown, the cards already fetched, and your answers about which cards look like each mistake. They describe your collection and your choices, not a machine.
 

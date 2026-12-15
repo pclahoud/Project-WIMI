@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 26</p>
+                <p class="help-eyebrow">Chapter 27</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Keeping one profile on two computers</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -80,26 +81,26 @@ What it is **not** is a cloud service.
 - **It is not continuous.** Nothing happens in the background on a timer. You press a button to send and a button to look.
 - **It does not merge.** If two computers both change the profile without seeing each other's work, WIMI will tell you so and make you choose. It will never try to blend two copies together.
 
-That last one is the design, not a limitation it apologises for. Merging two
+That last one is the design, not a limitation it apologizes for. Merging two
 divergent copies of a reflective journal would mean guessing, and a guess here
 would silently rewrite what you wrote.
 
 ## Setting it up
 
 It lives in **Settings → Data & Backup**, under the heading **Sync Across
-Devices**, behind a tick box reading **Enable Cloud Sync**.
+Devices**, behind a checkbox reading **Enable Cloud Sync**.
 
 <!-- tour
 page: settings
 anchor: settings-sync-enable
-text: Ticking this links the profile to a folder there and then, without Save,
+text: Checking this links the profile to a folder there and then, without Save,
   and copies nothing into it yet. Nothing syncs by itself afterwards: your
   profile reaches the folder only when you press Send this device's copy, and
   the link belongs to this computer, not to the profile.
 -->
 
 Unlike almost everything else on the Settings page, this box does not wait for
-**Save**: ticking it starts a short sequence straight away, and **Cancel** does
+**Save**: checking it starts a short sequence straight away, and **Cancel** does
 not undo it. Linking records the folder and writes no copy of your profile into
 it; the first copy arrives when you press **Send this device's copy**.
 
@@ -126,7 +127,7 @@ WIMI can use this folder but syncing may not work as expected, lists what it
 found, and closes with the useful sentence: *the folder is not set up until you
 choose.* Your choices are **Cancel** or **Use this folder anyway**.
 
-Nothing is recorded on the first attempt. Cancel and the tick box goes back to
+Nothing is recorded on the first attempt. Cancel and the checkbox goes back to
 where it was, with nothing linked and nothing written.
 
 The things it warns about are real and specific — a folder whose name your
@@ -195,7 +196,7 @@ is the reason it can be trusted.
 
 **From inside a folder, "there is nothing new" and "the other computer has not
 finished uploading yet" look exactly the same.** WIMI cannot tell them apart, so
-it never claims to. There is no tick, no "up to date" badge and no green dot
+it never claims to. There is no check mark, no "up to date" badge and no green dot
 anywhere in this feature.
 
 What there is instead is a section headed **Last looked at this folder**, and
@@ -424,14 +425,14 @@ Two practical habits follow:
 
 ## Turning it off
 
-Untick **Enable Cloud Sync**. The confirmation is the whole behaviour: *Cloud
+Uncheck **Enable Cloud Sync**. The confirmation is the whole behavior: *Cloud
 sync turned off. Nothing in the folder was changed.*
 
 WIMI forgets the link between this profile and that folder. It deletes nothing
 from the folder — the archives there are yours, and they stay.
 
 **It forgets the history as well as the folder, and that is worth knowing
-before you untick it casually.** What this computer had sent, and what it last
+before you uncheck it casually.** What this computer had sent, and what it last
 took, go with the link. Point the same profile at the same folder again later
 and WIMI no longer knows how this copy relates to what is sitting there: it can
 see the copies, and it cannot tell you whether yours is ahead, behind or the

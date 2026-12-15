@@ -16,6 +16,12 @@
         return api._callBridge('renameMedia', mediaId, newName);
     };
 
+    // #1031: one caption per image, shared by every entry it is on.
+    // A blank caption clears it.
+    api.updateMediaCaption = async function(mediaId, caption) {
+        return api._callBridge('updateMediaCaption', mediaId, caption == null ? '' : String(caption));
+    };
+
     api.deleteMedia = async function(entryId, mediaId) {
         return api._callBridge('deleteMedia', entryId, mediaId);
     };

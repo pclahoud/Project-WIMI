@@ -117,7 +117,8 @@ def _rgb(value: str) -> tuple[float, float, float]:
     functional form, while ``_wimiMixColor`` -- called directly for the
     pre-#322 control -- returns the hex it builds. Qt 6.9's Chromium also
     reports a resolved ``color-mix()`` as ``color(srgb 0.086 ...)``, floats in
-    0..1, which is why that branch exists at all.
+    0..1, which is why that branch exists at all (measured on Chromium 130;
+    WIMI moved to 140 in #993, 2026-11-12).
     """
     value = value.strip()
     if value.startswith('#'):

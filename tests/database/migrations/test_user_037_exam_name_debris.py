@@ -69,11 +69,18 @@ def _debris_profile(db):
     exam names. Since #888 ``create_tag`` files nothing (``exam_context`` is
     NULL), so the doomed exam's tag is filed by hand: that is the shape m037
     meets, and without it its tag rules would pass on nothing.
+
+    The same for question sources since #989: m037 runs before m040, and
+    ``create_question_source`` stores no exam name any more, so both exams'
+    banks are filed under their names by hand.
     """
     doomed = _build_exam(db, DOOMED)
     kept = _build_exam(db, KEPT)
     db.execute("UPDATE tags SET exam_context = ? WHERE id = ?",
                (DOOMED, doomed["tag"]))
+    for built, name in ((doomed, DOOMED), (kept, KEPT)):
+        db.execute("UPDATE question_sources SET exam_context = ? WHERE id = ?",
+                   (name, built["source"]))
     _old_delete(db, doomed["exam"].id)
     _unstamp_v37(db)
     return doomed, kept
@@ -268,7 +275,9 @@ def test_a_living_subject_under_a_debris_parent_survives(db):
 
 def test_a_debris_source_still_in_use_is_unfiled_and_an_unused_one_deleted(db):
     doomed, kept = _debris_profile(db)
-    unused = db.create_question_source("Unused bank", exam_context=DOOMED)
+    unused = db.create_question_source("Unused bank")
+    db.execute("UPDATE question_sources SET exam_context = ? WHERE id = ?",
+               (DOOMED, unused.id))
     db.create_review_session(exam_context_id=kept["exam"].id, total_questions=1,
                              total_incorrect=1, question_source_id=doomed["source"])
     db.conn.commit()

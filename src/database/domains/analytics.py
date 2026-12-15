@@ -10,13 +10,23 @@ class AnalyticsMixin:
 
     def get_analytics_overview(
         self,
-        exam_context_id: Optional[int] = None
+        exam_context_id: Optional[int] = None,
+        session_kind: Optional[str] = None,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Get high-level analytics overview for the dashboard.
 
         Args:
             exam_context_id: Filter by exam context (optional)
+            session_kind: Only entries from sessions of this kind (#998):
+                'practice', 'practice_exam', 'unspecified'; None or 'all'
+                filters nothing, which is the unfiltered figure exactly.
+            include_correct: Count questions logged as answered correctly
+                too (#831). False, the default, counts mistakes only.
+
+        Every figure counts entries except the two session counts, which
+        count sessions and so take no correct-entry filter.
 
         Returns:
             Dictionary with overview statistics:
@@ -30,7 +40,7 @@ class AnalyticsMixin:
                 'last_week': int,
                 'week_change': int,
                 'this_month': int,
-                'avg_difficulty': float,
+                'avg_difficulty': float | None,  # None when nothing is rated (#659)
                 'completion_rate': float
             }
         """
@@ -44,7 +54,15 @@ class AnalyticsMixin:
             where_conditions.append("rs.exam_context_id = ?")
             params.append(exam_context_id)
 
+        kind_sql, kind_params = self.session_kind_condition(session_kind)
+        if kind_sql:
+            where_conditions.append(kind_sql)
+            params.extend(kind_params)
+
         where_clause = " AND ".join(where_conditions)
+        # #831: the entry counts only. The session query below reuses
+        # where_clause and has no qe alias, so this is spliced per statement.
+        correct_and = self.correct_and(include_correct)
 
         # Total entries
         total_query = f"""
@@ -54,7 +72,7 @@ class AnalyticsMixin:
                 SUM(CASE WHEN qe.is_draft = 1 THEN 1 ELSE 0 END) as drafts
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
-            WHERE {where_clause}
+            WHERE {where_clause}{correct_and}
         """
         total_row = self.fetchone(total_query, tuple(params))
 
@@ -95,7 +113,7 @@ class AnalyticsMixin:
             SELECT COUNT(*) as count
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
-            WHERE {where_clause}
+            WHERE {where_clause}{correct_and}
                 AND DATE(rs.date_encountered) >= ?
                 AND DATE(rs.date_encountered) <= ?
         """
@@ -113,7 +131,7 @@ class AnalyticsMixin:
             SELECT COUNT(*) as count
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
-            WHERE {where_clause} AND rs.date_encountered >= ?
+            WHERE {where_clause}{correct_and} AND rs.date_encountered >= ?
         """
         this_month = self.fetchone(this_month_query, tuple(params + [month_ago.isoformat()]))['count'] or 0
 
@@ -122,9 +140,13 @@ class AnalyticsMixin:
             SELECT AVG(perceived_difficulty) as avg_difficulty
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
-            WHERE {where_clause} AND qe.perceived_difficulty IS NOT NULL
+            WHERE {where_clause}{correct_and} AND qe.perceived_difficulty IS NOT NULL
         """
-        avg_difficulty = self.fetchone(difficulty_query, tuple(params))['avg_difficulty'] or 0.0
+        # AVG over no rated rows is NULL, and that is the answer: a rating
+        # runs 1-5, so 0.0 is a value no student can give, and defaulting to
+        # it made the Avg Difficulty card read "0.0 out of 5" on an exam with
+        # nothing rated (#659, #289's rule: an unknown value is empty).
+        avg_difficulty = self.fetchone(difficulty_query, tuple(params))['avg_difficulty']
 
         # Completion rate
         completion_rate = (completed_entries / total_entries * 100) if total_entries > 0 else 0.0
@@ -142,7 +164,9 @@ class AnalyticsMixin:
             'last_week': last_week,
             'week_change': week_change,
             'this_month': this_month,
-            'avg_difficulty': round(avg_difficulty, 2),
+            'avg_difficulty': (
+                round(avg_difficulty, 2) if avg_difficulty is not None else None
+            ),
             'completion_rate': round(completion_rate, 1)
         }
 
@@ -150,17 +174,47 @@ class AnalyticsMixin:
         self,
         exam_context_id: Optional[int] = None,
         limit: int = 10,
-        include_children: bool = True
+        include_children: bool = True,
+        session_kind: Optional[str] = None,
+        include_correct: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Get mistake counts by subject for visualization.
 
+        **#973 (owner's option 1, 2026-11-12): a subject's rolled-up number is
+        the count of DISTINCT entries in its branch**, from the same walk
+        ``get_top_system_and_topic`` uses (``_primary_entry_branches``), so a
+        system's figure here is the figure on the Quick Analytics card. Before
+        #973 this ranked only subjects carrying a direct primary tag and
+        summed per child through ``_aggregate_hierarchy_counts``, which stops
+        at an untagged parent: a system nobody tags never ranked, an untagged
+        middle level cut its subtopics off from the system above it, and an
+        entry on two topics of one system counted twice there. Summing per
+        child (#973's option 2) is #983 and is deliberately not this.
+
+        Rules, all inherited from the walk:
+
+        * Primary tags only (#13); drafts count (#12).
+        * A subject appears when at least one entry reaches it -- tagged on it,
+          or anywhere beneath it -- whether or not it carries a tag itself.
+        * §5.4: an entry pinned to one parent reaches that parent's ancestors
+          only; an unpinned one reaches every ancestor.
+        * Archived subjects are neither ranked nor walked through.
+        * Unlike Top system, every axis is ranked: this list has always mixed
+          the dimensions of an exam, and #973 did not change that.
+
         Args:
             exam_context_id: Filter by exam context (optional)
             limit: Maximum number of subjects to return
-            include_children: Include child subject counts in parent totals.
-                When True, each subject's total_mistake_count includes mistakes
-                from all descendant subjects in the hierarchy.
+            include_children: When True (the default) rank by the branch's
+                distinct entry count, and compute ``avg_difficulty``,
+                ``last_mistake_date`` and ``trend`` over those same entries.
+                When False, by entries tagged on the subject directly.
+            session_kind: Only entries from sessions of this kind (#998):
+                'practice', 'practice_exam', 'unspecified'; None or 'all'
+                filters nothing, which is the unfiltered figure exactly.
+            include_correct: Count questions logged as answered correctly
+                too (#831). False, the default, counts mistakes only.
 
         Returns:
             List of dictionaries with subject analytics:
@@ -170,16 +224,18 @@ class AnalyticsMixin:
                     'subject_name': str,
                     'full_path': str,
                     'path_omitted_ancestors': [str, ...] | None,  # #301
-                    'mistake_count': int,        # Direct mistakes only
-                    'total_mistake_count': int,  # Including descendants (if include_children)
+                    'mistake_count': int,        # Tagged on the subject directly
+                    'total_mistake_count': int,  # Distinct entries in its branch (if include_children)
                     'percentage': float,
                     'exam_weight': float,
-                    'avg_difficulty': float,
+                    'avg_difficulty': float | None,  # None when unrated (#659)
                     'last_mistake_date': str,
                     'trend': str ('up', 'down', 'stable')
                 },
                 ...
             ]
+
+            Ties break by name, then id, as on the Quick Analytics card.
         """
         from datetime import datetime, timedelta
 
@@ -190,6 +246,11 @@ class AnalyticsMixin:
             where_conditions.append("rs.exam_context_id = ?")
             params.append(exam_context_id)
 
+        kind_sql, kind_params = self.session_kind_condition(session_kind)
+        if kind_sql:
+            where_conditions.append(kind_sql)
+            params.extend(kind_params)
+
         where_clause = " AND ".join(where_conditions)
 
         # Get total entries for percentage calculation
@@ -197,181 +258,70 @@ class AnalyticsMixin:
             SELECT COUNT(*) as total
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
-            WHERE {where_clause}
+            WHERE {where_clause}{self.correct_and(include_correct)}
         """
         total_entries = self.fetchone(total_query, tuple(params))['total'] or 1
 
-        # Get ALL subjects with their direct mistake counts (no LIMIT yet)
-        # Include parent_id for hierarchy aggregation
-        subject_query = f"""
-            SELECT
-                sn.id as subject_id,
-                sn.name as subject_name,
-                (COALESCE(sn.exam_weight_low, 0) + COALESCE(sn.exam_weight_high, sn.exam_weight_low, 0)) / 2.0 as exam_weight,
-                COALESCE(sn.exam_weight_low, 0) as exam_weight_low,
-                COALESCE(sn.exam_weight_high, sn.exam_weight_low, 0) as exam_weight_high,
-                COUNT(DISTINCT qe.id) as mistake_count,
-                AVG(qe.perceived_difficulty) as avg_difficulty,
-                MAX(rs.date_encountered) as last_mistake_date
-            FROM subject_nodes sn
-            JOIN entry_subject_mappings esm ON sn.id = esm.subject_node_id
-            JOIN question_entries qe ON esm.question_entry_id = qe.id
-            JOIN review_sessions rs ON qe.review_session_id = rs.id
-            WHERE {where_clause} AND esm.mapping_type = 'primary'
-            GROUP BY sn.id, sn.name, sn.exam_weight_low, sn.exam_weight_high
-        """
-        subject_rows = self.fetchall(subject_query, tuple(params))
+        walk = self._primary_entry_branches(exam_context_id, first_axis_only=False,
+                                            session_kind=session_kind,
+                                            include_correct=include_correct)
+        direct = walk['direct']
+        counted = walk['branch'] if include_children else direct
+        if not counted:
+            return []
 
-        # If include_children, aggregate counts up through hierarchy
-        if include_children and subject_rows:
-            # Split each subject's mistakes by the parent context the
-            # student chose, so the rollup can honour §5.4: an entry
-            # pinned to one parent must not also inflate the others.
-            # Without this a mistake on a subject with N parents reached
-            # all N of them.
-            # Scope to the same subjects the query above found by JOINing
-            # the table it joins -- NOT by an IN list of their ids (#199).
-            #
-            # The IN list was one placeholder per subject: 2,575 of them on
-            # a real outline, costing 1,613 ms against this join's 7 ms for
-            # a byte-identical row set. A long IN list is not slow to parse;
-            # it changes the PLAN. With it SQLite picks the composite
-            # idx_unique_entry_subject (question_entry_id, subject_node_id)
-            # and probes it once per element of the list, per entry. Without
-            # it, one probe on idx_entry_subjects_entry. The list multiplies
-            # the work by its own length, so the cost grew with the size of
-            # the student's outline -- 2.6 s of a 2.8 s dashboard open.
-            #
-            # The join is equivalent BY CONSTRUCTION, not by coincidence:
-            # subject_query above selects FROM subject_nodes joined to these
-            # same three tables, under the same where_clause and the same
-            # mapping_type = 'primary', with no LIMIT. Both therefore see
-            # exactly the same subject_node_ids. Keeping the join rather
-            # than dropping the predicate entirely means that stays true
-            # even if _aggregate_hierarchy_counts ever iterates the buckets
-            # instead of reading them per known node.
-            bucket_rows = self.fetchall(f"""
-                SELECT esm.subject_node_id AS sid,
-                       esm.primary_parent_id AS ppid,
-                       COUNT(DISTINCT qe.id) AS n
-                FROM entry_subject_mappings esm
-                JOIN question_entries qe ON qe.id = esm.question_entry_id
-                JOIN review_sessions rs ON rs.id = qe.review_session_id
-                JOIN subject_nodes sn ON sn.id = esm.subject_node_id
-                WHERE {where_clause}
-                  AND esm.mapping_type = 'primary'
-                GROUP BY esm.subject_node_id, esm.primary_parent_id
-            """, tuple(params))
-
-            context_buckets = {}
-            for brow in bucket_rows:
-                context_buckets.setdefault(brow['sid'], {})[brow['ppid']] = brow['n']
-
-            # No 'parent_id' key: the helper sources parents from
-            # subject_edges and only falls back to that legacy column for
-            # nodes with no edges at all. m004 backfilled one edge per
-            # existing parent_id, so omitting it costs nothing here and
-            # keeps this query off the column CLAUDE.md says not to read.
-            nodes_for_aggregation = [
-                {
-                    'id': row['subject_id'],
-                    'direct_count': row['mistake_count']
-                }
-                for row in subject_rows
-            ]
-            totals = self._aggregate_hierarchy_counts(
-                nodes_for_aggregation,
-                count_field='direct_count',
-                context_buckets=context_buckets,
+        # Names and weights for every active subject, in one statement: no id
+        # list, which #199 measured changing the plan on a real outline.
+        info = {
+            n['id']: n for n in self.fetchall(
+                "SELECT id, name, exam_weight_low, exam_weight_high "
+                "FROM subject_nodes WHERE status = 'active'"
             )
-        else:
-            totals = {row['subject_id']: row['mistake_count'] for row in subject_rows}
+        }
 
-        # Build intermediate results with totals
-        subjects_with_totals = []
-        for row in subject_rows:
-            subject_id = row['subject_id']
-            direct_count = row['mistake_count']
-            total_count = totals.get(subject_id, direct_count)
-            subjects_with_totals.append({
-                'subject_id': subject_id,
-                'subject_name': row['subject_name'],
-                'mistake_count': direct_count,
-                'total_mistake_count': total_count,
-                'exam_weight': row['exam_weight'] or 0.0,
-                'exam_weight_low': row.get('exam_weight_low', 0.0) or 0.0,
-                'exam_weight_high': row.get('exam_weight_high', 0.0) or 0.0,
-                'avg_difficulty': row['avg_difficulty'],
-                'last_mistake_date': row['last_mistake_date']
-            })
+        ranked = sorted(
+            (sid for sid in counted if sid in info),
+            key=lambda sid: (
+                -len(counted[sid]),
+                (info[sid]['name'] or '').lower(),
+                sid,
+            ),
+        )[:limit]
 
-        # Sort by total_mistake_count (or mistake_count if not aggregating) and apply limit
-        sort_key = 'total_mistake_count' if include_children else 'mistake_count'
-        subjects_with_totals.sort(key=lambda x: x[sort_key], reverse=True)
-        subjects_with_totals = subjects_with_totals[:limit]
-
-        # Calculate trends (last 7 days vs previous 7 days)
+        # Trend: last 7 days against the 7 before, over the same entries the
+        # count beside the arrow is made of.
         week_ago = (datetime.now() - timedelta(days=7)).date().isoformat()
         two_weeks_ago = (datetime.now() - timedelta(days=14)).date().isoformat()
+        entry_facts = walk['entries']
 
         results = []
-        for subj in subjects_with_totals:
-            subject_id = subj['subject_id']
-            # Use total for percentage if aggregating, otherwise direct
-            count_for_percentage = subj['total_mistake_count'] if include_children else subj['mistake_count']
-            percentage = (count_for_percentage / total_entries * 100) if total_entries > 0 else 0
+        for subject_id in ranked:
+            node = info[subject_id]
+            entries = counted[subject_id]
+            direct_count = len(direct.get(subject_id, ()))
+            total_count = len(entries) if include_children else direct_count
 
-            # Get full path.
-            #
-            # #301 filters archived ancestors out of it. The names it removed
-            # travel too, because **#314 renders this path on the dashboard's
-            # Top Subject card** and the alternative there would be a second
-            # unfiltered walk at the call site -- which is the disagreement
-            # #301 exists to remove. Today `analytics_preview.js` reads
-            # `full_path` only as a fallback for a missing name, so nothing
-            # renders the key yet; it is here so #314 does not have to choose
-            # between re-walking and shipping an unexplained short path.
-            full_path_info = self._build_subject_path_info(subject_id)
-            full_path = full_path_info['path']
+            low = node['exam_weight_low']
+            high = node['exam_weight_high']
+            weight_low = low or 0.0
+            weight_high = (high if high is not None else low) or 0.0
+            exam_weight = (weight_low + weight_high) / 2.0
 
-            # Calculate trend (based on direct counts for this node).
-            #
-            # Both halves filter esm.mapping_type = 'primary' to match the
-            # main subject query and the §5.4 bucket query above. Without it
-            # a secondary ("also tested") tag moved the arrow, so a subject
-            # could show a rising trend on the strength of entries that the
-            # count beside the arrow does not include.
-            #
-            # These are direct per-node counts (esm.subject_node_id = ?) with
-            # no descendant CTE and no ancestor walk, so they do NOT
-            # aggregate and §5.4 / primary_parent_id is inapplicable: the
-            # only criterion here is mapping_type.
-            recent_query = f"""
-                SELECT COUNT(*) as count
-                FROM question_entries qe
-                JOIN review_sessions rs ON qe.review_session_id = rs.id
-                JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-                    AND esm.mapping_type = 'primary'
-                WHERE {where_clause}
-                    AND esm.subject_node_id = ?
-                    AND rs.date_encountered >= ?
-            """
-            recent_count = self.fetchone(recent_query, tuple(params + [subject_id, week_ago]))['count'] or 0
-
-            previous_query = f"""
-                SELECT COUNT(*) as count
-                FROM question_entries qe
-                JOIN review_sessions rs ON qe.review_session_id = rs.id
-                JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-                    AND esm.mapping_type = 'primary'
-                WHERE {where_clause}
-                    AND esm.subject_node_id = ?
-                    AND rs.date_encountered >= ?
-                    AND rs.date_encountered < ?
-            """
-            previous_count = self.fetchone(previous_query, tuple(params + [subject_id, two_weeks_ago, week_ago]))['count'] or 0
-
-            # Determine trend
+            ratings = [
+                entry_facts[e]['difficulty'] for e in entries
+                if entry_facts[e]['difficulty'] is not None
+            ]
+            avg_difficulty = sum(ratings) / len(ratings) if ratings else None
+            dates = [
+                entry_facts[e]['encountered'] for e in entries
+                if entry_facts[e]['encountered'] is not None
+            ]
+            last_mistake_date = max(dates) if dates else None
+            days = [str(d)[:10] for d in dates]
+            recent_count = sum(1 for d in days if d >= week_ago)
+            previous_count = sum(
+                1 for d in days if two_weeks_ago <= d < week_ago
+            )
             if recent_count > previous_count:
                 trend = 'up'
             elif recent_count < previous_count:
@@ -379,33 +329,288 @@ class AnalyticsMixin:
             else:
                 trend = 'stable'
 
+            percentage = (total_count / total_entries * 100) if total_entries > 0 else 0
+
+            # Get full path.
+            #
+            # #301 filters archived ancestors out of it. The names it removed
+            # travel too, so a caller rendering the path never needs a second,
+            # unfiltered walk -- the disagreement #301 exists to remove.
+            full_path_info = self._build_subject_path_info(subject_id)
+            full_path = full_path_info['path']
+
             results.append({
                 'subject_id': subject_id,
-                'subject_name': subj['subject_name'],
+                'subject_name': node['name'],
                 'full_path': full_path,
                 # #301. Names when the path was shortened, `None` otherwise,
                 # never an empty list -- one rule across every payload.
                 'path_omitted_ancestors': (
                     full_path_info['omitted_ancestors'] or None
                 ),
-                'mistake_count': subj['mistake_count'],
-                'total_mistake_count': subj['total_mistake_count'],
+                'mistake_count': direct_count,
+                'total_mistake_count': total_count,
                 'percentage': round(percentage, 1),
-                'exam_weight': subj['exam_weight'],
-                'exam_weight_low': subj['exam_weight_low'],
-                'exam_weight_high': subj['exam_weight_high'],
-                'avg_difficulty': round(subj['avg_difficulty'] or 0.0, 2),
-                'last_mistake_date': subj['last_mistake_date'],
+                'exam_weight': exam_weight,
+                'exam_weight_low': weight_low,
+                'exam_weight_high': weight_high,
+                # None, not 0.0, when no entry on the subject is rated (#659).
+                'avg_difficulty': (
+                    round(avg_difficulty, 2)
+                    if avg_difficulty is not None else None
+                ),
+                'last_mistake_date': last_mistake_date,
                 'trend': trend
             })
 
         return results
 
+    def _primary_entry_branches(
+        self,
+        exam_context_id: Optional[int],
+        *,
+        first_axis_only: bool,
+        session_kind: Optional[str] = None,
+        include_correct: bool = False,
+        logged_only: bool = False,
+    ) -> Dict[str, Any]:
+        """Which entries reach which subject, by primary tag (#709, #973).
+
+        The one walk behind Top system / Top topic and ``get_subject_analytics``,
+        so the two cannot give one system two numbers. Returns::
+
+            {
+                'direct':  {subject_id: {entry_id, ...}},  # tagged on it
+                'branch':  {subject_id: {entry_id, ...}},  # it or beneath it
+                'parents': {subject_id: [active parent ids]},
+                'entries': {entry_id: {'difficulty', 'encountered',
+                                       'correct', 'totals_source'}},
+            }
+
+        * Primary tags only (#13); no ``is_draft`` predicate (#12).
+        * Archived subjects are neither counted nor walked through.
+        * Ancestors come from ``subject_edges`` whether or not the levels in
+          between carry entries, and ``branch`` holds SETS, so an entry on two
+          topics of one system is in that system once.
+        * §5.4: an entry with no ``primary_parent_id`` reaches every ancestor
+          of its subject; one pinned to a parent reaches that parent and its
+          ancestors only; a pin naming a parent the subject no longer has
+          reaches no ancestor (it still counts on the subject itself).
+        * ``first_axis_only``: on an exam with dimensions keep only subjects in
+          the exam's first active axis (lowest ``display_order``). Top system
+          needs it (#709); the subject list does not use it.
+        * Mistakes only unless ``include_correct`` (#831).
+        * ``logged_only`` keeps entries of new (``logged``) sessions only
+          (#831 Wave 3: points lost reads nothing else). Each entry's
+          ``correct`` (bool) and its session's ``totals_source`` are in
+          ``entries`` whatever the flags.
+        """
+        where_conditions = ["rs.user_id = ?"]
+        params: List[Any] = [self.user_id]
+        if exam_context_id:
+            where_conditions.append("rs.exam_context_id = ?")
+            params.append(exam_context_id)
+        # #998: the dashboard's Session kind filter; None filters nothing.
+        kind_sql, kind_params = self.session_kind_condition(session_kind)
+        if kind_sql:
+            where_conditions.append(kind_sql)
+            params.extend(kind_params)
+        if logged_only:
+            where_conditions.append("rs.totals_source = 'logged'")
+        where_clause = " AND ".join(where_conditions)
+
+        result: Dict[str, Any] = {
+            'direct': {}, 'branch': {}, 'parents': {}, 'entries': {},
+        }
+
+        rows = self.fetchall(f"""
+            SELECT esm.question_entry_id AS eid,
+                   esm.subject_node_id AS sid,
+                   esm.primary_parent_id AS ppid,
+                   rs.exam_context_id AS exam_id,
+                   sn.dimension_id AS dimension_id,
+                   qe.perceived_difficulty AS difficulty,
+                   rs.date_encountered AS encountered,
+                   qe.is_correct AS correct,
+                   rs.totals_source AS totals_source
+            FROM entry_subject_mappings esm
+            JOIN question_entries qe ON qe.id = esm.question_entry_id
+            JOIN review_sessions rs ON rs.id = qe.review_session_id
+            JOIN subject_nodes sn ON sn.id = esm.subject_node_id
+            WHERE {where_clause}{self.correct_and(include_correct)}
+              AND esm.mapping_type = 'primary'
+              AND sn.status = 'active'
+        """, tuple(params))
+        if not rows:
+            return result
+
+        if first_axis_only:
+            # The first active axis of every exam in scope, or None for an
+            # exam with no axes (then every subject of it is in scope).
+            first_axis: Dict[int, Optional[int]] = {}
+            for exam_id in {r['exam_id'] for r in rows}:
+                axis = self.fetchone(
+                    "SELECT id FROM exam_dimensions "
+                    "WHERE exam_id = ? AND status = 'active' "
+                    "ORDER BY display_order LIMIT 1",
+                    (exam_id,),
+                )
+                first_axis[exam_id] = axis['id'] if axis else None
+            rows = [
+                r for r in rows
+                if first_axis[r['exam_id']] is None
+                or r['dimension_id'] == first_axis[r['exam_id']]
+            ]
+            if not rows:
+                return result
+
+        # Active parents of every active subject. Edges never cross exams,
+        # so reading them all is bounded by the profile's own outline.
+        parents: Dict[int, List[int]] = result['parents']
+        for edge in self.fetchall("""
+            SELECT e.parent_id AS pid, e.child_id AS cid
+            FROM subject_edges e
+            JOIN subject_nodes p ON p.id = e.parent_id AND p.status = 'active'
+            JOIN subject_nodes c ON c.id = e.child_id AND c.status = 'active'
+        """):
+            parents.setdefault(edge['cid'], []).append(edge['pid'])
+
+        up_memo: Dict[int, frozenset] = {}
+
+        def up(node_id: int, in_progress: frozenset = frozenset()) -> frozenset:
+            """The node itself and every active ancestor above it."""
+            # EdgesMixin refuses cycles; in_progress only stops a corrupt
+            # database recursing forever, so memoising under it is safe.
+            if node_id in up_memo:
+                return up_memo[node_id]
+            found = frozenset([node_id])
+            for p in parents.get(node_id, []):
+                if p not in in_progress:
+                    found |= up(p, in_progress | {node_id})
+            up_memo[node_id] = found
+            return found
+
+        direct: Dict[int, set] = result['direct']
+        branch: Dict[int, set] = result['branch']
+        for r in rows:
+            sid, eid, ppid = r['sid'], r['eid'], r['ppid']
+            result['entries'][eid] = {
+                'difficulty': r['difficulty'],
+                'encountered': r['encountered'],
+                'correct': bool(r['correct']),
+                'totals_source': r['totals_source'],
+            }
+            direct.setdefault(sid, set()).add(eid)
+            if ppid is None:
+                reached = up(sid)
+            elif ppid in parents.get(sid, []):
+                reached = frozenset([sid]) | up(ppid)
+            else:
+                # A stale pin: like _aggregate_hierarchy_counts' bucket for a
+                # parent the subject no longer has, it reaches no parent.
+                reached = frozenset([sid])
+            for node in reached:
+                branch.setdefault(node, set()).add(eid)
+
+        return result
+
+    def get_top_system_and_topic(
+        self,
+        exam_context_id: Optional[int] = None,
+        include_correct: bool = False,
+    ) -> Dict[str, Any]:
+        """The dashboard's *Top system* and *Top topic* (#709).
+
+        Owner's decision on #709 (option c, 2026-11-11): show both, because
+        "leaves are the focus of student's study" while a system says which
+        branch the mistakes pile up in. ``get_subject_analytics`` could not
+        answer the first question then: it ranked only subjects carrying a
+        direct primary tag, and its rollup stopped at an untagged parent, so a
+        system nobody tagged never ranked and an untagged topic broke the
+        chain. Since #973 it reads this method's walk and ranks the same way.
+
+        Returns::
+
+            {
+                'top_system': {'subject_id', 'subject_name', 'entry_count'} | None,
+                'top_topic':  {'subject_id', 'subject_name', 'entry_count'} | None,
+            }
+
+        Rules, each stated because each is a choice:
+
+        * **Counting is primary-only** (#13). Secondary tags never count.
+          Drafts count (#12): no ``is_draft`` predicate.
+        * **Top topic** is the subject with the most entries tagged on it
+          *directly* -- no rollup, so a parent never outranks the topic its
+          entries are actually about.
+        * **Top system** is the top-level subject (an active subject with no
+          active parent in ``subject_edges``) with the most entries anywhere
+          in its branch. Ancestors are walked through ``subject_edges``
+          whether or not the levels in between carry entries of their own,
+          and a branch's entries are counted **distinctly**: one entry on two
+          topics of one system counts once there.
+        * **Polyhierarchy follows §5.4, the rule ``_aggregate_hierarchy_counts``
+          applies.** An entry whose ``primary_parent_id`` is NULL reaches every
+          system above its subject; one pinned to a parent reaches only the
+          systems above that parent. As in that helper, a pin naming a parent
+          the subject no longer has reaches no system (it still counts toward
+          the subject's own Top topic figure). A topic under two systems
+          therefore counts once in each -- the non-additivity #6 settled.
+        * **One axis.** On an exam with dimensions both figures read the
+          exam's first active axis (lowest ``display_order``, the one the tree
+          editor opens on). The axes are overlapping partitions of one set of
+          entries (#241), so ranking one axis's roots against another's would
+          compare two different ways of cutting the same mistakes, and a
+          coarse axis would win by being coarse. With **All Exams** each exam
+          contributes its own first axis.
+        * Archived subjects are neither ranked nor walked through.
+        * Ties break by name, then id, so the card is stable between loads.
+        * Mistakes only, unless ``include_correct`` (#831, the preview's
+          *Include correct answers* switch).
+        """
+        # The walk is shared with get_subject_analytics (#973), so a system's
+        # figure on this card and in that list cannot disagree.
+        walk = self._primary_entry_branches(exam_context_id, first_axis_only=True,
+                                            include_correct=include_correct)
+        result: Dict[str, Any] = {'top_system': None, 'top_topic': None}
+        parents = walk['parents']
+        # A system is a reached subject with no active parent.
+        system_entries = {
+            node: entries for node, entries in walk['branch'].items()
+            if not parents.get(node)
+        }
+        topic_entries = walk['direct']
+
+        def top(counts: Dict[int, set]) -> Optional[Dict[str, Any]]:
+            if not counts:
+                return None
+            most = max(len(v) for v in counts.values())
+            tied = [i for i, v in counts.items() if len(v) == most]
+            placeholders = ','.join('?' * len(tied))
+            names = {
+                n['id']: n['name'] for n in self.fetchall(
+                    f"SELECT id, name FROM subject_nodes WHERE id IN ({placeholders})",
+                    tuple(tied),
+                )
+            }
+            best = min(tied, key=lambda i: ((names.get(i) or '').lower(), i))
+            return {
+                'subject_id': best,
+                'subject_name': names.get(best),
+                'entry_count': most,
+            }
+
+        result['top_system'] = top(system_entries)
+        result['top_topic'] = top(topic_entries)
+        return result
+
     def get_tag_analytics(
         self,
         exam_context_id: Optional[int] = None,
         group_by_parent: bool = True,
-        dimension_id: Optional[int] = None
+        dimension_id: Optional[int] = None,
+        session_kind: Optional[str] = None,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Get mistake type distribution by tags.
@@ -414,6 +619,11 @@ class AnalyticsMixin:
             exam_context_id: Filter by exam context (optional)
             group_by_parent: Group tags by parent tag group
             dimension_id: Filter entries to those with a subject mapping in this dimension (optional)
+            session_kind: Only entries from sessions of this kind (#998):
+                'practice', 'practice_exam', 'unspecified'; None or 'all'
+                filters nothing, which is the unfiltered figure exactly.
+            include_correct: Count questions logged as answered correctly
+                too (#831). False, the default, counts mistakes only.
 
         Returns:
             Dictionary with tag analytics:
@@ -462,7 +672,13 @@ class AnalyticsMixin:
             """)
             params.append(dimension_id)
 
+        kind_sql, kind_params = self.session_kind_condition(session_kind)
+        if kind_sql:
+            where_conditions.append(kind_sql)
+            params.extend(kind_params)
+
         where_clause = " AND ".join(where_conditions)
+        correct_and = self.correct_and(include_correct)
 
         # Get total tagged entries
         total_query = f"""
@@ -470,7 +686,7 @@ class AnalyticsMixin:
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_tags et ON qe.id = et.question_entry_id
-            WHERE {where_clause}
+            WHERE {where_clause}{correct_and}
         """
         total_tagged = self.fetchone(total_query, tuple(params))['total'] or 0
 
@@ -488,7 +704,7 @@ class AnalyticsMixin:
                 JOIN entry_tags et ON t.id = et.tag_id
                 JOIN question_entries qe ON et.question_entry_id = qe.id
                 JOIN review_sessions rs ON qe.review_session_id = rs.id
-                WHERE {where_clause}
+                WHERE {where_clause}{correct_and}
                 GROUP BY t.id, t.tag_name, t.color_hex, t.description, t.tag_category
                 ORDER BY count DESC
             """
@@ -524,7 +740,7 @@ class AnalyticsMixin:
             JOIN entry_tags et ON t.id = et.tag_id
             JOIN question_entries qe ON et.question_entry_id = qe.id
             JOIN review_sessions rs ON qe.review_session_id = rs.id
-            WHERE {where_clause}
+            WHERE {where_clause}{correct_and}
             GROUP BY t.id, t.tag_name, t.color_hex, t.description
             ORDER BY count DESC
             LIMIT 10
@@ -549,13 +765,16 @@ class AnalyticsMixin:
 
     def get_difficulty_distribution(
         self,
-        exam_context_id: Optional[int] = None
+        exam_context_id: Optional[int] = None,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Get distribution of entries by difficulty level.
 
         Args:
             exam_context_id: Filter by exam context (optional)
+            include_correct: Count questions logged as answered correctly
+                too (#831). False, the default, counts mistakes only.
 
         Returns:
             Dictionary with difficulty distribution:
@@ -587,7 +806,8 @@ class AnalyticsMixin:
                 COUNT(*) as count
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
-            WHERE {where_clause} AND perceived_difficulty IS NOT NULL
+            WHERE {where_clause}{self.correct_and(include_correct)}
+              AND perceived_difficulty IS NOT NULL
             GROUP BY perceived_difficulty
             ORDER BY perceived_difficulty
         """
@@ -772,7 +992,8 @@ class AnalyticsMixin:
     def get_patterns_and_insights(
         self,
         exam_context_id: Optional[int] = None,
-        limit: int = 5
+        limit: int = 5,
+        include_correct: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Detect patterns and generate actionable insights.
@@ -780,6 +1001,9 @@ class AnalyticsMixin:
         Args:
             exam_context_id: Filter by exam context (optional)
             limit: Maximum number of insights to return
+            include_correct: Count questions logged as answered correctly
+                too (#831). False, the default, reads mistakes only. The
+                streak insight is activity and counts every entry either way.
 
         Returns:
             List of insights with pattern detection:
@@ -800,10 +1024,16 @@ class AnalyticsMixin:
         insights = []
 
         # Get overview data for patterns
-        overview = self.get_analytics_overview(exam_context_id)
-        subject_data = self.get_subject_analytics(exam_context_id, limit=5)
-        tag_data = self.get_tag_analytics(exam_context_id)
-        difficulty_data = self.get_difficulty_distribution(exam_context_id)
+        overview = self.get_analytics_overview(exam_context_id,
+                                               include_correct=include_correct)
+        # Ranked by each subject's branch, untagged systems included, and
+        # counted distinctly per branch: the Quick Analytics card's rule (#973).
+        subject_data = self.get_subject_analytics(exam_context_id, limit=5,
+                                                  include_correct=include_correct)
+        tag_data = self.get_tag_analytics(exam_context_id,
+                                          include_correct=include_correct)
+        difficulty_data = self.get_difficulty_distribution(
+            exam_context_id, include_correct=include_correct)
         streak_data = self.get_study_streak(exam_context_id)
 
         # Pattern 1: Streak at risk
@@ -824,7 +1054,7 @@ class AnalyticsMixin:
                     insights.append({
                         'type': 'SUBJECT_INCREASE',
                         'title': f"Increasing mistakes in {subject['subject_name']}",
-                        'description': f"You're making more mistakes in {subject['full_path']} recently ({subject['mistake_count']} total, {subject['percentage']}% of all mistakes).",
+                        'description': f"You're making more mistakes in {subject['full_path']} recently ({subject['total_mistake_count']} total, {subject['percentage']}% of all mistakes).",
                         'severity': 'warning',
                         'actionable': f"Review {subject['subject_name']} concepts and past mistakes.",
                         'data': subject

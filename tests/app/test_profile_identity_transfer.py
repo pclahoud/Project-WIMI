@@ -535,7 +535,8 @@ def test_anki_data_travels_and_the_anki_connection_stays_home(
     try:
         exam_id = db_a.fetchone(
             "SELECT id FROM exam_contexts WHERE exam_name = 'Sample Exam'")["id"]
-        bank = db_a.create_question_source(source_name="Anki bank")
+        # #989: a bank serves the exams it is listed on.
+        bank = db_a.create_question_source(source_name="Anki bank", exam_ids=[exam_id])
         db_a.anki_add_template(exam_id, bank.id, "tag:B::{{qid}}")
         key = {"exam_context_id": exam_id, "question_source_id": bank.id, "question_id": "9"}
         db_a.anki_record_refresh(

@@ -246,3 +246,84 @@ def test_the_about_panel_still_carries_the_three_section_5d_notices():
     assert "Copyright" in html
     assert "WITHOUT ANY WARRANTY" in html
     assert "https://github.com/pclahoud/Project-WIMI" in html
+
+
+# --------------------------------------------------------------------------
+# Windows only: pywinpty's console programs (#1193 Wave 5, owner's answer (a))
+# --------------------------------------------------------------------------
+
+# Kept in step with stage_license_files.py:WINDOWS_ONLY_LICENSE_FILES, written
+# out for the same reason as STAGED_LICENCES above.
+WINDOWS_ONLY_LICENCES = ["licenses/Windows-Terminal-MIT.txt", "licenses/winpty-MIT.txt"]
+
+
+@pytest.fixture(scope="module")
+def staged_by_platform(tmp_path_factory) -> dict:
+    """The real stager, run once as each platform's build would run it."""
+    out = {}
+    for platform in ("win32", "darwin"):
+        bundle = tmp_path_factory.mktemp(f"bundle-{platform}")
+        result = _run(STAGER, str(bundle), "--platform", platform)
+        assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+        out[platform] = bundle
+    return out
+
+
+@pytest.mark.parametrize("rel", WINDOWS_ONLY_LICENCES)
+def test_a_windows_build_conveys_each_text_byte_for_byte(staged_by_platform, rel):
+    shipped = staged_by_platform["win32"] / rel
+    assert shipped.is_file(), f"{rel} is not in the Windows bundle"
+    assert shipped.read_bytes() == (REPO_ROOT / rel).read_bytes()
+
+
+@pytest.mark.parametrize("rel", WINDOWS_ONLY_LICENCES)
+def test_a_macos_build_carries_none_of_them(staged_by_platform, rel):
+    """The macOS build has no pywinpty, so these texts would describe nothing."""
+    assert not (staged_by_platform["darwin"] / rel).exists()
+    for licence in STAGED_LICENCES:
+        assert (staged_by_platform["darwin"] / licence).is_file()
+
+
+def test_the_windows_source_notice_lists_them(staged_by_platform):
+    windows = (staged_by_platform["win32"] / SOURCE_NOTICE).read_text(encoding="utf-8")
+    macos = (staged_by_platform["darwin"] / SOURCE_NOTICE).read_text(encoding="utf-8")
+    for rel in WINDOWS_ONLY_LICENCES:
+        assert rel in windows
+        assert rel not in macos
+
+
+def test_the_about_panel_names_the_windows_texts_the_stager_writes(staged_by_platform):
+    html = SETTINGS_HTML.read_text(encoding="utf-8")
+    for rel in WINDOWS_ONLY_LICENCES:
+        assert rel in html, f"the About panel does not mention {rel}"
+        assert (staged_by_platform["win32"] / rel).is_file(), (
+            f"the About panel promises {rel} but the Windows stager does not produce it")
+
+
+@pytest.mark.parametrize("rel", WINDOWS_ONLY_LICENCES)
+def test_the_new_texts_are_never_converted_by_git(rel):
+    """`.gitattributes`' `licenses/*.txt -text` covers them: their digests are
+    of the published bytes, CRLF included for Windows Terminal's."""
+    result = subprocess.run(["git", "check-attr", "text", "--", rel],
+                            capture_output=True, text=True, cwd=REPO_ROOT)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().endswith("text: unset"), result.stdout
+
+
+@pytest.mark.parametrize("rel, old, new", [
+    ("licenses/Windows-Terminal-MIT.txt", b"Microsoft", b"Microsofu"),
+    ("licenses/winpty-MIT.txt", b"Prichard", b"Prichart"),
+])
+def test_the_gate_catches_a_one_character_change_to_a_windows_text(tmp_path, rel, old, new):
+    target = REPO_ROOT / rel
+    original = target.read_bytes()
+    backup = tmp_path / "backup"
+    backup.write_bytes(original)
+    try:
+        target.write_bytes(original.replace(old, new, 1))
+        result = _run(GATE)
+        assert result.returncode != 0, f"the gate passed with {rel} edited"
+        assert "content changed" in result.stdout and rel in result.stdout
+    finally:
+        target.write_bytes(backup.read_bytes())
+    assert _run(GATE).returncode == 0

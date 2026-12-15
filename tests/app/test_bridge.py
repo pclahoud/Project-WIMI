@@ -641,16 +641,26 @@ class TestWeightManagementBridge:
             "parent_id": parent_id,
             "weight": 50.0
         })
-        bridge_with_exam.createSubjectNode(child2_data)
-        
+        child2_id = assert_success(
+            bridge_with_exam.createSubjectNode(child2_data))['id']
+        db = bridge_with_exam.user_db
+        sibling_before = db.get_subject_node(child2_id)
+
         # Update weight
         response = bridge_with_exam.updateSubjectNodeWeight(
             child1_id, 70.0, "Test update", ""
         )
         data = assert_success(response)
-        
+
+        # #961, owner 2026-11-11: the slot writes the one subject it names.
         assert data['updated_node_id'] == child1_id
-        assert data['total_updates'] >= 1
+        assert data['total_updates'] == 1
+        assert data['affected_sibling_ids'] == []
+        assert data['had_side_effects'] is False
+        assert db.get_subject_node(child1_id).exam_weight_low == 70.0
+        sibling_after = db.get_subject_node(child2_id)
+        assert (sibling_after.exam_weight_low, sibling_after.exam_weight_high) == (
+            sibling_before.exam_weight_low, sibling_before.exam_weight_high)
     
     def test_get_weight_history(self, bridge_with_exam: DatabaseBridge):
         """Test getting weight history"""

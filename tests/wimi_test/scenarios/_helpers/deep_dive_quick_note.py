@@ -16,7 +16,7 @@ import json
 
 from wimi_test.page import WimiPage
 
-from _helpers.quick_note import wait_dialog_open
+from _helpers.quick_note import wait_dialog_open, wait_editor_ready
 from _helpers.w114_form_ready import poll
 
 PICKER = '[data-testid="quick-note-picker"]'
@@ -89,8 +89,17 @@ def open_deep_dive(page: WimiPage, world: dict) -> None:
 
 
 def open_dialog(page: WimiPage) -> None:
+    """Open the dialog and wait for its editor too.
+
+    The editor mounts after the dialog is shown and moves the rows below it
+    down by ~20px, so a click straight after ``wait_dialog_open`` can land
+    where *On an entry* used to be and press nothing (#117's class). Measured
+    on Qt 6.11 / Chromium 140 (#993): 2 of 3 runs of the entry-picker
+    scenario lost that click; the same race exists on 6.9 and lost it never.
+    """
     page.locator(testid="deep-dive-quick-note-button").click()
     wait_dialog_open(page)
+    wait_editor_ready(page)
 
 
 def wait_picking(page: WimiPage, *, timeout_ms: int = 10000) -> None:

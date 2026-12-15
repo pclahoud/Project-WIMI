@@ -71,6 +71,10 @@ class SchemaMigrationMixin:
         Ensure Phase 2 schema tables exist.
         This method is idempotent and safe to call multiple times.
         """
+        if self._read_only:
+            # #984 Wave 0: the read-only open proved the schema current,
+            # and DDL here would be refused by its authorizer.
+            return
         # Check if Phase 2 tables exist
         tables = self.fetchall(
             "SELECT name FROM sqlite_master WHERE type='table'"
@@ -118,6 +122,10 @@ class SchemaMigrationMixin:
         Ensure Phase 4 schema tables exist.
         This method is idempotent and safe to call multiple times.
         """
+        if self._read_only:
+            # #984 Wave 0: the read-only open proved the schema current,
+            # and DDL here would be refused by its authorizer.
+            return
         # Check if Phase 4 tables exist
         tables = self.fetchall(
             "SELECT name FROM sqlite_master WHERE type='table'"
@@ -567,6 +575,10 @@ class SchemaMigrationMixin:
         Ensure Phase 6 schema tables exist.
         This method is idempotent and safe to call multiple times.
         """
+        if self._read_only:
+            # #984 Wave 0: the read-only open proved the schema current,
+            # and DDL here would be refused by its authorizer.
+            return
         # Check if Phase 6 tables exist
         tables = self.fetchall(
             "SELECT name FROM sqlite_master WHERE type='table'"
@@ -619,6 +631,10 @@ class SchemaMigrationMixin:
         It creates the exam_dimensions and question_hierarchy_tags tables
         if they don't exist, and adds dimension_id column to subject_nodes.
         """
+        if self._read_only:
+            # #984 Wave 0: the read-only open proved the schema current,
+            # and DDL here would be refused by its authorizer.
+            return
         # Check if Phase 7 tables exist
         tables = self.fetchall(
             "SELECT name FROM sqlite_master WHERE type='table'"

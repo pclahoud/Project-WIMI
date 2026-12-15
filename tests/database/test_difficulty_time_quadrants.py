@@ -276,6 +276,57 @@ def test_a_draft_moves_the_median(exam):
     assert (before, after) == (55, 60)
 
 
+# ===================================== the median follows the switch (#831)
+
+
+def _add_logged(exam, t, *, correct, subject=None):
+    """One entry in a new (logged) session; only those can be correct."""
+    if not hasattr(exam, "logged"):
+        exam.logged = exam.db.create_review_session(
+            exam_context_id=exam.id, total_questions=None,
+            total_incorrect=None, totals_source="logged",
+            session_name="DT logged", date_encountered=date.today())
+    subject = subject if subject is not None else exam.other
+    entry = exam.db.create_question_entry(
+        exam.logged.id, "" if correct else "A", "" if correct else "B",
+        perceived_difficulty=4, time_spent_seconds=t,
+        reflection=None if correct else "r",
+        explanation=None if correct else "e",
+        primary_subject_ids=[subject.id], is_correct=correct)
+    return entry.id
+
+
+@pytest.mark.parametrize("on_subject", [False, True])
+def test_the_median_moves_with_the_include_correct_switch(exam, on_subject):
+    """Owner 2026-11-19 (#831), reversing 2026-11-17: with *Include correct
+    answers* the median is over every timed entry of the exam, correct ones
+    too; without it, over mistakes only. Ten mistakes at 10..100 s give 55;
+    ten correct answers at 1000 s move it to (100 + 1000) / 2 = 550 only
+    with the switch on.
+    Asserted on both scopes, because the deep dive's card is this call with a
+    subject."""
+    for t in range(10, 110, 10):
+        _add_logged(exam, t, correct=False)
+    for _ in range(10):
+        _add_logged(exam, 1000, correct=True)
+    kw = {"subject_id": exam.systems.id} if on_subject else {}
+    off = exam.quadrants(**kw)["median"]
+    on = exam.quadrants(include_correct=True, **kw)["median"]
+    assert (off["value_seconds"], off["timed_count"]) == (55, 10)
+    assert (on["value_seconds"], on["timed_count"]) == (550, 20)
+
+
+def test_correct_answers_alone_can_open_the_split(exam):
+    """The ten-timed threshold counts the switch's population: five timed
+    mistakes and five timed correct answers split only with the switch on."""
+    for t in range(10, 60, 10):
+        _add_logged(exam, t, correct=False)
+    for t in range(60, 110, 10):
+        _add_logged(exam, t, correct=True)
+    assert exam.quadrants()["median"]["available"] is False
+    assert exam.quadrants(include_correct=True)["median"]["available"] is True
+
+
 # ================================================= median is exam-wide
 
 
@@ -547,7 +598,7 @@ def test_the_payload_has_the_planned_shape(exam):
     assert set(p["buckets"]["not_placed"]) == {
         "count", "untagged", "top_types", "more_types", "match"}
     assert set(p["entries"][0]) == {
-        "id", "d", "t", "bucket", "is_draft", "session_name", "question_id",
+        "id", "d", "t", "bucket", "is_draft", "is_correct", "session_name", "question_id",
         "subjects", "tag_ids", "matches", "picked_hits"}
     assert set(p["types"][0]) == {"tag_id", "name", "description", "group_id",
                                   "group_name", "count", "listed_on_exam"}
@@ -602,3 +653,14 @@ def test_the_method_writes_nothing(exam):
     before = exam.db.conn.total_changes
     exam.quadrants()
     assert exam.db.conn.total_changes == before
+
+
+def test_each_entry_says_whether_it_was_answered_correctly(exam):
+    """#831 (owner 2026-11-21): the scatter draws a correct answer hollow,
+    so each entry carries ``is_correct``; with the switch off there are none."""
+    wrong = _add_logged(exam, 30, correct=False)
+    right = _add_logged(exam, 40, correct=True)
+    on = {e["id"]: e["is_correct"] for e in exam.quadrants(include_correct=True)["entries"]}
+    assert on == {wrong: False, right: True}
+    off = exam.quadrants()["entries"]
+    assert [e["id"] for e in off] == [wrong] and off[0]["is_correct"] is False

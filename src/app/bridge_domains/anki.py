@@ -12,7 +12,10 @@ none of them can block.
 **Anything that talks to Anki is a job.** ``startAnkiJob`` does the database
 reads on this thread (the Qt main thread), hands the worker a closure over
 **plain data and a client**, and returns a job id; ``pollAnkiJob`` runs the
-finish phase -- the database writes -- on this thread too. The plugin this
+finish phase -- the database writes -- on this thread too. A job that
+changes Anki or WIMI (``DURABLE_KINDS``) also finishes without a poll: every
+slot that reads the cache or starts a job settles finished ones first
+(``_anki_settle``), and teardown waits briefly for them (#953). The plugin this
 replaces made every AnkiConnect call inline, so a closed Anki froze the
 window for up to ten seconds per request (#784 plan, finding 5). The worker
 must never reach ``self.user_db``; ``tests/app/test_anki_bridge.py`` runs
@@ -58,6 +61,11 @@ _NO_DB = 'No user database connected'
 JOB_KINDS = ('ping', 'refresh_entry', 'sync_exam', 'suspend', 'unsuspend', 'save_image',
              'view_image')
 
+#: Jobs whose answer is recorded even if the page that started them left
+#: before polling (#953): the two that change Anki, and the image save, which
+#: changes the entry. A read is not here -- the next open fetches again.
+DURABLE_KINDS = ('suspend', 'unsuspend', 'save_image')
+
 #: Image types the entry page may draw from Anki's media folder, by their
 #: leading bytes -- never by the file name, which a shared deck chooses.
 _IMAGE_SIGNATURES = (
@@ -71,7 +79,464 @@ _IMAGE_SIGNATURES = (
 _SUSPENDED_QUEUE = -1
 
 
-class AnkiBridgeMixin:
+
+def _anki_ping(client) -> Dict[str, Any]:
+    """Test connection's job: the add-on's API version (legacy ``version``,
+    6 on every current release, never its release number) and whether it
+    can reschedule cards on an options change, WIMI's minimum AnkiConnect
+    check (#1203 comment 16706). ``can_reschedule`` is None when the add-on
+    answered ``api.describe`` with something WIMI could not read."""
+    from app.anki.errors import AnkiError, AnkiErrorKind
+    from database.proposal_ops_anki_options import can_reschedule
+    out: Dict[str, Any] = {'version': client.version()}
+    try:
+        out['can_reschedule'] = can_reschedule(client.v1_methods())
+    except AnkiError as exc:
+        if exc.kind is AnkiErrorKind.UNAVAILABLE:
+            raise
+        out['can_reschedule'] = None
+    return out
+
+class AssistantAnkiChangesMixin:
+    """The assistant's changes to Anki (#1203 Wave 1), on ``AnkiBridgeMixin``'s
+    one worker. Part of ``AnkiBridgeMixin`` (below), kept apart so the page's
+    job vocabulary above stays the page's.
+
+    Three durable job kinds, never startable from a page (there is still no
+    generic pass-through, #784 finding 6):
+
+    ``assistant_apply``      make one accepted change (``begin_remote_apply``)
+    ``assistant_undo``       undo one applied change (``remote_undo_plan``)
+    ``assistant_reconcile``  after a crash: did a change in flight happen?
+
+    Each one's start reads the database on this (GUI) thread and hands the
+    worker the operation's ``RemoteSpec``, a client and plain data
+    (``app.anki.assistant_changes``); its finish records the outcome on the
+    GUI thread (``ProposalsMixin.record_remote_outcome`` /
+    ``record_remote_undo``), corrects WIMI's own Anki cache, and tells the
+    open pages. The port is ``ankiconnect_port``; **no existing switch gates
+    them** (owner, Q8 on #1203: the assistant's own Anki switches, m062's
+    ``assistant_anki_read_enabled`` and ``assistant_anki_change_enabled``,
+    are checked by the tool when it files the change
+    (``mcp_tools.anki_access``), and neither ``anki_integration_enabled`` nor
+    ``mcp_write_enabled`` is one of them). A job here runs a change the tool
+    already filed, or one the student accepts.
+
+    A finished job is recorded on the next settle (every Anki slot, the
+    proposals list, a waiting tool's check) and, in a running window, by a
+    short timer that runs only while such a job is outstanding.
+    """
+
+    #: How often the settle timer runs while an assistant job is outstanding.
+    ASSISTANT_SETTLE_MS = 200
+
+    # -- plumbing -----------------------------------------------------------
+
+    def _anki_assistant_jobs_map(self) -> Dict[Any, str]:
+        """``(db path, proposal id) -> job id`` of the assistant jobs started
+        in this process, so the profile-open reconcile leaves alone a change
+        whose job is still running here."""
+        live = getattr(self, '_anki_assistant_live', None)
+        if live is None:
+            live = {}
+            self._anki_assistant_live = live
+        return live
+
+    def _anki_assistant_key(self, db, proposal_id: int):
+        return (str(getattr(db, 'db_path', '')), int(proposal_id))
+
+    @staticmethod
+    def _anki_remote_spec(op_name: str):
+        from database import proposal_ops
+        op = proposal_ops.get(op_name)
+        if op.remote is None:
+            raise AnkiDataError(f'{op_name} is not a change in Anki')
+        return op, op.remote
+
+    @staticmethod
+    def _anki_matches(spec):
+        """``matches(stored, state)``: the stored digest compared under its
+        own version (#1170). Pure; runs on the worker."""
+        from database import proposal_ops
+
+        def matches(stored, state):
+            return proposal_ops.state_matches(stored, lambda: spec.digest(state))
+        return matches
+
+    def _anki_assistant_start(self, db, proposal_id: int, kind: str, work, finish) -> str:
+        port = int(db.get_device_settings().ankiconnect_port or 8765)
+        job_id = self._anki_jobs().start(
+            work, finish=finish, durable=True,
+            client_factory=self._anki_client_factory(port),
+            context={'kind': kind, 'proposal_id': int(proposal_id)},
+            user_id=db.user_id)
+        self._anki_assistant_jobs_map()[self._anki_assistant_key(db, proposal_id)] = job_id
+        self._anki_assistant_watch()
+        return job_id
+
+    def _anki_assistant_watch(self) -> None:
+        """Start the settle timer, in a running Qt application only (a bridge
+        test settles by hand)."""
+        try:
+            from PyQt6.QtCore import QCoreApplication, QThread, QTimer
+        except Exception:  # noqa: BLE001 - no Qt: settled by the next slot
+            return
+        app = QCoreApplication.instance()
+        if app is None or QThread.currentThread() is not app.thread():
+            return
+        timer = getattr(self, '_anki_assistant_timer', None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setInterval(self.ASSISTANT_SETTLE_MS)
+            timer.timeout.connect(self._anki_assistant_tick)
+            self._anki_assistant_timer = timer
+        if not timer.isActive():
+            timer.start()
+
+    def _anki_assistant_tick(self) -> None:
+        self._anki_settle()
+        jobs = getattr(self, '_anki_jobs_obj', None)
+        timer = getattr(self, '_anki_assistant_timer', None)
+        if timer is not None and (jobs is None or jobs.outstanding_durable() == 0):
+            timer.stop()
+
+    def _anki_assistant_done(self, db, proposal_id: int) -> None:
+        self._anki_assistant_jobs_map().pop(self._anki_assistant_key(db, proposal_id), None)
+
+    def _anki_assistant_cache(self, db, spec, payload, result) -> None:
+        """Forget the cached matches holding the cards a change touched, so
+        WIMI's Anki panel refetches them (the page's suspend corrects its
+        cache the same way, #953)."""
+        queues = result.get('queues') if isinstance(result, dict) else None
+        if isinstance(queues, dict) and queues:
+            # #1203 Wave 3: a suspend or unsuspend says what Anki reports
+            # now, so WIMI's copy shows it at once, as the page's own does.
+            try:
+                found = {int(c): q for c, q in queues.items()}
+                db.anki_restore_card_queues(list(found), found)
+                return
+            except Exception as e:  # noqa: BLE001 - fall back to forgetting
+                self._log_error(f'assistant Anki change: queues not copied: {e}')
+        if spec.touched_cards is None:
+            return
+        try:
+            cards = [int(c) for c in spec.touched_cards(payload, result) or []]
+            if cards:
+                db.anki_forget_matches_for_cards(cards)
+        except Exception as e:  # noqa: BLE001 - the change is recorded either way
+            self._log_error(f'assistant Anki change: cache not corrected: {e}')
+
+    def _anki_assistant_tell(self, db, proposal_id: int, recorded: Dict[str, Any],
+                             undone_marks: Optional[list] = None) -> None:
+        """Tell the open pages and any tool waiting on this change."""
+        wake = getattr(self, '_wake_proposal_waits', None)
+        if callable(wake):
+            wake()
+        try:
+            from app.assistant_notifier import announce_applied, announce_undone
+            status = recorded.get('status')
+            if status == 'applied' and recorded.get('marks') is not None and not undone_marks:
+                announce_applied(self, db, {'proposal_id': proposal_id,
+                                            'marks': recorded.get('marks') or []})
+            elif status == 'undone':
+                announce_undone(self, db, [proposal_id], {proposal_id: undone_marks or []})
+            else:
+                signal = getattr(self, 'assistantEvent', None)
+                if signal is not None:
+                    signal.emit(json.dumps({'kind': 'proposals_changed',
+                                            'pending': db.count_pending_proposals()}))
+        except Exception as e:  # noqa: BLE001 - telling never fails the change
+            self._log_error(f'assistant Anki change: pages not told: {e}')
+
+    # -- apply ----------------------------------------------------------------
+
+    def start_assistant_anki_apply(self, proposal_id: int, edits: Optional[dict] = None,
+                                   surface: str = 'review', db=None) -> Dict[str, Any]:
+        """Accept one pending Anki change: mark it in flight and start its
+        ``assistant_apply`` job. On the GUI thread. Raises ``ProposalError``
+        with the store's sentence, starting nothing, when it is refused."""
+        from app.anki.assistant_changes import run_apply
+        from database.exceptions import ProposalError
+
+        db = db if db is not None else self.user_db
+        if db is None:
+            raise ProposalError('No profile is open.')
+        self._anki_settle()
+        begun = db.begin_remote_apply(int(proposal_id), edits, surface)
+        op, spec = self._anki_remote_spec(begun['op'])
+        payload, fingerprint, title = begun['payload'], begun['fingerprint'], op.title
+        matches = self._anki_matches(spec)
+        pid = int(proposal_id)
+        # #1203 Design 4: the notes other applied changes own WIMI's tag on,
+        # read here (GUI thread) and handed to the worker; never stored.
+        worker_payload = dict(payload, _wimi_tags=db.anki_wimi_tag_holders(pid))
+        # #1203 Wave 4: an image going into Anki is read from WIMI's own
+        # copy here, on the GUI thread, and handed to the worker; its bytes
+        # are never in the payload or the database.
+        image = self._anki_image_bytes(db, payload)
+        if image is not None:
+            worker_payload['_wimi_image'] = image
+
+        def work(client):
+            return run_apply(spec, client, worker_payload, fingerprint, matches=matches,
+                             title=title)
+
+        def finish(out):
+            return self._anki_assistant_record(pid, spec, payload, out)
+        try:
+            job_id = self._anki_assistant_start(db, pid, 'assistant_apply', work, finish)
+        except Exception as e:  # a worker shut down refuses new work
+            db.record_remote_outcome(pid, {'kind': 'not_sent', 'error': (
+                "WIMI could not reach Anki just now, so nothing was changed. "
+                "Accept it again.")})
+            raise ProposalError(f'WIMI could not start the change in Anki: {e}', [pid]) from e
+        return {'proposal_id': pid, 'job_id': job_id}
+
+    def _anki_assistant_record(self, proposal_id, spec, payload, out) -> Dict[str, Any]:
+        db = self.user_db
+        self._anki_assistant_done(db, proposal_id)
+        recorded = db.record_remote_outcome(proposal_id, out)
+        if recorded.get('status') == 'applied':
+            self._anki_assistant_cache(db, spec, payload, recorded.get('result'))
+        if isinstance(payload, dict) and payload.get('file_uuid'):
+            # #1203 Wave 4: once Anki holds its copy (or the change ended
+            # without one), WIMI's copy of the image is not needed.
+            self._anki_release_image(db, proposal_id)
+        self._anki_assistant_tell(db, proposal_id, recorded)
+        return recorded
+
+    def _anki_image_bytes(self, db, payload) -> Optional[bytes]:
+        """The bytes of the image an ``anki.add_image_to_note`` change
+        sends (#1203 Wave 4), read from WIMI's own copy: the file the tool
+        saved (``file_uuid``, sources 1 to 3), or an image WIMI already has
+        (``media_id``, source 4) through ``app.image_intake`` again, as the
+        tool checked it. ``None`` when the payload names no image, or the
+        copy is gone or is not the image checked (the worker then refuses
+        the change with a sentence and writes nothing)."""
+        if not isinstance(payload, dict) or 'sha256' not in payload:
+            return None
+        if not (payload.get('file_uuid') or payload.get('media_id') not in (None, '')):
+            return None
+        import hashlib
+        manager = getattr(self, 'media_manager', None)
+        if manager is None or getattr(manager, 'user_id', None) != getattr(db, 'user_id', None):
+            return None
+        try:
+            if payload.get('file_uuid'):
+                path = manager.get_media_path(0, str(payload['file_uuid']))
+                data = path.read_bytes() if path is not None and path.is_file() else None
+            else:
+                from app.image_intake import IntakeError, intake
+                media = db.get_media_by_id(int(payload['media_id']))
+                path = (manager.get_media_path(0, media.file_uuid)
+                        if media is not None else None)
+                if path is None or not path.is_file():
+                    return None
+                try:
+                    data = intake(path.read_bytes(), source_kind='disk',
+                                  declared_name=path.name).data
+                except IntakeError:
+                    return None
+        except OSError as e:
+            self._log_error(f'assistant Anki image: not read: {e}')
+            return None
+        if data is None or hashlib.sha256(data).hexdigest() != payload['sha256']:
+            return None
+        return data
+
+    def _anki_release_image(self, db, proposal_id: int) -> None:
+        try:
+            from app.assistant.media_release import release_assistant_media_files
+            release_assistant_media_files(db, getattr(self, 'media_manager', None),
+                                          [int(proposal_id)])
+        except Exception as e:  # noqa: BLE001 - the next sweep removes it
+            self._log_error(f'assistant Anki image: file not released: {e}')
+
+    def start_assistant_anki_applies(self, proposal_ids, edits=None,
+                                     surface: str = 'review', db=None) -> Dict[str, Any]:
+        """:meth:`start_assistant_anki_apply` for several, in order; a refusal
+        is listed and does not stop the rest. ``{started, refused}``."""
+        from database.exceptions import ProposalError
+        edits = {int(k): v for k, v in (edits or {}).items()}
+        started, refused = [], []
+        for pid in proposal_ids or []:
+            try:
+                self.start_assistant_anki_apply(int(pid), edits.get(int(pid)), surface, db=db)
+                started.append(int(pid))
+            except (ProposalError, AnkiDataError) as e:
+                refused.append({'id': int(pid), 'error': str(e)})
+        return {'started': started, 'refused': refused}
+
+    # -- undo -----------------------------------------------------------------
+
+    def start_assistant_anki_undo(self, proposal_id: int, db=None) -> Dict[str, Any]:
+        """Start one applied Anki change's ``assistant_undo`` job. Raises
+        ``ProposalError`` with a sentence when it cannot be undone at all."""
+        from app.anki.assistant_changes import run_undo
+        from database.exceptions import ProposalError
+
+        db = db if db is not None else self.user_db
+        if db is None:
+            raise ProposalError('No profile is open.')
+        self._anki_settle()
+        pid = int(proposal_id)
+        plan = db.remote_undo_plan(pid)
+        op, spec = self._anki_remote_spec(plan['op'])
+        matches = self._anki_matches(spec)
+
+        def work(client):
+            return run_undo(spec, client, plan, matches=matches)
+
+        def finish(out):
+            now = self.user_db
+            self._anki_assistant_done(now, pid)
+            self._anki_assistant_undoing().pop(self._anki_assistant_key(now, pid), None)
+            marks = now.assistant_marks_of([pid]).get(pid, [])
+            recorded = now.record_remote_undo(pid, out)
+            if recorded.get('status') == 'undone':
+                # The apply's queues are what Undo just put back: forget the
+                # cards instead, so the next open refetches them.
+                result = plan['result']
+                if isinstance(result, dict):
+                    result = {k: v for k, v in result.items() if k != 'queues'}
+                self._anki_assistant_cache(now, spec, plan['payload'], result)
+            self._anki_assistant_tell(now, pid, recorded, undone_marks=marks)
+            return recorded
+        job_id = self._anki_assistant_start(db, pid, 'assistant_undo', work, finish)
+        # #1203 Wave 6: the Assistant changes page shows this change as being
+        # undone until the job's finish has run.
+        self._anki_assistant_undoing()[self._anki_assistant_key(db, pid)] = job_id
+        return {'proposal_id': pid, 'job_id': job_id}
+
+    def _anki_assistant_undoing(self) -> Dict[Any, str]:
+        """``(db path, proposal id) -> job id`` of the ``assistant_undo``
+        jobs started in this process (#1203 Wave 6)."""
+        undoing = getattr(self, '_anki_assistant_undo_jobs', None)
+        if undoing is None:
+            undoing = {}
+            self._anki_assistant_undo_jobs = undoing
+        return undoing
+
+    def anki_assistant_undo_running(self, db, proposal_id: int) -> bool:
+        """Whether an Undo of this Anki change is under way in this process:
+        its job started and its finish has not run (#1203 Wave 6). What the
+        Assistant changes page and the entry page's bubble show as
+        "Undoing in Anki"."""
+        if db is None:
+            return False
+        key = self._anki_assistant_key(db, proposal_id)
+        undoing = self._anki_assistant_undoing()
+        job_id = undoing.get(key)
+        if job_id is None:
+            return False
+        jobs = getattr(self, '_anki_jobs_obj', None)
+        if jobs is not None and jobs.is_pending(job_id):
+            return True
+        undoing.pop(key, None)
+        return False
+
+    # -- Show in Anki (#1203 Wave 6, owner's Q15) ------------------------------
+
+    def start_assistant_show_in_anki(self, proposal_id: int, db=None) -> str:
+        """Open Anki's browser at what one assistant change touched
+        (``guiBrowse``, the plan's *Design 4*). The search is built from the
+        row here (``ProposalsMixin.anki_show_query``), never taken from the
+        page. A plain job on the one worker: it changes nothing, so it is
+        not durable and records nothing. Returns the job id; the page polls
+        it with ``pollAnkiJob``. Raises ``ProposalError`` with a sentence
+        when there is nothing to show."""
+        from database.exceptions import ProposalError
+
+        db = db if db is not None else self.user_db
+        if db is None:
+            raise ProposalError('No profile is open.')
+        query = db.anki_show_query(int(proposal_id))
+        port = int(db.get_device_settings().ankiconnect_port or 8765)
+
+        def work(client):
+            return {'query': query, 'shown': len(client.gui_browse(query))}
+        return self._anki_jobs().start(
+            work, client_factory=self._anki_client_factory(port),
+            context={'kind': 'assistant_show', 'proposal_id': int(proposal_id)},
+            user_id=db.user_id)
+
+    def start_assistant_anki_undos(self, proposal_ids, db=None) -> Dict[str, Any]:
+        """:meth:`start_assistant_anki_undo` for several, newest first as
+        given; a refusal is listed. ``{started, refused}``."""
+        from database.exceptions import ProposalError
+        started, refused = [], []
+        for pid in proposal_ids or []:
+            try:
+                self.start_assistant_anki_undo(int(pid), db=db)
+                started.append(int(pid))
+            except (ProposalError, AnkiDataError) as e:
+                refused.append({'id': int(pid), 'error': str(e)})
+        return {'started': started, 'refused': refused}
+
+    # -- the profile-open reconcile ---------------------------------------------
+
+    def reconcile_assistant_anki_changes(self) -> List[int]:
+        """On opening a profile: every Anki change a crash left in flight is
+        asked about once (``assistant_reconcile``); one whose job is still
+        running in this process is left to it. Returns the ids started.
+        Never raises: a profile still opens."""
+        from app.anki.assistant_changes import CRASH_MESSAGE, run_reconcile
+        from database import proposal_ops
+
+        db = self.user_db
+        if db is None:
+            return []
+        started: List[int] = []
+        try:
+            jobs = self._anki_jobs()
+            live = self._anki_assistant_jobs_map()
+            for row in db.in_flight_remote_proposals():
+                pid = int(row['id'])
+                if jobs.is_pending(live.get(self._anki_assistant_key(db, pid))):
+                    continue
+                try:
+                    spec = proposal_ops.get(row['op']).remote
+                except proposal_ops.UnknownOperation:
+                    spec = None
+                if spec is None:
+                    recorded = db.record_remote_outcome(
+                        pid, {'kind': 'failed', 'error': CRASH_MESSAGE})
+                    self._anki_assistant_tell(db, pid, recorded)
+                    continue
+                payload = row['payload']
+
+                def work(client, spec=spec, payload=payload):
+                    return run_reconcile(spec, client, payload)
+
+                def finish(out, pid=pid, spec=spec, payload=payload):
+                    return self._anki_assistant_record(pid, spec, payload, out)
+                self._anki_assistant_start(db, pid, 'assistant_reconcile', work, finish)
+                started.append(pid)
+        except Exception as e:  # noqa: BLE001 - housekeeping only
+            self._log_error(f'assistant Anki reconcile: {e}')
+        return started
+
+    # -- the assistant's own reads (ServerContext.anki) ------------------------
+
+    #: How long a tool waits for Anki to answer one read.
+    ASSISTANT_READ_TIMEOUT_S = 30.0
+
+    def _assistant_anki_hop(self):
+        """``ServerContext.anki`` for the panel and the in-app server:
+        ``anki(work, port, timeout=None) -> result``, called on a tool's
+        worker thread. It runs ``work(client)`` on this bridge's one Anki
+        worker (``AnkiJobs.call``), so the assistant's calls queue behind the
+        page's and never race them, and waits for the answer there. Nothing
+        here touches the database; the tool read the port from the profile
+        it serves."""
+        def hop(work, port: int, timeout: Optional[float] = None):
+            return self._anki_jobs().call(
+                work, client_factory=self._anki_client_factory(int(port)),
+                timeout=self.ASSISTANT_READ_TIMEOUT_S if timeout is None else timeout)
+        return hop
+
+
+class AnkiBridgeMixin(AssistantAnkiChangesMixin):
     """Mixin for the Anki bridge. Composed into DatabaseBridge."""
 
     # ------------------------------------------------------------------
@@ -94,7 +559,8 @@ class AnkiBridgeMixin:
         return jobs
 
     def teardownAnki(self) -> None:  # noqa: N802 (named like the other teardowns)
-        """Stop the worker and drop uncollected jobs. Called from ``closeEvent``.
+        """Settle durable jobs, then stop the worker. Called from ``closeEvent``,
+        before the databases close, because the settle writes (#953).
 
         Not a slot: the shutdown path is Qt's, not the page's.
         """
@@ -105,6 +571,22 @@ class AnkiBridgeMixin:
             except Exception as e:  # noqa: BLE001 - close must not raise
                 self._log_error(f'teardownAnki failed: {e}')
             self._anki_jobs_obj = None
+
+    def _anki_settle(self) -> None:
+        """Record every durable job Anki has answered that nobody polled (#953).
+
+        Called first by every slot that reads the cache or starts a job, so the
+        page that follows a suspend sees it whether or not the page that pressed
+        it stayed to poll. Builds nothing: with no job layer there is nothing
+        to settle. Never raises -- the slot has its own answer to give.
+        """
+        jobs = getattr(self, '_anki_jobs_obj', None)
+        if jobs is None:
+            return
+        try:
+            jobs.collect_ready()
+        except Exception as e:  # noqa: BLE001 - collect_ready never raises; belt and braces
+            self._log_error(f'settling Anki jobs failed: {e}')
 
     def _anki_device(self) -> Dict[str, Any]:
         settings = self.user_db.get_device_settings()
@@ -208,6 +690,7 @@ class AnkiBridgeMixin:
         """
         if not self.user_db:
             return serialize_response(False, error=_NO_DB)
+        self._anki_settle()
         try:
             visibility = self.user_db.anki_get_field_visibility()
             types = [{'model_name': model,
@@ -251,6 +734,7 @@ class AnkiBridgeMixin:
         it here) or ``clear``. Returns the entry's refreshed payload."""
         if not self.user_db:
             return serialize_response(False, error=_NO_DB)
+        self._anki_settle()
         try:
             self.user_db.anki_set_verdict(entry_id, card_id,
                                           None if verdict == 'clear' else verdict)
@@ -270,6 +754,7 @@ class AnkiBridgeMixin:
         live proposal, never taken from the page."""
         if not self.user_db:
             return serialize_response(False, error=_NO_DB)
+        self._anki_settle()
         try:
             proposal = next((p for p in self._anki_entry_payload(entry_id).get('proposals', [])
                              if p['card_id'] == card_id), None)
@@ -299,6 +784,7 @@ class AnkiBridgeMixin:
         """
         if not self.user_db:
             return serialize_response(False, error=_NO_DB)
+        self._anki_settle()
         try:
             return serialize_response(True, data=self._anki_entry_payload(entry_id))
         except Exception as e:
@@ -398,7 +884,7 @@ class AnkiBridgeMixin:
                 if isinstance(port, str):
                     return serialize_response(False, error=port)
                 job_id = self._anki_jobs().start(
-                    lambda client: {'version': client.version()},
+                    _anki_ping,
                     client_factory=self._anki_client_factory(port),
                     context={'kind': kind})
             except Exception as e:
@@ -409,6 +895,9 @@ class AnkiBridgeMixin:
 
         if not self.user_db:
             return serialize_response(False, error=_NO_DB)
+        # Before prepare: a suspend's ids are checked against the cache, and a
+        # save against the entry's images, so both must see the last answer.
+        self._anki_settle()
         try:
             device = self._anki_device()
             if not device['enabled']:
@@ -422,10 +911,11 @@ class AnkiBridgeMixin:
             self._log_error(f'startAnkiJob({kind}) failed: {e}')
             return serialize_response(False, error=str(e))
 
-        work, finish = prepared
+        work, finish, *rest = prepared
+        abandon = rest[0] if rest else None
         try:
             job_id = self._anki_jobs().start(
-                work, finish=finish,
+                work, finish=finish, durable=kind in DURABLE_KINDS, abandon=abandon,
                 client_factory=self._anki_client_factory(device['port']),
                 context={'kind': kind, **{k: params[k] for k in ('entry_id', 'exam_context_id')
                                           if k in params}},
@@ -602,7 +1092,12 @@ class AnkiBridgeMixin:
             else:
                 self.user_db.anki_restore_card_queues(done['ids'], done['queues'])
             return self._anki_entry_payload(entry_id)
-        return work, finish
+
+        def abandon():
+            # Still unanswered at close: Anki may yet apply it, so forget the
+            # matches holding these cards and let the next open refetch (#953).
+            self.user_db.anki_forget_matches_for_cards(ids)
+        return work, finish, abandon
 
     # -- save_image -------------------------------------------------------
 

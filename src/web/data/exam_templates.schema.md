@@ -38,9 +38,7 @@ The template schema maps directly to the `ExamWizard.data` object:
     hierarchyLevels: string[],  // ['System', 'Subsystem', 'Topic', 'Subtopic', 'Child']
     dimensions: Dimension[],     // For multi-dimensional exams
     weightSettings: {
-        autonomousBalancing: boolean,
         precision: number,       // 0, 1, or 2 decimal places
-        balancingAlgorithm: 'proportional' | 'even'
     }
 }
 
@@ -140,9 +138,7 @@ interface DimensionTemplate {
 }
 
 interface WeightSettingsTemplate {
-    autonomousBalancing?: boolean;
     precision?: 0 | 1 | 2;
-    balancingAlgorithm?: 'proportional' | 'even';
 }
 
 interface SampleNode {
@@ -225,9 +221,7 @@ interface SampleNode {
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `autonomousBalancing` | boolean | true | Auto-balance sibling weights |
 | `precision` | number | 1 | Decimal places (0, 1, or 2) |
-| `balancingAlgorithm` | string | "proportional" | Either "proportional" or "even" |
 
 ---
 
@@ -255,9 +249,7 @@ interface SampleNode {
     "hierarchyLevels": ["Section", "Domain", "Skill", "Topic", "Subtopic"],
 
     "weightSettings": {
-        "autonomousBalancing": true,
-        "precision": 0,
-        "balancingAlgorithm": "proportional"
+        "precision": 0
     },
 
     "sampleHierarchy": [
@@ -343,9 +335,7 @@ interface SampleNode {
     "hierarchyLevels": ["System", "Category", "Topic", "Subtopic", "Detail"],
 
     "weightSettings": {
-        "autonomousBalancing": true,
-        "precision": 1,
-        "balancingAlgorithm": "proportional"
+        "precision": 1
     },
 
     "sampleHierarchy": [
@@ -429,9 +419,7 @@ interface SampleNode {
        // Apply weight settings
        if (template.weightSettings) {
            this.data.weightSettings = {
-               autonomousBalancing: template.weightSettings.autonomousBalancing ?? true,
-               precision: template.weightSettings.precision ?? 1,
-               balancingAlgorithm: template.weightSettings.balancingAlgorithm ?? 'proportional'
+               precision: template.weightSettings.precision ?? 1
            };
        }
    }

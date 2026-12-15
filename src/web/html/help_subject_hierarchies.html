@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -83,18 +84,40 @@ leaving the page.
 
 ## Where the level names come from
 
-Your exam has a list of level names, and it is set when the exam is created.
-Two things decide it:
+Your exam has a list of level names. Two things decide where it starts:
 
 - **The five defaults**, which are System, Subsystem, Topic, Subtopic and Child.
 - **The template you pick**, if you pick one, because each template brings the vocabulary its own exam uses. The SAT template reads Section, Domain, Skill, Topic, Subtopic. The Step 1 template reads System, Discipline, Topic, Concept, Detail. The CPA template reads Section, Content Area, Topic, Subtopic, Detail.
 
-The wizard's **Subject Hierarchy** step shows you the list you are about to get.
-It is a display rather than an editor: there is nothing to type into, and once
-the exam exists there is no screen in WIMI that renames a level or adds one. So
-if the vocabulary matters to you, the template step is where it is decided.
+The wizard's **Subject Hierarchy** step is where you change it, both while
+creating the exam and afterwards from the exam card's **Edit** button:
 
-That sounds more final than it is, because the list does less than its
+- **Rename a level** by typing over its name. On an exam that already has subjects, the rename also renames the level on every subject of that exam already at it, in the same save, so your tree reads the new name at once. Another exam that happens to use the same word is not touched.
+- **Add a deeper level** with **+ Add a deeper level**. It goes at the end of the list, under the name you type. A level you have just added can be taken out again with its **Remove** button until you save.
+- **Remove a level the exam already has** with its **Remove** button, when you edit the exam. The level moves to a list of levels to be removed, with **Keep this level** to put it back. If subjects are at it, archived ones included, the list asks which of the levels you are keeping they move to, and the exam cannot be saved until you choose. An exam always keeps at least one level.
+- **Two levels cannot share a name**, a level cannot be left blank, and a level name can be at most 50 characters. The wizard says so on the step, and the save refuses rather than guessing.
+- **The levels you keep never change order.** The wizard adds only at the end. A new level can arrive between two existing ones in three other ways: an import that uses a level name the list lacks, **Tidy levels** in the tree editor, and the assistant. Each is described below, and none of them moves a level the list already has.
+
+Saving the exam's edit is all or nothing: if any part of it cannot be saved,
+the level names included, nothing is.
+
+The assistant can change the list too, when you have let it make changes. It
+can add levels anywhere in the list, made at once and marked
+*Entered by the AI assistant* beside each new level on this step the next
+time you edit the exam, and it can
+re-level subjects. It can also ask to remove a level. A removal always asks
+you first, and when subjects are at that level the question includes which
+level they move to: you choose, and the assistant's suggestion, if it made
+one, is shown beside the choice without being chosen for you.
+[The assistant](help_the_assistant.html#changing-the-exam-s-levels) has the
+details.
+
+A wizard page opened before such a change cannot save a change to the
+levels over it: the save says the exam's levels changed since it was opened,
+and asks you to reload. A save that leaves the levels as they were is not
+affected.
+
+The list itself does less than its
 prominence suggests. It is the set of names offered in the **Level Type**
 dropdown when you add a subject, and it is the order WIMI reads when it
 suggests a level for a new child. It is not a constraint on shape:
@@ -126,7 +149,7 @@ subject of the next chapter: in WIMI a subject may have more than one parent,
 and a subject with two parents at different levels sits at two depths at the
 same time. If the level were derived from depth, then:
 
-- the same subject would be labelled one thing under one parent and something else under another, in the same tree, on the same screen;
+- the same subject would be labeled one thing under one parent and something else under another, in the same tree, on the same screen;
 - which of the two you happened to see would depend on the order the tree was drawn in, which is not a thing you can reason about or rely on.
 
 Reading the stored value has neither problem. Wherever a subject appears, its
@@ -136,27 +159,64 @@ The consequence to expect: **depth and level can disagree, and that is
 allowed.** A subject stored as a Topic can sit two levels down or four. When
 they disagree, the stored level is the answer, and nothing is wrong.
 
-## A level name your list does not have is normal
+## A level name your list does not have
 
-You will see level names that are not in the exam's list, and this is an
-ordinary state rather than corruption.
+A subject can carry a level name the exam's list does not have. Since WIMI
+learned to add an outline's levels to the list, this is rarer than it was, and
+the tree editor tells you when it happens.
 
-The way in is importing an outline. A subject in an import file carries its own
-level name, and nothing requires that name to be one of the exam's. It usually
-is, because a file written for an exam and a template written for the same exam
-tend to agree, but a file you wrote yourself or got from somewhere else need
-not. WIMI stores what the file says, on the grounds that the words the blueprint
-uses are more useful to you than a substitute WIMI picked.
+**An import adds the file's level names to the list.** When an import file
+gives a subject a level name the exam's list does not have, the import adds
+that name to the list, placed by the nesting in the file and in the tree you
+already have: a name that sits under Topic goes straight after Topic. A name
+with nothing to place it by goes at the end, in the order the file first uses
+it. The levels already in the list never move. The import's
+preview names each level it will add and where, before anything is saved, and
+it says so when the file nests two levels in an order that goes against the
+list's: the list's order is kept. A name that only differs from a listed one by
+capitals is the listed one, and is stored in the list's spelling. A level name
+over 50 characters cannot join the list; the preview says so, and the subjects
+are imported with it all the same.
 
-So it shows you the name as it is stored, unchanged. And when you add a child of
-such a subject, that name is added to the **Level Type** dropdown so you can
-carry on using it.
+The levels an import added stay in the list even if you later archive the
+subjects it brought.
 
-One detail about that addition: it is offered for that one dialog only. It is
-not written into the exam's level list, and it disappears from the dropdown
-again once no subject on screen needs it. WIMI will show you a name you have
-used; it will not quietly adopt it as one of the exam's own levels on your
-behalf.
+**Where an unlisted name still comes from:** an outline imported before WIMI
+added levels to the list, a level name over 50 characters, and a child added
+under such a subject, which repeats its parent's level (see the next section).
+Renaming a level in the wizard does not reach these: it renames subjects at
+that level, and a name the list never had belongs to no level.
+
+WIMI shows such a name as it is stored, unchanged. When you add a child of such
+a subject, that name is added to the **Level Type** dropdown for that one
+dialog so you can carry on using it; the dialog itself does not write it into
+the exam's list.
+
+### Tidy levels
+
+When the exam's subjects use level names its list does not have, a line above
+the tree says how many, with a **Tidy levels…** button. It opens a dialog in
+two parts, and nothing is saved until you press **Apply**.
+
+- **This exam's levels** is the list as it would read, the names it would add marked *new*, each placed where your subjects use it. The levels already in the list are fixed; a new one has **Up** and **Down**, and each move shows the dialog again with that order. Below the list it notes any name that cannot be added (over 50 characters) and any nesting that goes against the list's order.
+- **Subjects to re-level** lists the subjects whose level looks wrong against that list, each with its current level, the suggested one and why. **Same level as its parent** is a subject stored at its parent's own level, usually because it was added before the list had a level below; it is checked. **Spelled differently from the list** is a level that matches a listed one apart from capitals or spaces; it is checked too. **Differs from its siblings** is a subject at a different level from the one most of its siblings share; it is unchecked, because a sibling at another level can be exactly right. Uncheck any subject you want to keep where it is.
+
+Each subject is judged under its main parent, and a subject with other parents
+says how many. The fix works down the tree, so a chain of subjects that all
+repeat their parent's level is fixed in one go: Topic, Topic, Topic becomes
+Topic, Subtopic, Detail when the list has those. **Apply** saves the list and
+the levels together. If the exam's subjects or levels changed while the dialog
+was open, it changes nothing and says so; open it again and apply. Tidy levels is your own change, so it
+has no undo of its own; a level can be changed back with the Level field below.
+
+### A subject's Level field
+
+Select a subject and its **Level** field sits under **Basic Information** in
+the details panel, below **Name**. It lists the exam's levels, and the
+subject's own level marked *(not in the list)* when the list does not have it.
+Choosing another level saves it at once, and only a level in the list can be
+chosen. A subject with several parents has one level, so the change shows
+everywhere it appears.
 
 ## The level WIMI suggests for a new child
 
@@ -170,11 +230,16 @@ text: Pre-filled with the level one below the parent's stored level, or the
 -->
 
 When you add a child, the **Level Type** field is pre-filled with the level one
-step below the parent's stored level. Two situations repeat the parent's level
-instead of inventing something:
+step below the parent's stored level, in the list's spelling, whatever capitals
+the parent's level was stored with. On an exam with several axes, the step
+passes over a level that subjects use only in another axis: the levels of one
+axis's tree are not the next step in another's. A level no subject uses yet is
+never passed over, because it may be exactly the one you are about to use.
+
+Two situations repeat the parent's level instead of inventing something:
 
 - the parent is already at the bottom of the list, so there is no next level to move to;
-- the parent's level is not in the list at all, so there is no next level to move to either. There is no derivable "one below Domain", and guessing would mean substituting WIMI's vocabulary for yours.
+- the parent's level is not in the list at all, so there is no next level to move to either. There is no derivable "one below Domain", and guessing would mean substituting WIMI's vocabulary for yours. **Tidy levels**, above, is the way out of this.
 
 This is worth knowing because most people accept a pre-filled value. The level
 the suggestion offers is, in practice, the level that gets stored — so if the

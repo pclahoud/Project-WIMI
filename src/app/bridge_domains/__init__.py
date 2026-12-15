@@ -8,6 +8,10 @@ from ._serializers import SerializerMixin
 from .preferences import PreferencesBridgeMixin
 from .assessment import AssessmentBridgeMixin
 from .calendar import CalendarBridgeMixin
+from .assistant_proposals import AssistantProposalsBridgeMixin
+from .assistant_settings import AssistantSettingsBridgeMixin
+from .assistant_engines import AssistantEnginesBridgeMixin
+from .screen import ScreenBridgeMixin
 from .anki import AnkiBridgeMixin
 from .profiles import ProfileBridgeMixin
 from .profile_transfer import ProfileTransferBridgeMixin
@@ -27,6 +31,7 @@ from .media import MediaBridgeMixin
 from .hierarchy import HierarchyBridgeMixin
 from .edges import EdgesBridgeMixin
 from .relations import RelationsBridgeMixin
+from .subject_neighbourhood import SubjectNeighbourhoodBridgeMixin
 from .relation_extraction import RelationExtractionBridgeMixin
 from .subject_restore import SubjectRestoreBridgeMixin
 from .exam_contexts import ExamContextBridgeMixin
@@ -41,6 +46,10 @@ from .plugin_management import PluginManagementMixin
 
 __all__ = [
     'SerializerMixin',
+    'AssistantProposalsBridgeMixin',
+    'AssistantSettingsBridgeMixin',
+    'AssistantEnginesBridgeMixin',
+    'ScreenBridgeMixin',
     'PreferencesBridgeMixin',
     'ProfileBridgeMixin',
     'ProfileTransferBridgeMixin',
@@ -60,6 +69,7 @@ __all__ = [
     'HierarchyBridgeMixin',
     'EdgesBridgeMixin',
     'RelationsBridgeMixin',
+    'SubjectNeighbourhoodBridgeMixin',
     'RelationExtractionBridgeMixin',
     'SubjectRestoreBridgeMixin',
     'ExamContextBridgeMixin',

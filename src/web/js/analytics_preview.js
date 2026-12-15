@@ -4,7 +4,7 @@
  * 
  * Displays a compact analytics summary on the landing page with:
  * - Exam filter dropdown
- * - Quick stats (this week, top subject, top mistake, streak)
+ * - Quick stats (this week, top system, top topic, top mistake, streak)
  * - Goal progress bar
  * - Top insight
  * - Link to full analytics dashboard (filtered by selected exam)
@@ -30,6 +30,11 @@ class AnalyticsPreview {
         try {
             // First load available exams
             await this.loadExams();
+
+            // #831: the preview's Include correct answers switch.
+            if (typeof IncludeCorrectSwitch !== 'undefined') {
+                await IncludeCorrectSwitch.load();
+            }
             
             // Then load analytics data
             await this.loadAnalyticsData();
@@ -56,25 +61,33 @@ class AnalyticsPreview {
     /**
      * Load analytics data for the selected exam
      */
+    /** Whether the preview counts correct answers too (#831). The streak
+     *  and the goal are activity and ignore it. */
+    includeCorrect() {
+        return typeof IncludeCorrectSwitch !== 'undefined'
+            && IncludeCorrectSwitch.isOn('dashboard.preview');
+    }
+
     async loadAnalyticsData() {
         try {
             const examId = this.selectedExamId;
+            const includeCorrect = this.includeCorrect();
             
             // Load all data in parallel
-            const [overview, subjects, tags, goals, streak, insights] = await Promise.all([
-                this.safeApiCall(() => api.getAnalyticsOverview(examId)),
-                this.safeApiCall(() => api.getSubjectAnalytics({ examContextId: examId, limit: 5 })),
-                this.safeApiCall(() => api.getTagAnalytics({ examContextId: examId })),
+            const [overview, tops, tags, goals, streak, insights] = await Promise.all([
+                this.safeApiCall(() => api.getAnalyticsOverview(examId, null, includeCorrect)),
+                this.safeApiCall(() => api.getTopSystemAndTopic({ examContextId: examId, includeCorrect })),
+                this.safeApiCall(() => api.getTagAnalytics({ examContextId: examId, includeCorrect })),
                 this.safeApiCall(() => api.getUserGoals({ examContextId: examId })),
                 this.safeApiCall(() => api.getStreakInfo({ examContextId: examId })),
-                this.safeApiCall(() => api.getPatternsAndInsights({ examContextId: examId, limit: 1 }))
+                this.safeApiCall(() => api.getPatternsAndInsights({ examContextId: examId, limit: 1, includeCorrect }))
             ]);
             
             // Debug logging
             console.log('[AnalyticsPreview] Loaded data:', {
                 examId,
                 overview,
-                subjects,
+                tops,
                 tags,
                 goals,
                 streak,
@@ -84,16 +97,12 @@ class AnalyticsPreview {
             // Aggregate goals when viewing "All Exams"
             let aggregatedGoal = this.aggregateGoals(goals, examId);
             
-            // Extract top subject - handle different response structures
-            let topSubject = null;
-            if (subjects) {
-                const subjectArray = subjects.subjects || subjects;
-                if (Array.isArray(subjectArray) && subjectArray.length > 0) {
-                    // [0] is the top subject only because get_subject_analytics sorts
-                    // descending by total_mistake_count — nothing here re-checks it.
-                    topSubject = subjectArray[0];
-                }
-            }
+            // Top system and Top topic (#709, owner's option c). They were one
+            // "Top subject" read off get_subject_analytics()[0], which never
+            // ranked a system with no direct tag of its own. Each is null when
+            // there is nothing to rank, or when the call failed.
+            const topSystem = (tops && tops.top_system) || null;
+            const topTopic = (tops && tops.top_topic) || null;
             
             // Extract top tag - handle different response structures
             let topTag = null;
@@ -104,19 +113,19 @@ class AnalyticsPreview {
                 }
             }
             
-            // Extract top insight - handle array or single object
+            // Extract top insight. get_patterns_and_insights returns a list
+            // sorted warnings first; [0] is the one Patterns & Insights on the
+            // analytics dashboard draws first. Its keys are title /
+            // description / severity -- there is no message or detail (#545).
             let topInsight = null;
-            if (insights) {
-                if (Array.isArray(insights) && insights.length > 0) {
-                    topInsight = insights[0];
-                } else if (insights.message) {
-                    topInsight = insights;
-                }
+            if (Array.isArray(insights) && insights.length > 0) {
+                topInsight = insights[0];
             }
             
             this.data = {
                 overview: overview || {},
-                topSubject: topSubject,
+                topSystem: topSystem,
+                topTopic: topTopic,
                 topTag: topTag,
                 goal: aggregatedGoal,
                 streak: streak || {},
@@ -291,6 +300,7 @@ class AnalyticsPreview {
                 </div>
                 <div class="analytics-preview-content">
                     <div class="analytics-preview-stats">
+                        ${this.renderSkeletonStat()}
                         ${this.renderSkeletonStat()}
                         ${this.renderSkeletonStat()}
                         ${this.renderSkeletonStat()}
@@ -483,7 +493,7 @@ class AnalyticsPreview {
      * Main render method
      */
     render() {
-        const { overview, topSubject, topTag, goal, streak, insight } = this.data;
+        const { overview, topSystem, topTopic, topTag, goal, streak, insight } = this.data;
         
         // Check if there's any data to show
         const totalEntries = overview?.total_entries || overview?.completed_entries || 0;
@@ -515,7 +525,8 @@ class AnalyticsPreview {
                     <!-- Stats Row -->
                     <div class="analytics-preview-stats">
                         ${this.renderThisWeekStat(overview)}
-                        ${this.renderTopSubjectStat(topSubject)}
+                        ${this.renderTopSubjectStat('Top system', topSystem, 'dashboard-preview-top-system')}
+                        ${this.renderTopSubjectStat('Top topic', topTopic, 'dashboard-preview-top-topic')}
                         ${this.renderTopTagStat(topTag)}
                         ${this.renderStreakStat(streak)}
                     </div>
@@ -528,10 +539,29 @@ class AnalyticsPreview {
                 </div>
             </div>
         `;
+        this.mountIncludeCorrectSwitch();
         
         this.setupDropdownListeners();
     }
     
+    /**
+     * The preview's Include correct answers switch (#831), in the header's
+     * actions. render() replaces the header, so a change that reloads the
+     * preview gives focus back to the new box.
+     */
+    mountIncludeCorrectSwitch() {
+        if (typeof IncludeCorrectSwitch === 'undefined') return;
+        const host = this.container.querySelector('.analytics-preview-actions');
+        const label = IncludeCorrectSwitch.mount(host, 'dashboard.preview', () => {
+            this.refocusSwitch = true;
+            return this.loadAnalyticsData();
+        });
+        if (label && this.refocusSwitch) {
+            this.refocusSwitch = false;
+            label.querySelector('input')?.focus();
+        }
+    }
+
     /**
      * Render "This Week" stat card
      */
@@ -561,41 +591,40 @@ class AnalyticsPreview {
     }
     
     /**
-     * Render "Top Subject" stat card
+     * Render the "Top system" or "Top topic" stat card (#709).
+     *
+     * `top` is one half of get_top_system_and_topic's payload:
+     * { subject_id, subject_name, entry_count }, or null when there is
+     * nothing to rank. A system's count is the entries anywhere in its
+     * branch, each counted once; a topic's is the entries tagged on it
+     * directly. Null draws an EMPTY value -- not a dash and not 0, which
+     * would both read as a figure (#289).
      */
-    renderTopSubjectStat(topSubject) {
-        if (!topSubject) {
+    renderTopSubjectStat(label, top, testId) {
+        if (!top || !top.subject_name) {
             return `
-                <div class="preview-stat">
-                    <span class="preview-stat-label">Top Subject</span>
-                    <span class="preview-stat-value preview-stat-value--text preview-stat-value--empty">—</span>
-                    <span class="preview-stat-subtitle">no data</span>
+                <div class="preview-stat" data-testid="${testId}">
+                    <span class="preview-stat-label">${label}</span>
+                    <span class="preview-stat-value preview-stat-value--text preview-stat-value--empty"></span>
                 </div>
             `;
         }
-        
-        // Handle different possible field names.
-        // The count is total_mistake_count (direct entries plus every descendant),
-        // because that is the figure get_subject_analytics ranked by when it made
-        // this subject first. Printing mistake_count (direct only) rendered a parent
-        // with 0 directly tagged entries and 40 below it as "Pharmacology (0 entries)"
-        // while still calling it the top subject. The later fallbacks cover payload
-        // shapes that carry no rolled-up field.
-        const rawName = topSubject.subject_name || topSubject.name || topSubject.full_path || '—';
-        const count = topSubject.total_mistake_count || topSubject.mistake_count
-            || topSubject.count || topSubject.entry_count || 0;
-        
+
+        const name = WimiEscape.html(top.subject_name);
+        const count = Number(top.entry_count) || 0;
+        const noun = count === 1 ? 'entry' : 'entries';
+
         return `
-            <div class="preview-stat">
-                <span class="preview-stat-label">Top Subject</span>
-                <span class="preview-stat-value preview-stat-value--text" title="${WimiEscape.html(rawName)}">
-                    ${WimiEscape.html(rawName)}
+            <div class="preview-stat" data-testid="${testId}">
+                <span class="preview-stat-label">${label}</span>
+                <span class="preview-stat-value preview-stat-value--text" title="${name}">
+                    ${name}
                 </span>
-                <span class="preview-stat-subtitle">(${count} entries)</span>
+                <span class="preview-stat-subtitle">(${count} ${noun})</span>
             </div>
         `;
     }
-    
+
     /**
      * Render "Top Mistake" stat card
      */
@@ -687,30 +716,59 @@ class AnalyticsPreview {
     }
     
     /**
-     * Render top insight
+     * Render top insight.
+     *
+     * The insight objects come from `get_patterns_and_insights` and carry
+     * `title`, `description`, `severity` ('warning' | 'info' | 'success'),
+     * `type` (an identifier such as 'STREAK_AT_RISK') and `actionable`.
+     * This read `message || detail`, neither of which exists, so the line
+     * never drew (#545). It now draws the same title and description that
+     * Patterns & Insights on the analytics dashboard draws for the same
+     * object, with the same severity icon.
+     *
+     * The colour keys on `severity`, never `type`: `type` is an upper-case
+     * identifier no stylesheet rule matches. An unknown severity falls back
+     * to info. Title and description carry subject and tag names, so both
+     * are escaped (#546's hazard).
      */
     renderTopInsight(insight) {
         if (!insight) {
             return '';
         }
-        
-        const typeClass = insight.type || 'info';
-        const icon = insight.icon || '💡';
-        const message = insight.message || insight.detail || '';
-        
-        // Don't render if no message
-        if (!message) {
+
+        const title = insight.title || '';
+        const description = insight.description || '';
+        if (!title && !description) {
             return '';
         }
-        
+
+        // Mirrors renderInsights' map in analytics_dashboard.js, which this
+        // page does not load.
+        const icons = {
+            warning: '\u26a0\ufe0f',
+            info: '\u2139\ufe0f',
+            success: '\u2713'
+        };
+        const severity = Object.prototype.hasOwnProperty.call(icons, insight.severity)
+            ? insight.severity
+            : 'info';
+
+        const titleHtml = title
+            ? `<strong class="insight-title">${WimiEscape.html(title)}</strong>`
+            : '';
+        const descriptionHtml = description
+            ? `<span class="insight-description">${WimiEscape.html(description)}</span>`
+            : '';
+        const gap = title && description ? ' ' : '';
+
         return `
-            <div class="analytics-preview-insight insight-card--${typeClass}">
-                <span class="insight-icon">${icon}</span>
-                <span class="insight-message">${WimiEscape.html(message)}</span>
+            <div class="analytics-preview-insight insight-card--${severity}">
+                <span class="insight-icon" aria-hidden="true">${icons[severity]}</span>
+                <span class="insight-message">${titleHtml}${gap}${descriptionHtml}</span>
             </div>
         `;
     }
-    
+
 }
 
 // Export for use in landing page

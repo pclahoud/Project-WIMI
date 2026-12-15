@@ -11,7 +11,10 @@
         return api._callBridge('getDimensionPerformance', JSON.stringify({
             exam_context_id: params.examContextId,
             dimension_id: params.dimensionId,
-            include_children: params.includeChildren !== false
+            include_children: params.includeChildren !== false,
+            // #831: true adds questions answered correctly; omitted counts
+            // mistakes. The same on every wrapper in this file.
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -21,7 +24,10 @@
         if (!params.dimensionId) throw new Error('dimensionId is required');
         return api._callBridge('getSubjectHierarchyWithMistakesByDimension', JSON.stringify({
             exam_context_id: params.examContextId,
-            dimension_id: params.dimensionId
+            dimension_id: params.dimensionId,
+            // #998: the dashboard's Session kind filter.
+            session_kind: params.sessionKind && params.sessionKind !== 'all' ? params.sessionKind : null,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -40,7 +46,8 @@
             level_type_b: params.levelTypeB || null,
             parent_node_a_id: params.parentNodeAId || null,
             parent_node_b_id: params.parentNodeBId || null,
-            include_children: params.includeChildren !== false
+            include_children: params.includeChildren !== false,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -81,7 +88,8 @@
             hierarchy_b_id: params.hierarchyBId,
             dimension_b_id: params.dimensionBId,
             limit: params.limit || 50,
-            include_children: params.includeChildren !== false
+            include_children: params.includeChildren !== false,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -96,7 +104,8 @@
             dim_b_id: params.dimBId,
             dim_c_id: params.dimCId,
             min_entries: params.minEntries || 3,
-            limit: params.limit || 10
+            limit: params.limit || 10,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -109,7 +118,8 @@
             exam_context_id: params.examContextId,
             dimension_a_id: params.dimensionAId,
             dimension_b_id: params.dimensionBId,
-            threshold: params.threshold || 0.10
+            threshold: params.threshold || 0.10,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -119,7 +129,8 @@
         if (!params.dimensionId) throw new Error('dimensionId is required');
         return api._callBridge('getMistakeTypeByDimension', JSON.stringify({
             exam_context_id: params.examContextId,
-            dimension_id: params.dimensionId
+            dimension_id: params.dimensionId,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -135,7 +146,8 @@
             level_type_a: params.levelTypeA || null,
             level_type_b: params.levelTypeB || null,
             parent_node_a_id: params.parentNodeAId ?? null,
-            parent_node_b_id: params.parentNodeBId ?? null
+            parent_node_b_id: params.parentNodeBId ?? null,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -147,7 +159,8 @@
             exam_context_id: params.examContextId,
             dimension_id: params.dimensionId,
             hierarchy_id: params.hierarchyId || null,
-            weeks: params.weeks || 12
+            weeks: params.weeks || 12,
+            include_correct: params.includeCorrect === true
         }));
     };
 

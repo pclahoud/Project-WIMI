@@ -86,17 +86,11 @@ EXCLUDE_PREFIXES = (
     # the owner's own study profile. Owner's decision 2026-10-04: it is not
     # published. The README must not link to it.
     "CLAUDE.md",
-    # Tests for real_ladybug, a graph library that was evaluated and removed.
-    # They cannot pass on any machine -- the spike files abort collection and
-    # the graph files fail on `_graph_available` -- so publishing them only
-    # tells a visitor who runs `pytest` that the suite is broken. Exact paths,
-    # not a shared prefix: `git rm` takes pathspecs, so a partial filename
-    # would match nothing there while `startswith` matched it here.
-    "tests/spike/",
-    "tests/database/test_graph_dual_write.py",
-    "tests/database/test_graph_phase1.py",
-    "tests/database/test_graph_read_switchover.py",
-    "tests/database/test_graph_shadow_reads.py",
+    # Nothing here for real_ladybug's tests any more (#1007 Wave 0,
+    # 2026-11-15). `tests/spike/` and the four `test_graph_*.py` files were
+    # listed because they could not pass anywhere; they are deleted now, and
+    # they must not be named here: `git rm` exits non-zero on a pathspec
+    # that matches nothing.
     # NOTHING HERE FOR #437 ANY MORE, DELIBERATELY. Eight entries used to sit
     # below this line: a verbatim copy of NBME/FSMB's published USMLE Content
     # Outline, the parser written for that one document, that parser's test,

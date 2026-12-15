@@ -26,6 +26,113 @@ class DatabaseIntegrityError(BaseDatabaseError):
     pass
 
 
+# ---------------------------------------------------------------------------
+# The read-only connection policy (#984 Wave 0)
+# ---------------------------------------------------------------------------
+#
+# The MCP server opens a profile on a SECOND connection, from a second thread
+# in-app or a second process on stdio, and must never write it. A
+# ``PRAGMA query_only`` would do for Wave 0 and would then have to be lifted
+# wholesale for Wave 1's proposal rows, so the policy is an authorizer: deny
+# every statement that changes the main database, and in Wave 1 allow INSERT
+# on exactly the two proposal tables. The authorizer runs when a statement is
+# PREPARED, so a denied write fails before it touches a page, and
+# ``CREATE TABLE IF NOT EXISTS`` is refused even when the table exists.
+#
+# Writes to the ``temp`` schema are allowed: a temp table lives in this
+# connection's memory and never reaches the profile file.
+
+_WRITE_ACTIONS = frozenset({
+    sqlite3.SQLITE_INSERT,
+    sqlite3.SQLITE_UPDATE,
+    sqlite3.SQLITE_DELETE,
+})
+
+#: DDL on the main database, plus the statements that write it without
+#: being DDL (ANALYZE writes sqlite_stat1; ATTACH would open a second file
+#: this policy does not cover).
+_DENIED_ACTIONS = frozenset({
+    sqlite3.SQLITE_CREATE_INDEX,
+    sqlite3.SQLITE_CREATE_TABLE,
+    sqlite3.SQLITE_CREATE_TRIGGER,
+    sqlite3.SQLITE_CREATE_VIEW,
+    sqlite3.SQLITE_CREATE_VTABLE,
+    sqlite3.SQLITE_DROP_INDEX,
+    sqlite3.SQLITE_DROP_TABLE,
+    sqlite3.SQLITE_DROP_TRIGGER,
+    sqlite3.SQLITE_DROP_VIEW,
+    sqlite3.SQLITE_DROP_VTABLE,
+    sqlite3.SQLITE_ALTER_TABLE,
+    sqlite3.SQLITE_REINDEX,
+    sqlite3.SQLITE_ANALYZE,
+    sqlite3.SQLITE_ATTACH,
+})
+
+#: Pragmas that write the file whatever their argument.
+_WRITING_PRAGMAS = frozenset({
+    'optimize', 'wal_checkpoint', 'incremental_vacuum',
+})
+
+#: Pragmas whose argument names an object to READ, not a value to set.
+#: Any other pragma given an argument is a setter and is refused.
+_READING_PRAGMAS_WITH_ARGUMENT = frozenset({
+    'table_info', 'table_xinfo', 'table_list', 'index_list', 'index_info',
+    'index_xinfo', 'foreign_key_list', 'foreign_key_check',
+    'integrity_check', 'quick_check',
+})
+
+
+#: Whether this Python can tell SQLite not to checkpoint when the connection
+#: closes (``Connection.setconfig``, Python 3.12+). Module-level so a test can
+#: force the 3.11 route.
+_CAN_SKIP_CHECKPOINT_ON_CLOSE = (
+    hasattr(sqlite3.Connection, 'setconfig')
+    and hasattr(sqlite3, 'SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE')
+)
+
+
+def read_only_authorizer(action, arg1, arg2, db_name, _trigger):
+    """``sqlite3`` authorizer that refuses every write to the main database.
+
+    Installed by :class:`BaseDatabase` when it is opened with
+    ``read_only=True``. Returns ``SQLITE_DENY`` for INSERT, UPDATE and
+    DELETE on any table outside ``temp``, for DDL, ANALYZE and ATTACH, and
+    for a pragma that sets a value or writes the file.
+    """
+    if action in _WRITE_ACTIONS:
+        return sqlite3.SQLITE_OK if db_name == 'temp' else sqlite3.SQLITE_DENY
+    if action in _DENIED_ACTIONS:
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_PRAGMA:
+        name = (arg1 or '').lower()
+        if name in _WRITING_PRAGMAS:
+            return sqlite3.SQLITE_DENY
+        if arg2 is not None and name not in _READING_PRAGMAS_WITH_ARGUMENT:
+            return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
+#: The only tables the MCP server may write: the assistant's proposal store
+#: (m042, #984 Wave 1). Everything else stays refused.
+PROPOSAL_TABLES = frozenset({'assistant_batches', 'assistant_proposals'})
+
+
+def proposal_writer_authorizer(action, arg1, arg2, db_name, trigger):
+    """:func:`read_only_authorizer`, widened by exactly one thing: INSERT
+    into :data:`PROPOSAL_TABLES` in the main database (#984 Wave 1).
+
+    Installed on the MCP server's PROPOSAL-WRITER connection
+    (``BaseDatabase(..., proposal_writer=True)``). No UPDATE and no DELETE,
+    even on those two tables: the server only ever adds a proposal or a
+    batch; deciding, applying and undoing happen in the GUI, on its own
+    connection, through ``ProposalsMixin``.
+    """
+    if (action == sqlite3.SQLITE_INSERT and db_name == 'main'
+            and arg1 in PROPOSAL_TABLES):
+        return sqlite3.SQLITE_OK
+    return read_only_authorizer(action, arg1, arg2, db_name, trigger)
+
+
 class BaseDatabase:
     """
     Base class for database operations.
@@ -57,12 +164,38 @@ class BaseDatabase:
     # truth that ``conn = None`` states about a connection.
     conn: Optional[sqlite3.Connection] = None
 
-    def __init__(self, db_path: str | Path):
+    #: True when the connection carries :func:`read_only_authorizer`. A
+    #: class-level default for the same half-built-object reason as
+    #: ``_txn_depth``: ``close()`` reads it.
+    _read_only: bool = False
+
+    #: True on the MCP server's proposal-writer connection (#984 Wave 1):
+    #: read-only in every other respect, but carrying
+    #: :func:`proposal_writer_authorizer` and opened as an ordinary
+    #: connection, never ``mode=ro`` and without the close-checkpoint
+    #: switch. It writes, so it may checkpoint like any writer.
+    _proposal_writer: bool = False
+
+    def __init__(self, db_path: str | Path, read_only: bool = False,
+                 proposal_writer: bool = False):
         """
         Initialize database connection.
 
         Args:
             db_path: Path to the SQLite database file
+            read_only: Open an EXISTING file with :func:`read_only_authorizer`
+                installed, and skip every write the open and close paths
+                would otherwise make (the WAL pragma, ``PRAGMA optimize``).
+                Never creates the file (#984 Wave 0).
+            proposal_writer: The MCP server's one write route (#984 Wave 1).
+                Implies ``read_only``'s open and close behaviour, but the
+                authorizer is :func:`proposal_writer_authorizer` and the
+                file is opened as an ordinary connection, so an INSERT into
+                the proposal tables works on Python 3.11 too, where the
+                plain reader is ``mode=ro``. Opened only at the moment a
+                proposal is written and closed straight after; the reader's
+                no-checkpoint guarantee is untouched, because the reader is
+                a different connection.
 
         Raises:
             DatabaseConnectionError: If connection fails
@@ -70,6 +203,13 @@ class BaseDatabase:
         self.db_path = Path(db_path)
         self.conn: Optional[sqlite3.Connection] = None
         self._txn_depth = 0
+        self._proposal_writer = proposal_writer
+        self._read_only = read_only or proposal_writer
+        if self._read_only and not self.db_path.exists():
+            # sqlite3.connect would create an empty file, which is a write.
+            raise DatabaseConnectionError(
+                f"Failed to connect to {self.db_path}: no such file"
+            )
         self._connect()
 
     def _connect(self) -> None:
@@ -104,18 +244,44 @@ class BaseDatabase:
             if legacy_mode is not None:  # Python 3.12+; CI still runs 3.11
                 connect_kwargs["autocommit"] = legacy_mode
 
+            # A read-only open must not write the file on CLOSE either, and
+            # the authorizer cannot see that write: when the last connection
+            # to a WAL database closes, SQLite checkpoints the WAL into the
+            # main file and deletes the WAL. A WAL left by a crash (or by the
+            # SIGTERM the harness sends) therefore reached the profile file
+            # when a stdio client read it while WIMI was closed -- measured,
+            # bytes and mtime both changed (#984 Wave 0 review). Python 3.12+
+            # turns the close checkpoint off below; 3.11 has no setconfig, so
+            # there the file is opened ``mode=ro``, which cannot checkpoint.
+            # Proposal INSERTs (Wave 1) cannot go through ``mode=ro``, so
+            # they use a separate PROPOSAL-WRITER connection
+            # (``proposal_writer=True``) which is neither ``mode=ro`` nor
+            # told to skip the close checkpoint: it writes, and a writer
+            # may checkpoint. The reader below is unchanged on both routes.
+            reader = self._read_only and not self._proposal_writer
+            target = str(self.db_path)
+            if reader and not _CAN_SKIP_CHECKPOINT_ON_CLOSE:
+                target = self.db_path.resolve().as_uri() + '?mode=ro'
+                connect_kwargs["uri"] = True
+
             self.conn = sqlite3.connect(
-                str(self.db_path),
+                target,
                 check_same_thread=False,  # Allow multi-threaded access
                 timeout=10.0,  # 10 second timeout
                 **connect_kwargs,
             )
+            if reader and _CAN_SKIP_CHECKPOINT_ON_CLOSE:
+                self.conn.setconfig(
+                    sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
 
             # Enable foreign keys
             self.conn.execute("PRAGMA foreign_keys = ON")
 
-            # Use WAL mode for better concurrency
-            self.conn.execute("PRAGMA journal_mode = WAL")
+            # Use WAL mode for better concurrency. The mode is stored in the
+            # file, so a read-only open inherits it and must not set it: on a
+            # file that is not yet WAL, setting it is a write.
+            if not self._read_only:
+                self.conn.execute("PRAGMA journal_mode = WAL")
 
             # NORMAL is the documented counterpart to WAL: writers stop
             # syncing the WAL on every single commit. WIMI commits
@@ -134,6 +300,12 @@ class BaseDatabase:
             # Row factory for dict-like access
             self.conn.row_factory = sqlite3.Row
 
+            # Last, so the pragmas above are not refused by it.
+            if self._proposal_writer:
+                self.conn.set_authorizer(proposal_writer_authorizer)
+            elif self._read_only:
+                self.conn.set_authorizer(read_only_authorizer)
+
             logger.info(f"Connected to database: {self.db_path}")
             
         except sqlite3.Error as e:
@@ -145,7 +317,7 @@ class BaseDatabase:
 
         **A constructor that opens a connection owns closing it.** Every
         subclass here connects in ``__init__`` and then does more work —
-        migrations, a device-row claim, the graph, ``ANALYZE`` — and a
+        migrations, a device-row claim, ``ANALYZE`` — and a
         failure in any of it escapes ``__init__`` *before the caller's
         assignment completes*. So the caller holds ``None``, not a
         half-built object, and cannot close what it was never handed:
@@ -165,10 +337,11 @@ class BaseDatabase:
         On POSIX the consequence is invisible — a failed import's
         ``unlink`` succeeds on an open file — so this held for the whole
         life of the code and was found only on Windows, which refuses. It
-        is the same class as #151 and as ``test_graph_phase1.py``'s
-        teardown errors: *only Windows refuses to touch a file something
-        still holds open*, and the fix belongs on this side of the call
-        rather than in each caller.
+        is the same class as #151 and as the teardown errors the removed
+        ``test_graph_phase1.py`` used to report on Windows (#1007 Wave 0
+        deleted the graph files): *only Windows refuses to touch a file
+        something still holds open*, and the fix belongs on this side of
+        the call rather than in each caller.
 
         ``gc.collect()`` is **not** an alternative, and that was measured
         rather than assumed (#281 comment #4076): the half-built object
@@ -241,7 +414,7 @@ class BaseDatabase:
         read-only file, or a short-lived verify-open, must not fail
         because the planner would like better statistics.
         """
-        if not self.conn:
+        if not self.conn or self._read_only:
             return
         try:
             self.conn.execute("ANALYZE")
@@ -272,7 +445,10 @@ class BaseDatabase:
         """
         if self.conn:
             try:
-                self.conn.execute("PRAGMA optimize")
+                # optimize may write sqlite_stat1; a read-only connection
+                # skips it rather than being refused by its own authorizer.
+                if not self._read_only:
+                    self.conn.execute("PRAGMA optimize")
             except sqlite3.Error as e:
                 logger.warning(f"PRAGMA optimize failed on close, continuing: {e}")
             self.conn.close()
@@ -336,10 +512,24 @@ class BaseDatabase:
         SQLite's transaction state is a property of the connection, so a
         thread-local counter would be wrong rather than merely different
         (two threads sharing one connection cannot hold two independent
-        transactions in any case). ``check_same_thread=False`` is set, but
-        nothing in the application writes from a second thread; the one
-        background thread in the process is ``ErrorLogger``'s flush
-        ticker, which touches files and never a database connection.
+        transactions in any case). ``check_same_thread=False`` is set. The
+        in-app MCP server runs on a second thread, and it opens its OWN
+        connection per call with ``read_only=True``, so the
+        :func:`read_only_authorizer` -- not a convention -- is what stops it
+        writing (#984 Wave 0). It never touches the GUI's connection.
+
+        **There IS one second-thread writer, and it is guarded rather than
+        absent (2026-11-14, #984 Wave 1).** When an assistant files a
+        proposal, the server (``mcp_tools.proposals``) opens a short-lived
+        PROPOSAL-WRITER connection, ``proposal_writer=True``, on the
+        server's thread in-app or in the stdio process, and inserts one
+        batch and/or one proposal row. Its guard is
+        :func:`proposal_writer_authorizer`: INSERT into
+        ``assistant_batches`` and ``assistant_proposals`` and nothing else
+        -- no UPDATE or DELETE even there, no DDL, no other table. Applying,
+        rejecting and undoing a proposal happen on the GUI's own connection
+        on the main thread, through ``ProposalsMixin``. ``ErrorLogger``'s flush
+        ticker is the other background thread and touches files only.
 
         One thing this cannot defend against: a bare ``self.conn.commit()``
         executed from inside a transaction block commits everything above

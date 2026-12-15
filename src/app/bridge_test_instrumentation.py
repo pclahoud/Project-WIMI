@@ -62,7 +62,9 @@ from app import test_mode
 
 __all__ = [
     "BridgeCall",
+    "REDACTED",
     "instrumented_slot",
+    "redact_args",
     "get_test_mode_bridge_calls",
     "INSTRUMENTED_SLOT_MARKER",
 ]
@@ -78,6 +80,14 @@ __all__ = [
 # ``@pyqtSlot`` in ``src/app/bridge_domains/*.py`` is paired with an
 # instrumentation decorator.
 INSTRUMENTED_SLOT_MARKER: str = "_wimi_instrumented_slot"
+
+#: Attribute ``redact_args`` sets on a slot: the 0-based positions (after
+#: ``self``) of arguments that must never reach the capture buffer.
+REDACT_ARGS_ATTR: str = "_wimi_redact_args"
+
+#: What a redacted argument is recorded as. Its length is not recorded
+#: either: a key's length narrows the search for it.
+REDACTED: str = "<redacted>"
 
 # Maximum number of bridge calls retained per bridge instance. The buffer
 # is per-instance (created lazily on the bridge object as
@@ -155,6 +165,44 @@ def _summarize(value: object, max_len: int = _DEFAULT_SUMMARY_MAX_LEN) -> str:
         # ``max_len + 3`` — predictable for downstream JSON budgets.
         return text[:max_len] + "..."
     return text
+
+
+def redact_args(*positions: int):
+    """Mark arguments of a slot that must never be recorded (#984 Wave 6).
+
+    Apply it INSIDE ``@instrumented_slot`` (closest to the function)::
+
+        @pyqtSlot(str, str, result=str)
+        @instrumented_slot
+        @redact_args(1)
+        def setAssistantKey(self, provider, key): ...
+
+    The slot stays instrumented -- a call is still recorded, with its
+    timing, result and any exception -- but each named argument is recorded
+    as :data:`REDACTED`. This is the alternative to exempting a slot, which
+    would also lose its error capture. A keyword argument of the same name
+    is redacted too. The marker is harmless outside test mode.
+    """
+    def mark(fn):
+        setattr(fn, REDACT_ARGS_ATTR, tuple(positions))
+        return fn
+    return mark
+
+
+def _redacted(wrapped, args: tuple, kwargs: dict):
+    positions = getattr(wrapped, REDACT_ARGS_ATTR, ())
+    if not positions:
+        return args, kwargs
+    args = tuple(REDACTED if i in positions else a for i, a in enumerate(args))
+    if kwargs:
+        import inspect
+        try:
+            names = list(inspect.signature(wrapped).parameters)[1:]
+        except (TypeError, ValueError):
+            names = []
+        hidden = {names[i] for i in positions if i < len(names)}
+        kwargs = {k: (REDACTED if k in hidden else v) for k, v in kwargs.items()}
+    return args, kwargs
 
 
 def _log_bridge_call(
@@ -259,22 +307,24 @@ def instrumented_slot(wrapped):
             result = wrapped(self, *args, **kwargs)
         except Exception as exc:
             duration_ms = (time.time() - t0) * 1000.0
+            shown_args, shown_kwargs = _redacted(wrapped, args, kwargs)
             _log_bridge_call(
                 self,
                 method_name,
-                args,
-                kwargs,
+                shown_args,
+                shown_kwargs,
                 result=exc,
                 duration_ms=duration_ms,
                 error=True,
             )
             raise
         duration_ms = (time.time() - t0) * 1000.0
+        shown_args, shown_kwargs = _redacted(wrapped, args, kwargs)
         _log_bridge_call(
             self,
             method_name,
-            args,
-            kwargs,
+            shown_args,
+            shown_kwargs,
             result=result,
             duration_ms=duration_ms,
             error=False,

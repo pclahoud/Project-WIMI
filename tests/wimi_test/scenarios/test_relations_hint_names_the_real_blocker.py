@@ -17,7 +17,7 @@ given is that you have not written the explanation you are looking at.
 keyboard or touch user could read it. Having made it visible, it was visibly
 wrong in the commoner of its two cases.
 
-**No torch on this machine, so the relations runtime cannot load.** This drives
+**No assistant is set up here, so the real status says not ready.** This drives
 the module itself: `api.getRelationExtractionStatus` is faked to `ready` from
 the page — the same technique
 ``test_relation_proposals_keep_focus_and_announce.py`` uses — and the module is

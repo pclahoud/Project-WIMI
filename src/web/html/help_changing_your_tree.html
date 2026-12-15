@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 22</p>
+                <p class="help-eyebrow">Chapter 23</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Changing your tree later</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -157,7 +158,7 @@ one.
 
 The preview says so when it applies. A file carrying no identifiers at all,
 which both adds and removes something, raises a warning in so many words: that
-a subject you renamed cannot be recognised as the same subject, that it will be
+a subject you renamed cannot be recognized as the same subject, that it will be
 removed and added back, and that adding an `id` to each subject keeps renames
 connected.
 
@@ -187,7 +188,7 @@ Preview**. Nothing has been written at this point. Reading down it, in order:
 - **What this import will do**, which is the part to read slowly. It is described below.
 - **Cancel** and **Import**, in that order, at the bottom.
 
-**Cancelling costs nothing**, and so does closing the panel with the **×** or by
+**Canceling costs nothing**, and so does closing the panel with the **×** or by
 clicking outside it. The preview is read-only: it asks WIMI what the file would
 do and draws the answer. The same code works out the preview and performs the
 import, so the panel cannot show you one thing and do another.
@@ -212,7 +213,7 @@ ones: **dimension added**, **dimension updated**, **dimension archived**,
 **dimension kept**. Then a table, one row per axis in the file, with that
 axis's added, updated and removed counts and its own coverage band.
 
-Both rows of numbers are labelled, because on a whole-exam file they are
+Both rows of numbers are labeled, because on a whole-exam file they are
 different quantities at different levels. Two axes archived and four hundred
 subjects archived with them are one number each.
 
@@ -225,6 +226,8 @@ rather than a figure. The ones you will meet:
 - **Parent subjects are also kept**, because a subject still in use sits beneath them.
 - **This file gives no identifiers**, the rename warning described above.
 - **This file was written for a different exam**, which is information rather than a refusal — the import still goes into the exam you have open.
+- **Levels added to this exam's list**, naming each level name the file uses that the list does not have, and where it will go. A file that nests two levels against the list's order, or uses a level name over 50 characters, gets a line saying so. See [Levels on a re-import](#levels-on-a-re-import).
+- **Level conflicts**, a section of its own when the file would change the level of subjects you already have without naming that level. It is described below, and **Import** stays unavailable until it is answered.
 - **This file cannot be imported as it stands**, with the reasons. This is the one kind of note that stops the import.
 
 ## The expensive mistake, and it is one press away
@@ -298,7 +301,7 @@ The same rule applies one level up, and this is the carve-out worth knowing:
 **an axis the file does not mention is archived only if nothing is tagged
 inside it.** An axis carrying entries is reported as kept instead, with its
 entry and subject counts, and your history wins. That is a real protection and
-it is also not a licence: a brand-new axis you have not logged against yet is
+it is also not a license: a brand-new axis you have not logged against yet is
 exactly the one with no entries in it, so it is exactly the one an incomplete
 file will archive.
 
@@ -342,6 +345,40 @@ an import, so this costs you nothing irreversible — but if you are checking a
 transcription, check the percentages in the file rather than expecting the
 preview to do it.
 
+## Levels on a re-import
+
+A subject's level is stored on the subject, and an import file gives it one of
+two ways: by naming it, with `level_type`, or by leaving it out, in which case
+the subject takes the exam's level for its position in the file (the first
+level for a top-level subject, the second for one beneath it, and so on; past
+the end of the list, *Level* and the position's number, such as *Level 6*, which
+joins the list).
+[Your subject tree and its levels](help_subject_hierarchies.html) is about why
+the stored level, not the depth, is the answer.
+
+**A level the file names is the level.** A subject you already have, given a
+different `level_type` by the file, takes it, as any other change the file
+makes. A name the exam's list does not have is added to the list, and the
+preview says where (*Levels added to this exam's list*).
+
+**A level the file only implies is a question, not an answer.** When a subject
+you already have would get a different level only because of where it sits in
+the file, WIMI neither changes it silently nor keeps it silently. The preview
+lists it under **Level conflicts**: the subject, where it sits, and a choice
+between **Keep** its current level and **Take** the file's. **Keep all** and
+**Take all from the file** answer every row at once, a line counts how many
+you have answered, and a long list comes a page of two hundred at a time.
+**Import** stays unavailable until every row has an answer, and the import
+itself refuses one that has not, with nothing saved. Your answers are not
+written into the file and are not read from it.
+
+This mostly happens when the exam's list has gained levels since the file was
+written, so that the same position now means a different level, or when a file
+moves a subject. A file that names every subject's level never raises a
+conflict, which is one more reason the prompt in
+[Building your subject tree from a published outline](help_outline_to_tree.html)
+asks for a `level_type` on every subject.
+
 ## Importing the same file twice
 
 Re-importing an unchanged file changes nothing, which means you can import to
@@ -362,6 +399,7 @@ Before you press **Import** on a file you did not just write:
 - Does the panel offer to archive an axis? If so, is that what you meant?
 - Does the removed count look right? A big number there on a file you thought was a small correction usually means missing identifiers.
 - Are any of your subjects being kept because they carry entries? That is WIMI telling you the file and your logging disagree.
+- Are there level conflicts? Keep a level you chose on purpose; take the file's where your tree was wrong.
 - If anything looks wrong, press **Cancel.** It costs nothing, and fixing the file is less work than fixing the tree.
 
 ## Where to go next

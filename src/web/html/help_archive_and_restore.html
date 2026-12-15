@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,7 +42,7 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 24</p>
+                <p class="help-eyebrow">Chapter 25</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Archiving a subject, and getting it back</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
@@ -148,7 +149,7 @@ not expect to be involved.
 <!-- tour
 page: tree-editor
 anchor: tree-delete-promote
-text: Ticked, these children move to the top level instead of being archived
+text: Checked, these children move to the top level instead of being archived
   with their parent. Restoring the parent later does not file them back
   underneath: moving them was your choice, and restore leaves it alone.
 -->
@@ -159,15 +160,15 @@ modal grows a checkbox. Its label names them:
 - **Keep "Heart Failure" — move it to the top level**, when there is exactly one;
 - **Keep the 4 direct children — move them to the top level**, when there are more.
 
-Ticking it redraws the statement above immediately, without a round trip, so you
-can see both outcomes before deciding. Unticked, those children are archived with
-their parent. Ticked, they survive as top-level subjects of your tree, and you
+Checking it redraws the statement above immediately, without a round trip, so you
+can see both outcomes before deciding. Unchecked, those children are archived with
+their parent. Checked, they survive as top-level subjects of your tree, and you
 can file them somewhere else afterwards.
 
 The checkbox is hidden entirely when the subject has no children of its own,
 because there is nothing to decide.
 
-One thing to know before you tick it: **promotion is a choice, and restore does
+One thing to know before you check it: **promotion is a choice, and restore does
 not undo it.** That is covered below.
 
 ## Entries pinned to the subject
@@ -386,7 +387,7 @@ text: Suspending deletes nothing: the exam keeps its sessions and entries, and
 
 **Suspend**, on an exam card, is the reversible step before that. It changes one
 thing, whether the exam is active: the sessions, entries and subject tree are
-untouched, the card stays on the dashboard greyed out with a **Suspended**
+untouched, the card stays on the dashboard grayed out with a **Suspended**
 badge, and **Reactivate** on that card puts it back as it was. While it is
 suspended, Quick Analytics on the dashboard does not offer it in its exam list,
 but **All Exams** there still counts its entries.

@@ -1120,3 +1120,70 @@ def test_any_answer_on_an_exam_that_gained_an_axis_is_refused(user_db, exam):
                                             existing_subjects=choice)
         assert 'gained an axis since this was opened' in str(exc.value)
     assert _axis_names(user_db, exam) == ['Arrived']
+
+
+# ================= #1159 Wave 1: one level list for every axis =================
+
+def _leveled(name, level_type, *children):
+    node = {'name': name, 'level_type': level_type}
+    if children:
+        node['children'] = list(children)
+    return node
+
+
+def _level_names(user_db, exam):
+    return [lvl.level_name for lvl in user_db.get_hierarchy_levels(exam.id)]
+
+
+def test_1159_two_axes_add_their_levels_to_one_list_merged_once(user_db, exam):
+    """The exam has one list, so the file's levels are merged once over every
+    axis: a name two axes share (spelled two ways) is one level, and the
+    axis plans carry no ``levels`` of their own. Kills merging per axis,
+    which would add `Domain` twice or place the second axis's names blind
+    to the first's.
+    """
+    plan = user_db.plan_whole_exam_import(exam.id, [
+        _axis('System', _leveled('Cardio', 'System', _leveled('Valves', 'Domain')),
+              display_order=1),
+        _axis('Task', _leveled('Dx', 'System', _leveled('Ddx', 'domain',
+                                                        _leveled('Steps', 'Skill'))),
+              display_order=2),
+    ])
+
+    assert [a['name'] for a in plan['levels']['added']] == ['Domain', 'Skill']
+    assert all('levels' not in axis['plan'] for axis in plan['axes'])
+    # The second axis's 'domain' took the first's spelling.
+    task_levels = [r['level_type'] for r in plan['axes'][1]['plan']['nodes']]
+    assert task_levels == ['System', 'Domain', 'Skill']
+
+    result = user_db.apply_whole_exam_import(exam.id, [
+        _axis('System', _leveled('Cardio', 'System', _leveled('Valves', 'Domain')),
+              display_order=1),
+        _axis('Task', _leveled('Dx', 'System', _leveled('Ddx', 'domain',
+                                                        _leveled('Steps', 'Skill'))),
+              display_order=2),
+    ])
+    assert _level_names(user_db, exam) == [
+        'System', 'Domain', 'Skill', 'Subsystem', 'Topic', 'Subtopic', 'Child']
+    assert [a['name'] for a in result['levels_added']] == ['Domain', 'Skill']
+    assert result['levels'] == plan['levels']
+
+
+def test_1159_a_whole_exam_failure_leaves_the_level_list_as_it_was(user_db, exam):
+    """The levels are written inside the import's transaction (#239)."""
+    before = _level_names(user_db, exam)
+    real = user_db.create_dimension
+
+    def failing(*args, **kwargs):
+        raise RuntimeError('injected failure after the levels')
+
+    user_db.create_dimension = failing
+    try:
+        with pytest.raises(RuntimeError):
+            user_db.apply_whole_exam_import(exam.id, [
+                _axis('System', _leveled('Cardio', 'System',
+                                         _leveled('Valves', 'Domain')),
+                      display_order=1)])
+    finally:
+        user_db.create_dimension = real
+    assert _level_names(user_db, exam) == before

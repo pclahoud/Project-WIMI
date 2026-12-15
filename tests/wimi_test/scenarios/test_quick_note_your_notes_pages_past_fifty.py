@@ -32,6 +32,7 @@ from _helpers.quick_note import (
     free_notes, open_form, seed_entry, seed_free_note, wait_dialog_open,
 )
 from _helpers.w114_form_ready import poll
+from _helpers.entry_header import press_header_action
 
 SEEDED = 53
 PAGE = 50
@@ -66,7 +67,7 @@ def test_your_notes_says_when_there_are_more_and_shows_them(
     assert len(all_ids) == SEEDED
 
     open_form(wimi_page, world["session_id"], world["entry_id"])
-    wimi_page.locator(testid="entry-form-quick-note-button").click()
+    press_header_action(wimi_page, "entry-form-quick-note-button")
     wait_dialog_open(wimi_page)
     wimi_page.locator(testid="quick-note-tab-list").click()
     assert poll(wimi_page, f"{ROW_COUNT} > 0", timeout_ms=10000), (

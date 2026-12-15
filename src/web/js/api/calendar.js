@@ -37,6 +37,23 @@
         return api._callBridge('materialiseOccurrence', seriesId, occurrenceDate);
     };
 
+    // #1058: a series occurrence as Session setup pre-fills from it, with no
+    // write; `id` is null when the occurrence has no row of its own yet.
+    api.getPlannedOccurrence = async function(seriesId, occurrenceDate) {
+        return api._callBridge('getPlannedOccurrence', seriesId, occurrenceDate);
+    };
+
+    // What "End the series here" would do (#1003): {action: 'end'|'delete',
+    // started, until, first_removed, ...}. Throws when nothing is left.
+    api.planSeriesRemoval = async function(seriesId) {
+        return api._callBridge('planSeriesRemoval', seriesId);
+    };
+
+    // "End the series here": started occurrences keep their rows.
+    api.endPlannedSeries = async function(seriesId) {
+        return api._callBridge('endPlannedSeries', seriesId);
+    };
+
     api.startPlannedSession = async function(plannedId, payload) {
         return api._callBridge('startPlannedSession', plannedId, JSON.stringify(payload || {}));
     };

@@ -39,6 +39,13 @@
     color: var(--text-secondary);
 }
 
+/* #1029: where a control collapsed into a menu now lives. */
+.wimi-tour-where {
+    margin: 0 0 var(--space-xs);
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
 .wimi-tour-title {
     margin: 0 0 var(--space-sm);
     font-size: var(--font-size-md);

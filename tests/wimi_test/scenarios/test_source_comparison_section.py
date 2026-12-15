@@ -35,6 +35,7 @@ import json
 import pytest
 
 from _helpers.w114_form_ready import poll
+from _helpers.analytics_ready import goto_analytics
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
@@ -88,7 +89,7 @@ def analytics(wimi_session: WimiTestSession, wimi_page: WimiPage):
         _seed_entries(db, exam, src.id, n)
     db.conn.commit()
 
-    wimi_page.goto("analytics")
+    goto_analytics(wimi_page)
     assert poll(
         wimi_page,
         "document.querySelectorAll("

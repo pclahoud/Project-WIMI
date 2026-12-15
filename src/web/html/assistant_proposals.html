@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Assistant changes - WIMI</title>
+    <link rel="stylesheet" href="../css/styles.css">
+    <link rel="stylesheet" href="../css/assistant_proposals.css">
+    <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+    <script src="../js/api/_bridge.js"></script>
+    <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
+    <script src="../js/themes.js"></script>
+    <!-- Before proposal_cards.js, which renders the assistant's own words
+         (its reason for a proposal, any rich field) only through it. -->
+    <script src="../js/rich_html.js"></script>
+    <!-- The page gate's voice (#127). Before assistant_proposals.js, which
+         calls PageGate.release() once the list is drawn. -->
+    <script src="../js/page_gate.js"></script>
+    <script src="../js/event_bus.js"></script>
+    <script src="../js/plugin_loader.js"></script>
+</head>
+<body>
+    <!--
+      The gate's voice (#127), OUTSIDE the gated container: `inert` removes
+      the gated subtree from the accessibility tree, so a status element
+      inside it would be heard by nobody. The holding message ships in the
+      markup because it has to be true before any script has run.
+    -->
+    <div class="page-gate" data-page-gate role="status" aria-live="polite"
+         aria-atomic="true">Loading the assistant's changes. The page will open when they are ready.</div>
+
+    <!--
+      Ships `inert` (docs/guides/PAGE_GATE.md): until the list is drawn there
+      is no card an Accept or an Undo could belong to, so no press is accepted.
+      #1117 Wave 5: the page is a history of what the assistant did; its
+      file and route keep their #984 name (assistant_proposals.html,
+      `assistant-proposals`) because screen routes, the panel and tests
+      name them.
+    -->
+    <div class="proposals-page" inert data-page-gated>
+        <header class="proposals-header">
+            <a href="index.html" class="proposals-back" id="proposals-back">Back to dashboard</a>
+            <h1>Assistant changes</h1>
+            <p class="proposals-intro">
+                What an assistant connected to WIMI has changed, newest first. Each
+                change is marked where it was made, and you can undo it here or there
+                while it is still as the assistant left it. A removal waits at the top
+                until you answer it.
+            </p>
+        </header>
+
+        <main>
+            <p class="proposals-status" id="proposals-status" role="status" aria-live="polite"></p>
+
+            <section class="card proposals-empty" id="proposals-empty" hidden>
+                <h2>No changes yet</h2>
+                <p>When an assistant connected to WIMI changes something, it is listed here.</p>
+            </section>
+
+            <div class="proposals-list" id="proposals-list" data-testid="proposals-list"></div>
+        </main>
+    </div>
+
+    <script src="../js/proposal_cards.js"></script>
+    <!-- #984 Wave 4: the "choice" field kind (the first-axis question). -->
+    <script src="../js/proposal_cards_content.js"></script>
+    <!-- #831 Wave 4: the block-results table and the results-format check. -->
+    <script src="../js/proposal_cards_block_results.js"></script>
+    <!-- #1077: the list's logic, shared with the panel's review dialog. -->
+    <script src="../js/proposals_review.js"></script>
+    <script src="../js/assistant_proposals.js"></script>
+</body>
+</html>

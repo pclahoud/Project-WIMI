@@ -6,7 +6,9 @@ wrong answer first time:
 
 * Qt 6.9's Chromium reports a resolved ``color-mix()`` as
   ``color(srgb 0.086 0.396 0.204)`` — floats in 0..1 — while every other
-  declaration on the same page yields an ``rgb()`` triple. A parser that
+  declaration on the same page yields an ``rgb()`` triple. (Measured on
+  Chromium 130; WIMI moved to 140 in #993, 2026-11-12, and the branch is kept
+  whichever form 140 returns.) A parser that
   only handles ``rgb()`` cannot measure a ``color-mix`` rule at all.
 * The ratio must use real sRGB linearisation. The common shortcut
   (``(max+0.05)/(min+0.05)`` on raw channel averages) puts several of #110's

@@ -5,7 +5,7 @@ from PyQt6.QtCore import pyqtSlot
 
 from app.bridge_test_instrumentation import instrumented_slot
 
-from ..bridge_helpers import serialize_response
+from ..bridge_helpers import include_correct_param, serialize_response
 
 
 class DimensionAnalyticsBridgeMixin:
@@ -43,7 +43,8 @@ class DimensionAnalyticsBridgeMixin:
             result = self.user_db.get_dimension_performance(
                 exam_context_id=exam_context_id,
                 dimension_id=dimension_id,
-                include_children=include_children
+                include_children=include_children,
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=result)
@@ -66,7 +67,8 @@ class DimensionAnalyticsBridgeMixin:
         Get hierarchical data for sunburst filtered by dimension.
 
         Args:
-            params_json: JSON with exam_context_id, dimension_id
+            params_json: JSON with exam_context_id, dimension_id; optional
+                session_kind (#998)
 
         Returns:
             JSON response with hierarchical data suitable for D3 sunburst
@@ -84,7 +86,9 @@ class DimensionAnalyticsBridgeMixin:
 
             result = self.user_db.get_subject_hierarchy_with_mistakes_by_dimension(
                 exam_context_id=exam_context_id,
-                dimension_id=dimension_id
+                dimension_id=dimension_id,
+                session_kind=params.get('session_kind'),
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=result)
@@ -141,7 +145,8 @@ class DimensionAnalyticsBridgeMixin:
                 level_type_b=level_type_b,
                 parent_node_a_id=parent_node_a_id,
                 parent_node_b_id=parent_node_b_id,
-                include_children=include_children
+                include_children=include_children,
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=result)
@@ -307,7 +312,8 @@ class DimensionAnalyticsBridgeMixin:
                 hierarchy_b_id=hierarchy_b_id,
                 dimension_b_id=dimension_b_id,
                 limit=limit,
-                include_children=include_children
+                include_children=include_children,
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=result)
@@ -361,7 +367,8 @@ class DimensionAnalyticsBridgeMixin:
                 dim_b_id=dim_b_id,
                 dim_c_id=dim_c_id,
                 min_entries=min_entries,
-                limit=limit
+                limit=limit,
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=result)
@@ -409,7 +416,8 @@ class DimensionAnalyticsBridgeMixin:
                 exam_context_id=exam_context_id,
                 dimension_a_id=dimension_a_id,
                 dimension_b_id=dimension_b_id,
-                threshold=threshold
+                threshold=threshold,
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=result)
@@ -451,7 +459,8 @@ class DimensionAnalyticsBridgeMixin:
 
             result = self.user_db.get_mistake_type_by_dimension(
                 exam_context_id=exam_context_id,
-                dimension_id=dimension_id
+                dimension_id=dimension_id,
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=result)
@@ -502,6 +511,7 @@ class DimensionAnalyticsBridgeMixin:
                 level_type_b=params.get('level_type_b') or None,
                 parent_node_a_id=params.get('parent_node_a_id'),
                 parent_node_b_id=params.get('parent_node_b_id'),
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=result)
@@ -545,7 +555,8 @@ class DimensionAnalyticsBridgeMixin:
                 exam_context_id=exam_context_id,
                 dimension_id=dimension_id,
                 hierarchy_id=hierarchy_id,
-                weeks=weeks
+                weeks=weeks,
+                include_correct=include_correct_param(params),
             )
 
             return serialize_response(True, data=result)

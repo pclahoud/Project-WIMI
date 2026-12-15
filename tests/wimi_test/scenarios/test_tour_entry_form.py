@@ -12,7 +12,9 @@ This walks both and checks what the resolve guard cannot:
 - the tour starts AFTER the form's gate releases, which is after the rich text
   editors report ready (#114), recorded at the moment the panel is inserted;
 - each step's panel names the control it spotlights;
-- the order follows the window's height, at two pinned viewports (#752).
+- the order follows the window's height, at pinned viewports (#752);
+- in the compact header (#1029) the controls collapsed into More are pointed
+  at through More, keep their own names and say where they are.
 
 The tour sorts by screen position when it starts (#682 decision 2), and Save &
 Next sits in a sticky footer, so its top is the window's height less the
@@ -25,6 +27,11 @@ window, and on Windows machine B (2256x1504 at 200%) that left 1130x689, Save
 & Next first and this test failing, while every machine that granted the
 request passed. A test pinned to one viewport could no longer fail for that
 reason, so it asserts both, and that they differ.
+
+#1029 moved the crossing. Below 1280 px wide or 800 px tall the header and
+footer are one slim row each, which lifts the editor ~45 px and lowers Save &
+Next ~47 px, so at 1130x689 the editor now comes first. The Save-first side is
+walked at 1130x600 instead, and 1130x689 is kept as the compact header's walk.
 """
 from __future__ import annotations
 
@@ -42,7 +49,8 @@ PANEL = """(() => {
   if (!p) return null;
   return {count: p.querySelector('[data-testid="tour-count"]').textContent,
           title: p.querySelector('[data-testid="tour-title"]').textContent,
-          text: p.querySelector('[data-testid="tour-text"]').textContent};
+          text: p.querySelector('[data-testid="tour-text"]').textContent,
+          where: (p.querySelector('[data-testid="tour-where"]') || {}).textContent || null};
 })()"""
 PANEL_OPEN = "!!document.querySelector('[data-testid=\"tour-panel\"]')"
 GATE_AT_START = """
@@ -86,6 +94,10 @@ def _titles_through_the_tour(page: WimiPage) -> list[str]:
 # would also pass the dictation button; that third order is not claimed here.
 CLAMPED = (1130, 689)
 GRANTED = (1400, 828)
+# #1029: compact, and short enough that Save & Next is above the editor.
+# Measured: in the compact layout the editor's top is ~601 px at 1130 wide
+# and Save & Next's is the height less 40, so they cross near 641 px.
+SHORT = (1130, 600)
 BOXES = """(() => { const box = a => { const r = WimiTour.resolveAnchor(a).getBoundingClientRect();
   return {top: r.top, height: r.height}; };
   return {editor: box('entry-form-reflection-editor'), save: box('entry-form-save-next-button')}; })()"""
@@ -129,7 +141,7 @@ BANK_SLIDE_OPENINGS = [
     "The named buttons in the pane's toolbar",
     "A pop-up a site opens",
     "The pane keeps its own logins",
-    "WIMI never reads the page",
+    "WIMI, your assistant, reads or clicks in the pane only if",  # #1078, #1079
 ]
 
 
@@ -187,12 +199,13 @@ def test_the_released_form_then_a_tag_context_pill_each_show_their_steps(
         "recorder never saw .entry-page")
 
     assert wimi_page.eval_js(PANEL)["count"] == "Tip 1"
-    # Screen order (#682): the header left to right -- the timer's Pause, Add
-    # Entries, the question bank button -- then the save status, the form as a
-    # whole and its rows top to bottom. The footer is sticky, so Save & Next
-    # sits at the bottom of the window and comes before whatever is below it:
-    # at the reference viewport, that includes the reflection editor.
-    assert not _editor_then_save(wimi_page), "at 1130x689 Save & Next must be above the editor"
+    assert wimi_page.eval_js("EntryMoreMenu.isCompact()") is True, (
+        "1130x689 must be the compact header (#1029)")
+    # Screen order (#682) in the compact header: the timer's Pause, the save
+    # status icon, then More, where + Add Entries, Quick note and the question
+    # bank button now live. They share More's box, so they keep the manual's
+    # order between them, and each keeps its own name.
+    assert _editor_then_save(wimi_page), "at 1130x689 the compact form puts the editor first"
     panels = _panels_through_the_tour(wimi_page)
     titles = [p["title"] for p in panels]
     # The dictation button names what pressing it will do, so its label is a
@@ -204,22 +217,24 @@ def test_the_released_form_then_a_tag_context_pill_each_show_their_steps(
         "document.querySelector('[data-testid=\"dictation-reflection-button\"]"
         " .dictation-btn-label').textContent")
     assert speak in ("Speak", "Download and speak"), speak
-    # Quick note (#848) sits in the header between Add Entries and the
-    # question bank, and its tip is named by the button's title.
-    assert titles[:3] == ["About: Pause timer", "About: Add more entry slots",
-                          f"About: {QUICK_NOTE}"], titles
-    assert titles[3:8] == [BANK] * 5, titles
-    for panel, opening in zip(panels[3:8], BANK_SLIDE_OPENINGS):
+    collapsed = ["About: Add more entry slots", f"About: {QUICK_NOTE}"] + [BANK] * 5
+    assert titles[:2] == ["About: Pause timer", "About: Save status"], titles
+    assert titles[2:9] == collapsed, titles
+    for panel in panels[2:9]:
+        assert panel["where"] == "Find it under More.", (panel["title"], panel["where"])
+    assert all(p["where"] is None for p in panels[:2] + panels[9:]), [
+        (p["title"], p["where"]) for p in panels]
+    for panel, opening in zip(panels[4:9], BANK_SLIDE_OPENINGS):
         assert panel["text"].startswith(opening), (opening, panel["text"])
-    clamped = [
-        "About: Save status",
+    save, editor = "About: Complete required fields", "About: Why did you get this wrong?"
+    form_editor_first = [
         "About: Entry form",
         "About: Question ID / Reference",
         "About: Subjects",
         "About: Tags",
+        editor,
         # Save & Next, named by its label, which says what is still missing.
-        "About: Complete required fields",
-        "About: Why did you get this wrong?",
+        save,
         # The dictation button's dot is aria-hidden, so it is not in the name.
         f"About: {speak}",
         "About: Notes",
@@ -230,32 +245,41 @@ def test_the_released_form_then_a_tag_context_pill_each_show_their_steps(
         "About: Add existing images",
         "About: Delete",
     ]
-    assert titles[8:] == clamped, titles
+    assert titles[9:] == form_editor_first, titles
 
-    # The same form when the window was granted: Save & Next's footer is below
-    # the reflection editor, so its tip comes after it. That one move is the
-    # whole difference, and the difference is the feature (#752).
-    wimi_page.eval_js("window.api.resetTour()", await_promise=True)
-    _set_viewport(wimi_page, *GRANTED)
-    # The first walk scrolled each target into view; a student starts at the top.
-    wimi_page.eval_js(SCROLL_TO_TOP)
-    assert _editor_then_save(wimi_page), "at 1400x828 the editor must be above Save & Next"
-    wimi_page.eval_js("WimiTour.start('entry-form')", await_promise=True)
-    granted_titles = _titles_through_the_tour(wimi_page)
-    save, editor = "About: Complete required fields", "About: Why did you get this wrong?"
-    expected_granted = [t for t in clamped if t != save]
-    expected_granted.insert(expected_granted.index(editor) + 1, save)
-    assert granted_titles[8:] == expected_granted, granted_titles
-    assert granted_titles[:8] == titles[:8], granted_titles
+    def walk_at(viewport):
+        wimi_page.eval_js("window.api.resetTour()", await_promise=True)
+        _set_viewport(wimi_page, *viewport)
+        # The previous walk scrolled each target into view; a student starts at the top.
+        wimi_page.eval_js(SCROLL_TO_TOP)
+        editor_first = _editor_then_save(wimi_page)
+        wimi_page.eval_js("WimiTour.start('entry-form')", await_promise=True)
+        return editor_first, _titles_through_the_tour(wimi_page)
 
-    # The rule, stated over both walks so it cannot quietly become one band
-    # walked twice: if a layout change ever put both viewports on one side of
-    # the crossing, the two lists above would be edited to match and nothing
+    # Compact and short: Save & Next's footer is above the editor, so its tip
+    # comes before it. That one move is the whole difference (#752).
+    short_editor_first, short_titles = walk_at(SHORT)
+    assert not short_editor_first, "at 1130x600 Save & Next must be above the editor"
+    expected_short = [t for t in form_editor_first if t != save]
+    expected_short.insert(expected_short.index(editor), save)
+    assert short_titles[:9] == titles[:9], short_titles
+    assert short_titles[9:] == expected_short, short_titles
+
+    # The full header when the window was granted: every control in one row,
+    # left to right, then the save status at its right-hand end.
+    granted_editor_first, granted_titles = walk_at(GRANTED)
+    assert wimi_page.eval_js("EntryMoreMenu.isCompact()") is False, "1400x828 is the full header"
+    assert granted_editor_first, "at 1400x828 the editor must be above Save & Next"
+    assert granted_titles[:8] == ["About: Pause timer"] + collapsed, granted_titles
+    assert granted_titles[8:] == ["About: Save status"] + form_editor_first, granted_titles
+
+    # The rule, stated over the walks so it cannot quietly become one band
+    # walked twice: if a layout change ever put every viewport on one side of
+    # the crossing, the lists above would be edited to match and nothing
     # would fail. This does.
-    walks = {"1130x689": titles, "1400x828": granted_titles}
-    assert walks["1130x689"] != walks["1400x828"], walks
+    walks = {"1130x689": titles, "1130x600": short_titles, "1400x828": granted_titles}
     save_first = [name for name, t in walks.items() if t.index(save) < t.index(editor)]
-    assert save_first == ["1130x689"], walks
+    assert save_first == ["1130x600"], walks
 
     # The student tags a primary subject that has two parents: the pill mounts
     # and the tour re-starts for its one step.

@@ -796,6 +796,14 @@
     color: var(--text-secondary, #6b7280);
 }
 
+/* The line under a bounded session list saying what it did not draw (#980).
+   Same colour as .session-meta: it is information, not a disabled state. */
+.session-list-more {
+    padding: 0.5rem;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary, #6b7280);
+}
+
 /* Sort Select */
 .sort-select {
     padding: 0.5rem 2rem 0.5rem 0.75rem;
@@ -829,6 +837,28 @@
     border-color: var(--color-warning);
     background: var(--color-warning-bg);
     color: var(--color-warning-text);
+}
+
+/* Session kind filter (#998). (0,2,0) and (0,1,1) so styles.css's bare
+   `label` and `select` rules do not stack the label above the control. */
+.filter-group .session-kind-filter {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    margin-bottom: 0;
+    padding: 0.25rem 0.5rem 0.25rem 0.75rem;
+    border: 1px solid var(--border-color, #e5e7eb);
+    border-radius: var(--radius-lg);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-normal);
+    color: var(--text-secondary, #6b7280);
+}
+
+.session-kind-filter select#sessionKindFilter,
+.session-kind-filter select#resultFilter {
+    width: auto;
+    padding: 0.25rem 1.75rem 0.25rem 0.5rem;
+    font-size: var(--font-size-sm);
 }
 
 /* Active Filters */
@@ -1366,4 +1396,59 @@
     .entry-cards-grid {
         grid-template-columns: 1fr;
     }
+}
+
+/* #831 Wave 2: a question logged as answered correctly. */
+.result-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid var(--color-success);
+    border-radius: var(--radius-md);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-success-text);
+}
+
+.result-badge[hidden] {
+    display: none;
+}
+
+/* `display` on these beats the UA [hidden] (#831 Wave 2, a correct card). */
+.answer-row[hidden],
+.answer-preview[hidden] {
+    display: none;
+}
+
+/* From the assistant, to review (#1117 Wave 3). The header's count is a
+   button that turns the filter on; it sits in the stats line, so it reads
+   as text there. `[hidden]` is restated because .stat-item--review sets a
+   display, and a class's display beats the attribute (the calendar's
+   lesson, #778). */
+.stat-item--review {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.stat-item--review[hidden],
+#reviewStart[hidden] {
+    display: none;
+}
+
+.stat-review-btn {
+    min-height: 24px;
+    padding: 0 var(--space-xs);
+    font: inherit;
+    color: var(--color-primary-text);
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-sm);
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.stat-review-btn:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
 }

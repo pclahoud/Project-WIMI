@@ -148,6 +148,12 @@ def spec_env(tmp_path, monkeypatch):
     def run(spec_path: Path, platform: str, binary: str, *, make_tree: bool = True):
         root = tmp_path / spec_path.stem
         root.mkdir()
+        # wimi_macos.spec reads APP_VERSION from src/app/__init__.py at load
+        # time for the bundle's CFBundleShortVersionString, and stops the
+        # build if it cannot.
+        (root / 'src' / 'app').mkdir(parents=True)
+        (root / 'src' / 'app' / '__init__.py').write_text(
+            "APP_VERSION = '0.0.0-test'\n", encoding='utf-8')
         if make_tree:
             _make_tree(root, platform, binary)
         return _run_spec(spec_path, root), root

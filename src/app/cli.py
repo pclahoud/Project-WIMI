@@ -140,6 +140,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--profile",
+        type=str,
+        default=None,
+        metavar="USERNAME_OR_ID",
+        help=(
+            "With --mcp-server: the profile to serve, by username or id. "
+            "Without it the server serves the profile WIMI would open at "
+            "launch (the last used, or the only one)."
+        ),
+    )
+    parser.add_argument(
         "--test-mcp-server",
         action="store_true",
         help=(
@@ -182,6 +193,10 @@ def resolve_test_mode_args(args: argparse.Namespace) -> argparse.Namespace:
     """
     if not args.test_mode:
         return args
+    if getattr(args, "mcp_server", False):
+        # The MCP server opens no debugger; test mode only picks its data
+        # folder (app_data_test/), so there is no port to choose.
+        return args
 
     lo, hi = DEBUG_PORT_RANGE
     if args.debug_port is not None:
@@ -213,4 +228,6 @@ def parse_cli_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
             "Test mode starts a remote debugger, so it only exists in a test "
             "build: build_windows.bat test, or ./build_macos.sh test (#144)."
         )
+    if args.profile is not None and not args.mcp_server:
+        parser.error("--profile only applies with --mcp-server.")
     return resolve_test_mode_args(args)

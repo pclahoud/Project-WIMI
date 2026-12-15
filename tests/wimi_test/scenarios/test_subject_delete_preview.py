@@ -16,7 +16,7 @@ the two disagree::
 
 The old modal says "2 child subjects" for ``Pdel``. The truth is one
 deleted (``Exclusive``) and one detached and kept (``Shared``) — or, if
-the user ticks "keep direct children", none deleted and ``Exclusive``
+the user checks "keep direct children", none deleted and ``Exclusive``
 moved to the top level.
 
 ``tests/database/test_subject_delete_semantics.py`` pins the semantics

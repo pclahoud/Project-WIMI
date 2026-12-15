@@ -209,6 +209,10 @@ def test_the_switch_hook_rebinds_plugins_before_closing_the_outgoing_profile(
         db_bridge=SimpleNamespace(set_user_database=lambda db: None, _plugin_registry={}),
         status_bar=SimpleNamespace(showMessage=lambda m: None),
         _update_window_title=lambda: None,
+        # #1153: the profile-open sweep of unused assistant image files.
+        _release_assistant_media_files=lambda: None,
+        # #1203 Wave 1: the profile-open reconcile of Anki changes in flight.
+        _reconcile_assistant_anki_changes=lambda: None,
     )
     MainWindow.set_user_database(window, bob)
 

@@ -102,6 +102,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+from ._level_order import level_key, merge_level_order
 from ..exceptions import (
     CircularReferenceError,
     SubjectNodeError,
@@ -137,6 +138,72 @@ def _as_number(value: Any) -> Optional[float]:
     if isinstance(value, (int, float)):
         return float(value)
     return None
+
+
+def level_conflict_refusal(n: int) -> str:
+    """The sentence an import with ``n`` unanswered level conflicts is
+    refused with (#1159 decision 3)."""
+    if n == 1:
+        return ("Nothing was saved. 1 subject's level differs from the level "
+                "this file gives it by position. Choose whether to keep its "
+                "level or take the file's.")
+    return (f"Nothing was saved. {n} subjects' levels differ from the levels "
+            f"this file gives them by position. Choose, for each, whether to "
+            f"keep its level or take the file's.")
+
+
+def read_import_request(source: Any) -> Dict[str, Any]:
+    """Read an import file into the request both planners take.
+
+    Pure: no database, no side effects. ``source`` is the file's text, or
+    the already-parsed object. Returns ``{root_nodes, dimension_id,
+    file_exam_name, declares_dimensions, dimensions}``. It was the
+    tree editor's ``_read_import_request`` slot helper until #984 T4.0
+    moved it here, so an assistant's import proposal reads a file exactly
+    as the tree editor does.
+
+    * #61: the published spec calls the top-level array ``subjects``;
+      WIMI's own export writes ``root_nodes``, which stays canonical.
+    * #103: ``exam_context`` may be an object with a ``name``; anything
+      else that is not a non-blank string reads as "the file does not say".
+    * #241: ``declares_dimensions`` is keyed on the **list type** of
+      ``dimensions``, and decides which planner runs. It is load-bearing:
+      a whole-exam file let through to the single-tree planner arrives as
+      an EMPTY node list, which #67 guarantees removes nothing, so the
+      import would silently do nothing and report success (#240).
+    * A student's answer to the first-axis question (#605) is never read
+      from the file: there is no such key here on purpose.
+    """
+    import json as _json
+    if isinstance(source, (str, bytes)):
+        data = _json.loads(source) if source else {}
+    else:
+        data = source if source is not None else {}
+    if not isinstance(data, dict):
+        return {'root_nodes': [], 'dimension_id': None,
+                'file_exam_name': None, 'declares_dimensions': False,
+                'dimensions': []}
+    root_nodes = data.get('root_nodes')
+    if not isinstance(root_nodes, list):
+        root_nodes = data.get('subjects')
+    if not isinstance(root_nodes, list):
+        root_nodes = []
+    raw_exam_context = data.get('exam_context')
+    if isinstance(raw_exam_context, dict):
+        file_exam_name = raw_exam_context.get('name')
+    else:
+        file_exam_name = raw_exam_context
+    if not isinstance(file_exam_name, str) or not file_exam_name.strip():
+        file_exam_name = None
+    whole_exam = data.get('dimensions')
+    declares_dimensions = isinstance(whole_exam, list)
+    return {
+        'root_nodes': root_nodes,
+        'dimension_id': data.get('dimension_id'),
+        'file_exam_name': file_exam_name,
+        'declares_dimensions': declares_dimensions,
+        'dimensions': whole_exam if declares_dimensions else [],
+    }
 
 
 class SubjectImportMixin:
@@ -176,6 +243,12 @@ class SubjectImportMixin:
         cleaned: List[Dict[str, Any]] = []
         seen: set = set()
         for alias_data in (raw or []):
+            # A bare string is the alias's name, typed alternate_name
+            # (#1042, owner 2026-11-17): the same leniency as an
+            # unrecognised ``type``, and the shape a person or a language
+            # model writes most naturally.
+            if isinstance(alias_data, str):
+                alias_data = {'name': alias_data}
             if not isinstance(alias_data, dict):
                 continue
             name = str(alias_data.get('name', '') or '').strip()
@@ -213,8 +286,20 @@ class SubjectImportMixin:
         self,
         root_nodes: List[Dict[str, Any]],
         exam_context_id: int,
+        level_spelling: Optional[Dict[str, str]] = None,
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
         """Pre-order flatten of the file into plan records.
+
+        **A level name is read stripped, and spelled one way (#1159).** A
+        file's ``level_type`` loses its surrounding space, and one that
+        matches a listed level (case aside) takes the list's spelling, so
+        ``topic`` lands as ``Topic`` rather than beside it. ``level_spelling``
+        maps :func:`level_key` to the spelling to use; it is seeded from the
+        list, and the first spelling of a new name is kept for the rest of
+        the file. A whole-exam plan passes one map for every axis, because
+        the exam has one list. A blank or non-text ``level_type`` counts as
+        absent: the subject takes the level for its position, as it would
+        with no key at all.
 
         Pre-order matters: :meth:`apply_subject_import` walks this list
         once and resolves each node's parent from the map it has already
@@ -226,9 +311,16 @@ class SubjectImportMixin:
         import that quietly drops half a file is how #61 happened.
         """
         levels = self.get_hierarchy_levels(exam_context_id)
+        if level_spelling is None:
+            level_spelling = {}
+        for level in levels:
+            level_spelling.setdefault(level_key(level.level_name), level.level_name)
         records: List[Dict[str, Any]] = []
         errors: List[str] = []
         seen_ids: Dict[str, int] = {}
+
+        def spelled(name: str) -> str:
+            return level_spelling.setdefault(level_key(name), name)
 
         def walk(
             node_data: Dict[str, Any],
@@ -263,6 +355,11 @@ class SubjectImportMixin:
                 if level <= len(levels)
                 else f'Level {level}'
             )
+            given = node_data.get('level_type')
+            level_given = isinstance(given, str) and bool(given.strip())
+            if level_given:
+                level_name = given.strip()
+            level_name = spelled(level_name)
             low, high = self._import_weight_bounds(node_data)
             # A bound that is not a number is imported as 0%, which is what
             # the preview's warning says (#842). Normalised HERE, in the one
@@ -286,7 +383,10 @@ class SubjectImportMixin:
                 'name': name,
                 'path': node_path,
                 'import_id': import_id,
-                'level_type': node_data.get('level_type', level_name),
+                'level_type': level_name,
+                # True when the file wrote this subject's level; False when
+                # it only implies one by position (#1159 decision 3).
+                'level_given': level_given,
                 'weight_low': low,
                 'weight_high': high,
                 'weight_problem': weight_problem,
@@ -533,6 +633,12 @@ class SubjectImportMixin:
         - ``warnings`` — weight problems worth saying out loud. Never
           fatal; :meth:`apply_subject_import` starts its own warning list
           from this one.
+        - ``level_conflicts`` — matched subjects whose level the file only
+          implies by position and which differs (case aside) from the
+          level they have (#1159 decision 3): ``[{subject_id, name, path,
+          axis, current, from_file}]``. Never a ``changes['level_type']``;
+          the apply refuses until each is answered ``keep`` or ``file``. A
+          level the file writes out still updates the subject as before.
 
         Raises:
             SubjectNodeError: if ``exam_context_id`` names no exam.
@@ -542,13 +648,111 @@ class SubjectImportMixin:
             raise SubjectNodeError(f"Exam context {exam_context_id} not found")
         exam_name = config.exam_name
 
-        return self._plan_subject_tree(
+        plan = self._plan_subject_tree(
             exam_context_id,
             exam_name,
             root_nodes,
             self._import_scope(exam_name, dimension_id),
             dimension_id=dimension_id,
         )
+        plan['levels'] = self._plan_import_levels(
+            exam_context_id, exam_name, [plan['nodes']])
+        return plan
+
+    # ------------------------------------------------------------------
+    # The outline's levels join the exam's list (#1159 decision 1)
+    # ------------------------------------------------------------------
+
+    def _plan_import_levels(
+        self,
+        exam_context_id: int,
+        exam_name: str,
+        record_lists: List[List[Dict[str, Any]]],
+    ) -> Dict[str, Any]:
+        """Where the file's unlisted level names go in the exam's list. Read-only.
+
+        Owner, #1159 decision 1: an outline's level names that the exam's
+        list does not have are **added to it**, "in the order they appear,
+        so 'one level deeper' always exists". This replaces #82's rule that
+        an unconfigured name is repeated and never written into
+        ``hierarchy_level_definitions``.
+
+        ``record_lists`` is one list of plan records per tree; a whole-exam
+        plan passes every axis's, because the exam has one list and it is
+        merged once. The evidence is ``(parent level, child level)`` pairs:
+        every parent-child pair in the file, plus every active edge the exam
+        already has (all of them, not only primary ones). **Tree depth is
+        never read** (#49, #82): the ``Level N`` names a node with no
+        ``level_type`` gets past the end of the list are wanted like any
+        other name, and placed by the same pairs.
+
+        Returns :func:`merge_level_order`'s ``{order, added, ignored_pairs,
+        refused}``. ``order`` is the whole list as it will read, so this is
+        part of the plan's digest and an assistant's import goes stale when
+        the list changes. Nothing is written here; the applies call
+        :meth:`_apply_import_levels` with it.
+        """
+        listed = [lvl.level_name for lvl in self.get_hierarchy_levels(exam_context_id)]
+        listed_keys = {level_key(name) for name in listed}
+
+        wanted: List[str] = []
+        first_seen: List[str] = []
+        pairs: List[Tuple[str, str]] = []
+        for records in record_lists:
+            by_ref = {r['ref']: r for r in records}
+            for record in records:
+                level = record['level_type']
+                first_seen.append(level)
+                if level_key(level) not in listed_keys and level not in wanted:
+                    wanted.append(level)
+                parent = by_ref.get(record['parent_ref'])
+                if parent is not None:
+                    pairs.append((parent['level_type'], level))
+
+        for row in self.fetchall(
+            "SELECT p.level_type AS parent_level, c.level_type AS child_level "
+            "FROM subject_edges e "
+            "JOIN subject_nodes p ON p.id = e.parent_id "
+            "JOIN subject_nodes c ON c.id = e.child_id "
+            "WHERE p.exam_context = ? AND c.exam_context = ? "
+            "  AND p.status = 'active' AND c.status = 'active' "
+            "ORDER BY e.id",
+            (exam_name, exam_name),
+        ):
+            pairs.append((row['parent_level'], row['child_level']))
+
+        return merge_level_order(listed, pairs, first_seen, wanted)
+
+    def _apply_import_levels(
+        self,
+        exam_context_id: int,
+        levels: Optional[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Insert the plan's new level names into the exam's list.
+
+        Called by both applies **inside their transaction and before any
+        subject is written**, so a failed import leaves the list as it was
+        (#239). A plan that adds no level writes nothing at all: the rows
+        stay byte-identical. Goes through :meth:`sync_hierarchy_levels`,
+        which keeps every existing level where it is (#1159 decision 4) and
+        refuses, as a stale plan, a list that changed since the plan read it.
+
+        Returns ``[{"name", "id", "position"}]`` for each level added.
+        """
+        if not levels or not levels.get('added'):
+            return []
+        current = self.get_hierarchy_levels(exam_context_id)
+        by_key: Dict[str, List[Any]] = {}
+        for level in current:
+            by_key.setdefault(level_key(level.level_name), []).append(level)
+        wanted: List[Dict[str, Any]] = []
+        for name in levels['order']:
+            same = by_key.pop(level_key(name), None)
+            if same is None:
+                wanted.append({'id': None, 'name': name})
+                continue
+            wanted.extend({'id': lvl.id, 'name': lvl.level_name} for lvl in same)
+        return self.sync_hierarchy_levels(exam_context_id, wanted)['added']
 
     def _plan_subject_tree(
         self,
@@ -559,6 +763,7 @@ class SubjectImportMixin:
         *,
         dimension_id: Optional[int] = None,
         axis_name: Optional[str] = None,
+        level_spelling: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """Plan one tree against an already-built ``scope``. Read-only.
 
@@ -579,12 +784,14 @@ class SubjectImportMixin:
         ``axis_name`` only ever changes wording: a coverage warning about a
         file with three axes has to say which one it is about.
         """
-        records, errors = self._flatten_import_file(root_nodes, exam_context_id)
+        records, errors = self._flatten_import_file(
+            root_nodes, exam_context_id, level_spelling)
         nodes = scope['nodes']
         primary_parent_of = scope['primary_parent_of']
 
         by_ref: Dict[int, Dict[str, Any]] = {r['ref']: r for r in records}
         claimed: set = set()
+        level_conflicts: List[Dict[str, Any]] = []
 
         # Pass 1: **ids first, before any name can claim a subject.**
         # An id match ignores position — that is what makes a rename a
@@ -644,7 +851,24 @@ class SubjectImportMixin:
             if existing['name'] != record['name']:
                 changes['name'] = [existing['name'], record['name']]
             if (existing['level_type'] or '') != (record['level_type'] or ''):
-                changes['level_type'] = [existing['level_type'], record['level_type']]
+                if record['level_given']:
+                    # A level the file WRITES still updates the subject.
+                    changes['level_type'] = [
+                        existing['level_type'], record['level_type']]
+                elif (level_key(existing['level_type'] or '')
+                      != level_key(record['level_type'] or '')):
+                    # A level the file only implies by position is a
+                    # conflict for the student or the assistant to answer
+                    # (#1159 decision 3): never a silent re-level, never a
+                    # silent keep. The apply refuses until it is answered.
+                    level_conflicts.append({
+                        'subject_id': matched,
+                        'name': existing['name'],
+                        'path': record['path'],
+                        'axis': axis_name,
+                        'current': existing['level_type'],
+                        'from_file': record['level_type'],
+                    })
             if self._weights_differ(existing['exam_weight_low'], record['weight_low']):
                 changes['exam_weight_low'] = [
                     existing['exam_weight_low'], record['weight_low']
@@ -838,6 +1062,7 @@ class SubjectImportMixin:
             'errors': errors,
             'coverage': coverage,
             'warnings': weight_warnings,
+            'level_conflicts': level_conflicts,
             'counts': {
                 'added': len(added),
                 'updated': len(updated),
@@ -848,6 +1073,7 @@ class SubjectImportMixin:
                 'kept_in_use': len(kept_in_use),
                 'kept_as_ancestor': len(kept_as_ancestor),
                 'entries_affected': entries_affected,
+                'level_conflicts': len(level_conflicts),
             },
         }
 
@@ -996,11 +1222,57 @@ class SubjectImportMixin:
     # The apply
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _resolve_level_conflicts(
+        conflicts: List[Dict[str, Any]],
+        level_resolutions: Optional[Dict[Any, Any]],
+    ) -> Dict[int, str]:
+        """Check the answers to a plan's level conflicts (#1159 decision 3).
+
+        ``level_resolutions`` maps a conflicting subject's id (an int, or
+        its string form from JSON) to ``"keep"`` or ``"file"``. **A
+        conflict with no answer refuses the import before anything is
+        written**: keeping the current level silently would settle the
+        question the owner said is the student's or the assistant's to
+        answer, and so would taking the file's. An answer naming a subject
+        that is not one of the conflicts, or a value other than the two, is
+        refused too, so a typo cannot pass for an answer.
+
+        Returns ``{subject_id: "keep" | "file"}`` over the conflicts.
+        """
+        unreadable = ("Nothing was saved. The answers about subjects' levels "
+                      "could not be read.")
+        given: Dict[int, str] = {}
+        if level_resolutions is not None and not isinstance(level_resolutions, dict):
+            raise ValidationError(unreadable)
+        for key, value in (level_resolutions or {}).items():
+            try:
+                subject_id = int(key)
+            except (TypeError, ValueError):
+                raise ValidationError(unreadable) from None
+            if value not in ('keep', 'file'):
+                raise ValidationError(
+                    f'Nothing was saved. The answer for subject {subject_id} '
+                    f'must be "keep" or "file".')
+            given[subject_id] = value
+        conflict_ids = {c['subject_id'] for c in conflicts}
+        strays = sorted(set(given) - conflict_ids)
+        if strays:
+            raise ValidationError(
+                'Nothing was saved. The level answers name subjects whose '
+                'level this file does not change: '
+                + ', '.join(str(i) for i in strays) + '.')
+        unanswered = [c for c in conflicts if c['subject_id'] not in given]
+        if unanswered:
+            raise ValidationError(level_conflict_refusal(len(unanswered)))
+        return {c['subject_id']: given[c['subject_id']] for c in conflicts}
+
     def apply_subject_import(
         self,
         exam_context_id: int,
         root_nodes: List[Dict[str, Any]],
         dimension_id: Optional[int] = None,
+        level_resolutions: Optional[Dict[Any, Any]] = None,
     ) -> Dict[str, Any]:
         """Execute :meth:`plan_subject_import`'s plan.
 
@@ -1038,18 +1310,37 @@ class SubjectImportMixin:
           unchanged), i.e. what the old slot reported.
         - ``created_ids`` / ``updated_ids`` / ``removed_ids``
         - ``delete_batch_ids`` — one per removal cascade, for #37.
+        - ``levels_added`` — ``[{name, id, position}]``, the levels the
+          file added to the exam's list (#1159; ``levels`` in the plan).
         - ``warnings`` — the plan's weight warnings (issue #64), plus
           moves refused as cycles and aliases that would not write. None
           of them aborts an import.
+
+        ``level_resolutions`` answers the plan's ``level_conflicts``
+        (#1159 decision 3), ``{subject_id: "keep" | "file"}``. It comes
+        from a bridge argument or a proposal's payload, **never from the
+        file**. An unanswered conflict refuses the import with nothing
+        written (:meth:`_resolve_level_conflicts`); a subject answered
+        ``file`` takes the file's level and is counted in ``updated_ids``.
         """
         plan = self.plan_subject_import(exam_context_id, root_nodes, dimension_id)
         if plan['errors']:
             raise ValidationError('; '.join(plan['errors']))
+        resolutions = self._resolve_level_conflicts(
+            plan['level_conflicts'], level_resolutions)
 
         config = self.get_exam_context_config(exam_context_id)
-        outcome = self._apply_subject_plan(
-            plan, config.exam_name, dimension_id=dimension_id
-        )
+        # The outline's new levels go into the list first, in the same
+        # transaction as the subjects (#1159, #239): a failed import leaves
+        # the list as it was.
+        with self.transaction():
+            levels_added = self._apply_import_levels(
+                exam_context_id, plan['levels'])
+            outcome = self._apply_subject_plan(
+                plan, config.exam_name, dimension_id=dimension_id,
+                level_resolutions=resolutions,
+            )
+        outcome['levels_added'] = levels_added
 
         if self.error_logger:
             self.error_logger.info(
@@ -1074,6 +1365,7 @@ class SubjectImportMixin:
         exam_name: str,
         *,
         dimension_id: Optional[int] = None,
+        level_resolutions: Optional[Dict[int, str]] = None,
     ) -> Dict[str, Any]:
         """Execute one already-computed subject plan. The only write path.
 
@@ -1091,6 +1383,11 @@ class SubjectImportMixin:
         ``plan['dimension_id']`` is ``None`` there and the caller supplies
         the id it got from :meth:`create_dimension`. It is the single value
         the apply legitimately knows better than the plan.
+
+        ``level_resolutions`` is the checked ``{subject_id: "keep" |
+        "file"}`` from :meth:`_resolve_level_conflicts`; a conflict answered
+        ``file`` has its level written in phase 1, and ``keep`` writes
+        nothing (#1159 decision 3).
 
         Returns ``{imported_count, created_ids, updated_ids, removed_ids,
         delete_batch_ids, warnings}``.
@@ -1133,6 +1430,20 @@ class SubjectImportMixin:
                 if record['action'] == 'update':
                     self._apply_import_update_columns(record)
                     updated_ids.append(record['node_id'])
+
+            # The level conflicts answered "take the file's" (#1159
+            # decision 3). "keep" writes nothing.
+            for conflict in plan.get('level_conflicts') or []:
+                if (level_resolutions or {}).get(conflict['subject_id']) != 'file':
+                    continue
+                with self.transaction():
+                    self.execute(
+                        "UPDATE subject_nodes SET level_type = ?, "
+                        "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (conflict['from_file'], conflict['subject_id']),
+                    )
+                if conflict['subject_id'] not in updated_ids:
+                    updated_ids.append(conflict['subject_id'])
 
             # Phase 2 — create what is new, in pre-order so a new parent
             # exists before its new children.
@@ -1621,6 +1932,11 @@ class SubjectImportMixin:
           the exam its first axis while it already has subjects outside
           every axis (#605 Wave 2, the owner's decision 2: offer the move).
           ``None`` otherwise. See :meth:`_first_axis_offer`.
+        - ``levels`` -- the file's level names the exam's list will gain,
+          merged once over every axis (#1159); the axis plans carry none.
+        - ``level_conflicts`` -- every axis's level conflicts pooled
+          (#1159 decision 3), each carrying its ``axis``; see
+          :meth:`plan_subject_import`.
         - ``errors`` -- file defects that stop the import.
         - ``warnings`` -- every axis's weight warnings, each already naming
           its axis, plus a note when subjects sit outside every axis.
@@ -1779,6 +2095,10 @@ class SubjectImportMixin:
             final_names[key] = item['name']
 
         # ---- the subjects under each axis, through the shared planner ---
+        # One spelling map for every axis: the exam has one level list
+        # (#1159), so "topic" in one axis and "Topic" in another are one
+        # level.
+        level_spelling: Dict[str, str] = {}
         for axis in axes:
             scope = (
                 self._import_scope(exam_name, axis['dimension_id'])
@@ -1792,11 +2112,17 @@ class SubjectImportMixin:
                 scope,
                 dimension_id=axis['dimension_id'],
                 axis_name=axis['name'],
+                level_spelling=level_spelling,
             )
             axis['plan'] = plan
             axis['coverage'] = plan['coverage']
             for message in plan['errors']:
                 errors.append(f'"{axis["name"]}": {message}')
+
+        # The file's new level names, merged ONCE over every axis's records:
+        # one list per exam (#1159), so per-axis merges could disagree.
+        levels = self._plan_import_levels(
+            exam_context_id, exam_name, [axis['plan']['nodes'] for axis in axes])
 
         warnings: List[str] = []
         for axis in axes:
@@ -1896,6 +2222,13 @@ class SubjectImportMixin:
             'dimensionless_subject_count': dimensionless_subject_count,
             'first_axis_offer': first_axis_offer,
             'dimensionless_note': dimensionless_note,
+            'levels': levels,
+            # #1159 decision 3: every axis's conflicts in one list, each
+            # naming its axis; one set of answers covers the import.
+            'level_conflicts': [
+                conflict for axis in axes
+                for conflict in axis['plan']['level_conflicts']
+            ],
             'entries_affected': entries_affected,
             'errors': errors,
             'warnings': warnings,
@@ -1914,6 +2247,7 @@ class SubjectImportMixin:
                 'kept_in_use': summed('kept_in_use'),
                 'kept_as_ancestor': summed('kept_as_ancestor'),
                 'entries_affected': entries_affected,
+                'level_conflicts': summed('level_conflicts'),
             },
         }
 
@@ -1988,6 +2322,7 @@ class SubjectImportMixin:
         exam_context_id: int,
         dimensions: List[Dict[str, Any]],
         existing_subjects: Optional[Dict[str, Any]] = None,
+        level_resolutions: Optional[Dict[Any, Any]] = None,
     ) -> Dict[str, Any]:
         """Execute :meth:`plan_whole_exam_import`'s plan.
 
@@ -2067,7 +2402,14 @@ class SubjectImportMixin:
         ``imported_count``, ``warnings`` and ``moved_existing`` -- the
         Phase G outcome, ``None`` when nothing was asked. It is reported
         apart from ``counts`` on purpose: ``counts`` is what the file did,
-        and the file never moves these subjects.
+        and the file never moves these subjects. ``levels_added`` lists the
+        levels the file added to the exam's list (#1159), written first.
+
+        ``level_resolutions`` answers the plan's pooled ``level_conflicts``
+        exactly as :meth:`apply_subject_import`'s does (#1159 decision 3):
+        any conflict left unanswered refuses the whole import with nothing
+        written. It is checked BEFORE the first-axis answer is acted on, and
+        like that answer it never comes from the file.
         """
         action = None
         if existing_subjects is not None:
@@ -2081,6 +2423,10 @@ class SubjectImportMixin:
         plan = self.plan_whole_exam_import(exam_context_id, dimensions)
         if plan['errors']:
             raise ValidationError('; '.join(plan['errors']))
+        # #1159 decision 3: pooled over every axis, refused before anything
+        # is written when one is unanswered.
+        resolutions = self._resolve_level_conflicts(
+            plan['level_conflicts'], level_resolutions)
         if action is not None and plan['declares_no_dimensions']:
             raise ValidationError(
                 'Nothing was saved. Existing subjects can only be moved into '
@@ -2116,8 +2462,14 @@ class SubjectImportMixin:
         }
 
         moved_existing: Optional[Dict[str, Any]] = None
+        levels_added: List[Dict[str, Any]] = []
 
         with self.transaction():
+            # The outline's new levels, before any axis or subject is
+            # written (#1159), and rolled back with them (#239).
+            levels_added = self._apply_import_levels(
+                exam_context_id, plan.get('levels'))
+
             if action is not None:
                 held = self.fetchone(
                     "SELECT COUNT(*) AS n FROM exam_dimensions "
@@ -2192,7 +2544,8 @@ class SubjectImportMixin:
             for axis in plan['axes']:
                 dimension_id = resolved[axis['file_index']]
                 outcome = self._apply_subject_plan(
-                    axis['plan'], exam_name, dimension_id=dimension_id
+                    axis['plan'], exam_name, dimension_id=dimension_id,
+                    level_resolutions=resolutions,
                 )
                 created_ids.extend(outcome['created_ids'])
                 updated_ids.extend(outcome['updated_ids'])
@@ -2269,6 +2622,7 @@ class SubjectImportMixin:
             'axis_results': axis_results,
             'warnings': warnings,
             'moved_existing': moved_existing,
+            'levels_added': levels_added,
         })
         return result
 

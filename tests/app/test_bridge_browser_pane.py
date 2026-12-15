@@ -128,7 +128,8 @@ class TestGetPaneSources:
         rows = _ok(bridge.getPaneSources())
 
         assert [r['source_name'] for r in rows] == ['Amboss', 'UWorld']
-        assert set(rows[0]) == {'id', 'source_name', 'url', 'desktop_site', 'last_opened_at'}
+        assert set(rows[0]) == {'id', 'source_name', 'url', 'desktop_site', 'last_opened_at',
+                            'link_order', 'is_session_source'}
         assert {r['id'] for r in rows} == {uworld.id, amboss.id}
         assert all(r['desktop_site'] is True for r in rows)
 
@@ -258,3 +259,36 @@ class TestPaneControlWithController:
         assert 'open_pane' in _err(bridge.openBrowserPane('https://x'))
         assert 'close_pane' in _err(bridge.closeBrowserPane())
         assert 'get_status' in _err(bridge.getBrowserPaneStatus())
+
+
+# ==================== setBrowserPaneSession (#991) ====================
+
+
+class TestSetBrowserPaneSession:
+    def test_without_a_controller(self, bridge):
+        assert _err(bridge.setBrowserPaneSession(5)) == NO_PANE
+
+    def test_forwards_the_session_and_zero_means_none(self, bridge):
+        seen = []
+
+        class _Ctrl:
+            def set_session(self, session_id):
+                seen.append(session_id)
+
+        bridge._browser_pane_controller = _Ctrl()
+        assert _ok(bridge.setBrowserPaneSession(5)) == {'session_id': 5}
+        assert _ok(bridge.setBrowserPaneSession(0)) == {'session_id': None}
+        assert seen == [5, None]
+
+    def test_a_controller_without_it_is_reported_not_raised(self, bridge):
+        bridge._browser_pane_controller = _FakeController()
+        assert 'set_session' in _err(bridge.setBrowserPaneSession(5))
+
+    def test_controller_exceptions_map_to_error_responses(self, bridge):
+        class _Ctrl:
+            def set_session(self, session_id):
+                raise RuntimeError('boom')
+
+        bridge._browser_pane_controller = _Ctrl()
+        assert _err(bridge.setBrowserPaneSession(5)).startswith(
+            'Failed to set the pane session')

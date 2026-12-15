@@ -52,6 +52,26 @@ class ExamWizard {
         this.originalTemplateData = null; // Store original template data for reset functionality
         this.templateModified = false;    // Track if user has modified template data
 
+        // The Subject Hierarchy step (#449). `levelIds` are the saved levels'
+        // ids in order when editing an exam (null when they could not be
+        // read, which locks the step rather than risk a rename against the
+        // wrong level); `loadedLevelNames` is that list as it was opened, so
+        // a save that renamed nothing sends nothing. `levelBaseCount` is how
+        // many rows came from the template, the defaults or the saved exam.
+        // A row added after it is simply taken out; a saved level (edit
+        // mode, #1159 Wave 3, owner 2026-12-02: "Yes, same question") goes
+        // into `removedLevels`, and when subjects are at it the step asks
+        // which level they move to before it can be saved. `levelCounts`
+        // is how many subjects (archived ones included) each saved level
+        // has, in `levelIds`' order; `levelOrigin` is each saved id's place
+        // when the step opened, so "Keep this level" can put it back.
+        this.levelIds = [];
+        this.loadedLevelNames = [];
+        this.levelBaseCount = 5;
+        this.levelCounts = [];
+        this.levelOrigin = {};
+        this.removedLevels = [];
+
         this.data = {
             examType: 'simple',  // 'simple' or 'multi_dimensional'
             examName: '',
@@ -62,9 +82,7 @@ class ExamWizard {
             hierarchyLevels: ['System', 'Subsystem', 'Topic', 'Subtopic', 'Child'],
             dimensions: [],  // For multi-dimensional exams
             weightSettings: {
-                autonomousBalancing: true,
-                precision: 1,
-                balancingAlgorithm: 'proportional'
+                precision: 1
             },
             // Stage 4: exam-length triple (HIERARCHICAL_WEIGHT_ALLOCATION_REWORK.md §3.2)
             // 'unknown' is the safe default — wizard skip-friendly and matches
@@ -114,7 +132,6 @@ class ExamWizard {
 
         // Initialize UI
         this.renderHierarchyLevels();
-        this.updateAlgorithmPreview();
         this.updateProgressBar();
 
         // If editing, load existing data
@@ -122,8 +139,62 @@ class ExamWizard {
             await this.loadExistingExam();
         }
 
+        // #831 Wave 4 (owner 2026-11-20): the exam's question banks, on the
+        // Exam Information step. Not awaited: a slow read must not hold the
+        // wizard, and until it has read, forSave() leaves the banks alone.
+        if (typeof WizardBanks !== 'undefined') {
+            this.banks = new WizardBanks();
+            this.banks.init(this.isEditMode ? this.editExamId : null,
+                () => this.data.examName || document.getElementById('exam-name').value || '')
+                .catch(err => console.warn('Question banks did not load:', err));
+        }
+
+        // #1193 Wave 11 (owner, #1199): in edit mode, an assistant's change
+        // to this exam is said, never drawn over what the student typed.
+        if (this.isEditMode) this.listenForAssistantChanges();
+
         console.log(`Exam Wizard initialized (${this.isEditMode ? 'Edit' : 'Create'} mode)`);
         this.startTour();
+    }
+
+    /**
+     * An assistant changed the exam open here (#1193 Wave 11; owner's answer
+     * on #1199). The wizard is a form the student is filling in, so it is
+     * never redrawn: it says what happened and that their changes here are
+     * kept, the entry form's rule (#984 Wave 5). Edit mode only; a new exam
+     * has nothing an assistant could change yet. The marks that concern it
+     * are the exam's own (its fields, its levels list) and its levels'.
+     */
+    listenForAssistantChanges() {
+        if (typeof AssistantRedraw === 'undefined') return;
+        this.assistantRedraw = AssistantRedraw.watch({
+            name: 'exam-wizard',
+            kinds: ['exam', 'hierarchy_level'],
+            redraw: (marks) => {
+                const examId = Number(this.editExamId);
+                const levels = new Set((this.levelIds || []).map(Number));
+                const here = marks.some(m => (m.target_kind === 'exam'
+                        && Number(m.target_id) === examId)
+                    || (m.target_kind === 'hierarchy_level' && levels.has(Number(m.target_id))));
+                if (here) this.showAssistantChangedNotice();
+                return true;
+            }
+        });
+    }
+
+    showAssistantChangedNotice() {
+        const region = document.getElementById('wizard-assistant-notice');
+        if (!region) return;
+        let notice = region.querySelector('.wizard-assistant-notice-text');
+        if (!notice) {
+            notice = document.createElement('p');
+            notice.className = 'alert alert-info wizard-assistant-notice-text';
+            notice.setAttribute('data-testid', 'wizard-assistant-notice-text');
+            region.appendChild(notice);
+        }
+        notice.textContent = 'The assistant changed this exam while it was open here. '
+            + 'Your changes here are kept. Save them, then open the exam again to see '
+            + 'the assistant\'s.';
     }
 
     /**
@@ -217,12 +288,30 @@ class ExamWizard {
             if (exam.hierarchy_levels && Array.isArray(exam.hierarchy_levels)) {
                 this.data.hierarchyLevels = exam.hierarchy_levels;
             }
+            // #449: the saved level definitions, with their ids, are what a
+            // rename is written against. They are also what the tree editor
+            // reads, so they win over the exam's own copy of the list. If
+            // they cannot be read the step is shown locked, and the save
+            // leaves the levels alone.
+            try {
+                const defs = await api.getHierarchyLevels(this.editExamId);
+                if (Array.isArray(defs) && defs.length > 0) {
+                    this.data.hierarchyLevels = defs.map(d => d.level_name);
+                    this.levelIds = defs.map(d => d.id);
+                    this.rememberSavedLevels(defs);
+                } else {
+                    this.levelIds = null;
+                }
+            } catch (levelError) {
+                console.warn('Could not load hierarchy levels:', levelError);
+                this.levelIds = null;
+            }
+            this.loadedLevelNames = [...this.data.hierarchyLevels];
+            this.levelBaseCount = this.data.hierarchyLevels.length;
             
             // Populate weight settings
             this.data.weightSettings = {
-                autonomousBalancing: exam.autonomous_balancing !== false,
-                precision: exam.precision ?? 1,
-                balancingAlgorithm: exam.balancing_algorithm || 'proportional'
+                precision: exam.precision ?? 1
             };
 
             // Stage 4 — load the exam-length triple so the length step
@@ -269,11 +358,10 @@ class ExamWizard {
         // Step 3: Hierarchy (re-render)
         this.renderHierarchyLevels();
         
-        // Weight Settings
-        const autonomousToggle = document.getElementById('autonomous-balancing');
-        autonomousToggle.checked = this.data.weightSettings.autonomousBalancing;
-        autonomousToggle.closest('.toggle')?.classList.toggle('is-checked', this.data.weightSettings.autonomousBalancing);
-        
+        // Weight Settings: precision only. The balancing toggle and its
+        // algorithm select are gone (#687): nothing redistributes a weight
+        // except the tree editor's Rebalance siblings button (#447).
+
         // Update precision select
         const precisionSelect = document.getElementById('weight-precision-select');
         if (precisionSelect) {
@@ -293,25 +381,6 @@ class ExamWizard {
             });
         }
         
-        // Update algorithm select
-        const algorithmSelect = document.getElementById('balancing-algorithm-select');
-        if (algorithmSelect) {
-            algorithmSelect.dataset.value = this.data.weightSettings.balancingAlgorithm;
-            const algorithmLabels = {
-                'proportional': 'Proportional Distribution',
-                'even': 'Even Distribution'
-            };
-            const valueDisplay = algorithmSelect.querySelector('.custom-select-value');
-            if (valueDisplay) {
-                valueDisplay.textContent = algorithmLabels[this.data.weightSettings.balancingAlgorithm];
-            }
-            // Update selected option
-            algorithmSelect.querySelectorAll('.custom-select-option').forEach(opt => {
-                opt.classList.toggle('selected', opt.dataset.value === this.data.weightSettings.balancingAlgorithm);
-            });
-        }
-        
-        this.updateAlgorithmPreview();
     }
     
     setupEventListeners() {
@@ -322,6 +391,9 @@ class ExamWizard {
         
         // Cancel/Exit button
         document.getElementById('btn-cancel').addEventListener('click', () => this.confirmCancel());
+
+        // #449: a deeper level goes on the end of the list.
+        document.getElementById('btn-add-level')?.addEventListener('click', () => this.addHierarchyLevel());
         
         // Exam type selection (Step 1)
         this.setupExamTypeSelection();
@@ -347,19 +419,6 @@ class ExamWizard {
         document.getElementById('exam-notes').addEventListener('input', (e) => {
             this.markTemplateModified();
         });
-        
-        // Settings changes - Toggle switch with explicit visual update
-        const autonomousToggle = document.getElementById('autonomous-balancing');
-        autonomousToggle.addEventListener('change', (e) => {
-            this.data.weightSettings.autonomousBalancing = e.target.checked;
-            // Force visual update by toggling a class on the parent
-            e.target.closest('.toggle').classList.toggle('is-checked', e.target.checked);
-            this.markTemplateModified();
-        });
-        // Initialize toggle visual state
-        if (autonomousToggle.checked) {
-            autonomousToggle.closest('.toggle').classList.add('is-checked');
-        }
         
         // Custom select dropdowns
         this.initCustomSelects();
@@ -983,29 +1042,26 @@ class ExamWizard {
         // Populate hierarchy levels from template, or use defaults if not provided
         if (template.hierarchyLevels && Array.isArray(template.hierarchyLevels) && template.hierarchyLevels.length > 0) {
             this.data.hierarchyLevels = [...template.hierarchyLevels];
+            this.levelBaseCount = this.data.hierarchyLevels.length;
             console.log(`Hierarchy levels set from template: ${this.data.hierarchyLevels.join(' > ')}`);
         } else {
             // Use defaults if template doesn't have hierarchy levels
             this.data.hierarchyLevels = ['System', 'Subsystem', 'Topic', 'Subtopic', 'Child'];
+            this.levelBaseCount = this.data.hierarchyLevels.length;
             console.log('Using default hierarchy levels (template had none)');
         }
 
         // Populate weight settings from template, or use defaults if not provided
         if (template.weightSettings) {
             this.data.weightSettings = {
-                autonomousBalancing: template.weightSettings.autonomousBalancing !== undefined
-                    ? template.weightSettings.autonomousBalancing : true,
                 precision: template.weightSettings.precision !== undefined
-                    ? template.weightSettings.precision : 1,
-                balancingAlgorithm: template.weightSettings.balancingAlgorithm || 'proportional'
+                    ? template.weightSettings.precision : 1
             };
             console.log(`Weight settings set from template:`, this.data.weightSettings);
         } else {
             // Use defaults if template doesn't have weight settings
             this.data.weightSettings = {
-                autonomousBalancing: true,
-                precision: 1,
-                balancingAlgorithm: 'proportional'
+                precision: 1
             };
             console.log('Using default weight settings (template had none)');
         }
@@ -1126,12 +1182,11 @@ class ExamWizard {
 
         // Reset hierarchy levels to default
         this.data.hierarchyLevels = ['System', 'Subsystem', 'Topic', 'Subtopic', 'Child'];
+        this.levelBaseCount = this.data.hierarchyLevels.length;
 
         // Reset weight settings to default
         this.data.weightSettings = {
-            autonomousBalancing: true,
-            precision: 1,
-            balancingAlgorithm: 'proportional'
+            precision: 1
         };
 
         // Clear template tracking state
@@ -1606,13 +1661,6 @@ class ExamWizard {
      * Used when navigating to weights step after template selection
      */
     populateWeightSettingsUI() {
-        // Update autonomous balancing toggle
-        const autonomousToggle = document.getElementById('autonomous-balancing');
-        if (autonomousToggle) {
-            autonomousToggle.checked = this.data.weightSettings.autonomousBalancing;
-            autonomousToggle.closest('.toggle')?.classList.toggle('is-checked', this.data.weightSettings.autonomousBalancing);
-        }
-
         // Update precision select
         const precisionSelect = document.getElementById('weight-precision-select');
         if (precisionSelect) {
@@ -1631,27 +1679,6 @@ class ExamWizard {
                 opt.classList.toggle('selected', opt.dataset.value === String(precision));
             });
         }
-
-        // Update algorithm select
-        const algorithmSelect = document.getElementById('balancing-algorithm-select');
-        if (algorithmSelect) {
-            const algorithm = this.data.weightSettings.balancingAlgorithm;
-            algorithmSelect.dataset.value = algorithm;
-            const algorithmLabels = {
-                'proportional': 'Proportional Distribution',
-                'even': 'Even Distribution'
-            };
-            const valueDisplay = algorithmSelect.querySelector('.custom-select-value');
-            if (valueDisplay) {
-                valueDisplay.textContent = algorithmLabels[algorithm];
-            }
-            algorithmSelect.querySelectorAll('.custom-select-option').forEach(opt => {
-                opt.classList.toggle('selected', opt.dataset.value === algorithm);
-            });
-        }
-
-        // Update algorithm preview
-        this.updateAlgorithmPreview();
     }
     
     prevStep() {
@@ -1691,12 +1718,9 @@ class ExamWizard {
             case 'weights':
                 // Get values from custom selects
                 const precisionSelect = document.getElementById('weight-precision-select');
-                const algorithmSelect = document.getElementById('balancing-algorithm-select');
 
                 this.data.weightSettings = {
-                    autonomousBalancing: document.getElementById('autonomous-balancing').checked,
-                    precision: parseInt(precisionSelect ? precisionSelect.dataset.value : 1),
-                    balancingAlgorithm: algorithmSelect ? algorithmSelect.dataset.value : 'proportional'
+                    precision: parseInt(precisionSelect ? precisionSelect.dataset.value : 1)
                 };
                 break;
 
@@ -1806,6 +1830,9 @@ class ExamWizard {
                 showError('Pick a length kind to continue.');
                 return false;
 
+            case 'hierarchy':
+                return this.validateHierarchyLevels();
+
             case 'dimensions':
                 // Validate dimensions for multi-dimensional exams
                 if (this.data.dimensions.length === 0) {
@@ -1914,75 +1941,352 @@ class ExamWizard {
     }
     
     renderHierarchyLevels() {
+        // #449: each level is an input, so the step does what it says. Built
+        // from nodes: a level name is the student's own text (and, on an
+        // exam being edited, whatever its database holds), never markup
+        // (#548). There is no Required/Optional badge: nothing enforces one.
+        // A saved level can be removed (#1159 Wave 3); the step then asks
+        // where its subjects go, in the list drawn under the rows.
         const container = document.getElementById('hierarchy-levels');
-        container.innerHTML = '';
-        
+        container.replaceChildren();
+        const locked = this.isEditMode && this.levelIds === null;
+
         this.data.hierarchyLevels.forEach((level, index) => {
-            const isRequired = index < 3;
-            
             const levelEl = document.createElement('div');
-            levelEl.className = `hierarchy-level ${isRequired ? 'required' : ''}`;
-            levelEl.innerHTML = `
-                <div class="level-order">${index + 1}</div>
-                <div class="level-info">
-                    <span class="level-name"></span>
-                    <span class="badge ${isRequired ? 'badge-required' : 'badge-optional'} level-badge">
-                        ${isRequired ? 'Required' : 'Optional'}
-                    </span>
-                </div>
-            `;
-            // The name is set as text (#548): in edit mode it is the exam's
-            // stored level list, which a profile import carries as written.
-            levelEl.querySelector('.level-name').textContent = level;
-            
+            levelEl.className = 'hierarchy-level';
+
+            const order = document.createElement('div');
+            order.className = 'level-order';
+            order.setAttribute('aria-hidden', 'true');
+            order.textContent = String(index + 1);
+
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.className = 'level-name-input';
+            input.maxLength = 50;
+            input.autocomplete = 'off';
+            input.value = level;
+            input.disabled = locked;
+            input.dataset.levelIndex = String(index);
+            input.setAttribute('aria-label', `Level ${index + 1} name`);
+            input.setAttribute('aria-describedby', 'hierarchy-levels-description');
+            const savedId = this.isEditMode && Array.isArray(this.levelIds)
+                && index < this.levelIds.length ? this.levelIds[index] : null;
+            if (savedId !== null) levelEl.dataset.levelId = String(savedId);
+            input.addEventListener('input', () => {
+                this.data.hierarchyLevels[index] = input.value;
+                // #1159 Wave 4: typing over a level the assistant added is
+                // the student's own edit of it, so its bubble goes.
+                if (savedId !== null) this.clearLevelMark(savedId);
+                this.markTemplateModified();
+                this.showHierarchyError('');
+                // The move-to choices name the kept levels as typed.
+                this.renderRemovedLevels();
+            });
+
+            levelEl.append(order, input);
+
+            const saved = this.isEditMode && Array.isArray(this.levelIds)
+                && index < this.levelIds.length;
+            if (!locked && saved && this.data.hierarchyLevels.length > 1) {
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'btn btn-secondary btn-sm level-remove';
+                remove.textContent = 'Remove';
+                remove.setAttribute('aria-label', `Remove level ${index + 1}, ${level}`);
+                remove.setAttribute('data-testid', `wizard-remove-level-${index}`);
+                remove.addEventListener('click', () => this.removeSavedLevel(index));
+                levelEl.append(remove);
+            } else if (!locked && !saved && index >= this.levelBaseCount) {
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'btn btn-secondary btn-sm level-remove';
+                remove.textContent = 'Remove';
+                remove.setAttribute('aria-label', `Remove level ${index + 1}, added just now`);
+                remove.addEventListener('click', () => {
+                    this.data.hierarchyLevels.splice(index, 1);
+                    this.showHierarchyError('');
+                    this.renderHierarchyLevels();
+                    document.getElementById('btn-add-level')?.focus();
+                });
+                levelEl.append(remove);
+            }
+
             container.appendChild(levelEl);
         });
-    }
-    
-    updateAlgorithmPreview() {
-        const container = document.getElementById('algorithm-preview');
-        if (!container) return;
-        
-        // Get algorithm from custom select or use default
-        const algorithmSelect = document.getElementById('balancing-algorithm-select');
-        const algorithm = algorithmSelect ? algorithmSelect.dataset.value : this.data.weightSettings.balancingAlgorithm;
-        
-        let example;
-        if (algorithm === 'proportional') {
-            example = `
-                <div class="preview-title">Example: Proportional Distribution</div>
-                <div class="preview-example">
-                    <p><strong>Before:</strong> Node A = 40%, Node B = 30%, Node C = 30%</p>
-                    <p><strong>Action:</strong> Increase Node A to 60% (+20%)</p>
-                    <p><strong>After:</strong></p>
-                    <ul>
-                        <li>Node A = <span class="preview-highlight">60%</span> (your change)</li>
-                        <li>Node B = 25% (reduced by 5%, proportional to its 30/60 share)</li>
-                        <li>Node C = 15% (reduced by 15%, proportional to its 30/60 share)</li>
-                    </ul>
-                    <p><em>Sibling ratios are preserved relative to each other.</em></p>
-                </div>
-            `;
-        } else {
-            example = `
-                <div class="preview-title">Example: Even Distribution</div>
-                <div class="preview-example">
-                    <p><strong>Before:</strong> Node A = 40%, Node B = 30%, Node C = 30%</p>
-                    <p><strong>Action:</strong> Increase Node A to 60% (+20%)</p>
-                    <p><strong>After:</strong></p>
-                    <ul>
-                        <li>Node A = <span class="preview-highlight">60%</span> (your change)</li>
-                        <li>Node B = 20% (reduced by 10%, equal share of -20%)</li>
-                        <li>Node C = 20% (reduced by 10%, equal share of -20%)</li>
-                    </ul>
-                    <p><em>Change is split equally among all siblings.</em></p>
-                </div>
-            `;
+
+        this.renderRemovedLevels();
+        this.drawLevelMarks();
+
+        const addBtn = document.getElementById('btn-add-level');
+        if (addBtn) addBtn.classList.toggle('hidden', locked);
+        const lockedNote = document.getElementById('hierarchy-levels-locked');
+        if (lockedNote) {
+            lockedNote.textContent = locked
+                ? "This exam's levels could not be read, so they can't be changed here. Saving leaves them as they are."
+                : '';
+            lockedNote.classList.toggle('hidden', !locked);
         }
-        
-        container.innerHTML = example;
     }
-    
+
+    /**
+     * The "Entered by the AI assistant" bubble on each saved level an
+     * assistant added (#1159 Wave 4: `levels.add`, or a new subject whose
+     * level joined the list). Read after every render, since a render
+     * rebuilds the rows; only the newest read draws.
+     */
+    async drawLevelMarks() {
+        if (typeof AssistantMark === 'undefined' || !this.isEditMode
+                || !Array.isArray(this.levelIds) || !this.levelIds.length) return;
+        this.levelMarksToken = (this.levelMarksToken || 0) + 1;
+        const token = this.levelMarksToken;
+        const marks = await AssistantMark.fetchMarks('hierarchy_level', this.levelIds);
+        if (token !== this.levelMarksToken) return;
+        const container = document.getElementById('hierarchy-levels');
+        if (!container) return;
+        AssistantMark.unmountAll(container, 'wizard-level-mark-');
+        this.levelMarked = new Set();
+        AssistantMark.byTarget(marks).forEach((list, id) => {
+            const mark = AssistantMark.newest(list);
+            const row = Array.from(container.querySelectorAll('.hierarchy-level'))
+                .find(el => el.dataset.levelId === String(id));
+            if (!mark || !row) return;
+            this.levelMarked.add(id);
+            AssistantMark.mount(row, mark, {
+                key: `wizard-level-mark-${id}`,
+                where: 'after',
+                fieldLabel: 'this level',
+                confirm: AssistantMark.confirmFor(mark),
+                onUndone: () => this.reloadSavedLevels(),
+            });
+        });
+    }
+
+    /** The student typed over a level the assistant added: clear its mark. */
+    clearLevelMark(id) {
+        if (!this.levelMarked || !this.levelMarked.has(id)) return;
+        this.levelMarked.delete(id);
+        if (typeof AssistantMark === 'undefined') return;
+        AssistantMark.unmount(`wizard-level-mark-${id}`);
+        AssistantMark.edited('hierarchy_level', id, null);
+    }
+
+    /**
+     * Read the saved levels again after the bubble's Undo changed them, so
+     * the step (and its save, which is refused against a stale list) shows
+     * the list as it now is.
+     */
+    async reloadSavedLevels() {
+        try {
+            const defs = await api.getHierarchyLevels(this.editExamId);
+            if (!Array.isArray(defs) || !defs.length) return;
+            this.levelIds = defs.map(d => d.id);
+            this.data.hierarchyLevels = defs.map(d => d.level_name);
+            this.rememberSavedLevels(defs);
+            this.loadedLevelNames = [...this.data.hierarchyLevels];
+            this.levelBaseCount = this.data.hierarchyLevels.length;
+            this.renderHierarchyLevels();
+        } catch (err) {
+            console.warn('Could not read the levels again:', err);
+        }
+    }
+
+    /** The saved levels' ids, subject counts and places, as just read (#1159). */
+    rememberSavedLevels(defs) {
+        this.levelCounts = defs.map(d => d.subject_count || 0);
+        this.levelOrigin = {};
+        defs.forEach((d, i) => { this.levelOrigin[d.id] = i; });
+        this.removedLevels = [];
+    }
+
+    /**
+     * Take a saved level out of the list (#1159 Wave 3). Nothing is written
+     * until the exam is saved; if subjects are at it, the step asks which
+     * kept level they move to, and the save is refused until that is
+     * answered. An exam keeps at least one level.
+     */
+    removeSavedLevel(index) {
+        if (!Array.isArray(this.levelIds) || index >= this.levelIds.length) return;
+        if (this.data.hierarchyLevels.length <= 1) return;
+        const id = this.levelIds[index];
+        this.removedLevels.push({
+            id,
+            name: String(this.loadedLevelNames[this.levelOrigin[id]] ?? this.data.hierarchyLevels[index]),
+            count: this.levelCounts[index] || 0,
+            moveToId: null
+        });
+        this.levelIds.splice(index, 1);
+        this.levelCounts.splice(index, 1);
+        this.data.hierarchyLevels.splice(index, 1);
+        this.levelBaseCount -= 1;
+        this.markTemplateModified();
+        this.showHierarchyError('');
+        this.renderHierarchyLevels();
+        const pending = document.querySelector('#hierarchy-levels-removed select');
+        (pending || document.getElementById('btn-add-level'))?.focus();
+    }
+
+    /** Put a removed saved level back where it was (#1159 Wave 3). */
+    keepRemovedLevel(position) {
+        const item = this.removedLevels[position];
+        if (!item) return;
+        this.removedLevels.splice(position, 1);
+        const at = this.levelIds.filter(id => this.levelOrigin[id] < this.levelOrigin[item.id]).length;
+        this.levelIds.splice(at, 0, item.id);
+        this.levelCounts.splice(at, 0, item.count);
+        this.data.hierarchyLevels.splice(at, 0, item.name);
+        this.levelBaseCount += 1;
+        // A level kept again is a target once more; nothing else changes.
+        this.showHierarchyError('');
+        this.renderHierarchyLevels();
+    }
+
+    /**
+     * The removed saved levels, each with the question the owner chose:
+     * which kept level its subjects move to. Built from nodes (#548).
+     */
+    renderRemovedLevels() {
+        const host = document.getElementById('hierarchy-levels-removed');
+        if (!host) return;
+        host.replaceChildren();
+        const kept = new Set(this.levelIds || []);
+        this.removedLevels.forEach((item, position) => {
+            if (item.moveToId !== null && !kept.has(item.moveToId)) item.moveToId = null;
+            const row = document.createElement('li');
+            row.className = 'removed-level';
+            row.setAttribute('data-testid', `wizard-removed-level-${position}`);
+            const text = document.createElement('span');
+            text.className = 'removed-level-name';
+            text.textContent = `"${item.name}" will be removed.`;
+            row.appendChild(text);
+            if (item.count > 0) {
+                const label = document.createElement('label');
+                const selectId = `removed-level-move-${position}`;
+                label.htmlFor = selectId;
+                label.textContent = item.count === 1
+                    ? 'Its 1 subject moves to'
+                    : `Its ${item.count} subjects move to`;
+                const select = document.createElement('select');
+                select.id = selectId;
+                select.setAttribute('data-testid', `wizard-removed-level-move-${position}`);
+                const empty = document.createElement('option');
+                empty.value = '';
+                empty.textContent = 'Choose a level';
+                select.appendChild(empty);
+                (this.levelIds || []).forEach((id, i) => {
+                    const option = document.createElement('option');
+                    option.value = String(id);
+                    option.textContent = String(this.data.hierarchyLevels[i] ?? '').trim()
+                        || `Level ${i + 1}`;
+                    select.appendChild(option);
+                });
+                select.value = item.moveToId === null ? '' : String(item.moveToId);
+                select.addEventListener('change', () => {
+                    item.moveToId = select.value ? Number(select.value) : null;
+                    this.showHierarchyError('');
+                    this.updateLevelRemovalGate();
+                });
+                row.append(label, select);
+            }
+            const keep = document.createElement('button');
+            keep.type = 'button';
+            keep.className = 'btn btn-ghost btn-sm';
+            keep.textContent = 'Keep this level';
+            keep.setAttribute('data-testid', `wizard-keep-level-${position}`);
+            keep.addEventListener('click', () => this.keepRemovedLevel(position));
+            row.appendChild(keep);
+            host.appendChild(row);
+        });
+        host.classList.toggle('hidden', this.removedLevels.length === 0);
+        this.updateLevelRemovalGate();
+    }
+
+    /** The removed level whose subjects have nowhere to go yet, if any. */
+    unansweredLevelRemoval() {
+        return this.removedLevels.find(item => item.count > 0 && item.moveToId === null) || null;
+    }
+
+    /** Save stays disabled until every removed level in use is answered. */
+    updateLevelRemovalGate() {
+        const btnCreate = document.getElementById('btn-create');
+        if (!btnCreate || !this.isEditMode) return;
+        btnCreate.disabled = !!this.unansweredLevelRemoval();
+    }
+
+    /**
+     * Add an empty level at the end and put the cursor in it (#449).
+     */
+    addHierarchyLevel() {
+        if (this.isEditMode && this.levelIds === null) return;
+        this.data.hierarchyLevels.push('');
+        this.markTemplateModified();
+        this.renderHierarchyLevels();
+        const inputs = document.querySelectorAll('#hierarchy-levels .level-name-input');
+        inputs[inputs.length - 1]?.focus();
+    }
+
+    showHierarchyError(message) {
+        const errorEl = document.getElementById('hierarchy-levels-error');
+        if (!errorEl) return;
+        errorEl.textContent = message;
+        errorEl.classList.toggle('hidden', !message);
+    }
+
+    /**
+     * The level names as the save will send them: trimmed, none blank, none
+     * too long for a subject's stored level, no two the same (#449). The
+     * server checks the same three things and refuses with a sentence; this
+     * says it before the student leaves the step.
+     */
+    validateHierarchyLevels() {
+        const names = this.data.hierarchyLevels.map(n => String(n ?? '').trim());
+        for (let i = 0; i < names.length; i++) {
+            if (!names[i]) {
+                this.showHierarchyError(`Level ${i + 1} needs a name.`);
+                return false;
+            }
+            if (names[i].length > 50) {
+                this.showHierarchyError(`Level ${i + 1}'s name is too long: a level name can be at most 50 characters.`);
+                return false;
+            }
+            const clash = names.findIndex(
+                (other, j) => j < i && other.toLowerCase() === names[i].toLowerCase());
+            if (clash !== -1) {
+                this.showHierarchyError(
+                    `Levels ${clash + 1} and ${i + 1} are both called "${names[i]}". Two levels can't share a name.`);
+                return false;
+            }
+        }
+        const unanswered = this.unansweredLevelRemoval();
+        if (unanswered) {
+            this.showHierarchyError(unanswered.count === 1
+                ? `Choose which level the 1 subject at "${unanswered.name}" moves to.`
+                : `Choose which level the ${unanswered.count} subjects at "${unanswered.name}" move to.`);
+            return false;
+        }
+        this.data.hierarchyLevels = names;
+        this.showHierarchyError('');
+        return true;
+    }
+
+    /**
+     * The `levels` part of an edit save (#449): null when nothing about the
+     * levels changed or they could not be read, so such a save never touches
+     * them.
+     */
+    levelsForSave() {
+        if (this.levelIds === null) return null;
+        const names = this.data.hierarchyLevels.map(n => String(n ?? '').trim());
+        const unchanged = !this.removedLevels.length
+            && names.length === this.loadedLevelNames.length
+            && names.every((n, i) => n === this.loadedLevelNames[i]);
+        if (unchanged) return null;
+        return names.map((name, i) => ({
+            id: i < this.levelIds.length ? this.levelIds[i] : null,
+            name
+        }));
+    }
+
     updateSummary() {
         // Exam information
         document.getElementById('summary-name').textContent = this.data.examName || '-';
@@ -1990,6 +2294,11 @@ class ExamWizard {
             this.data.examType === 'multi_dimensional' ? 'Multi-Dimensional' : 'Simple';
         document.getElementById('summary-description').textContent =
             this.data.examDescription || 'No description provided';
+        const summaryBanks = document.getElementById('summary-banks');
+        if (summaryBanks) {
+            const names = this.banks ? this.banks.names() : [];
+            summaryBanks.textContent = names.length ? names.join(', ') : 'None';
+        }
         document.getElementById('summary-date').textContent =
             this.data.examDate ? this.formatDate(this.data.examDate) : 'Not scheduled';
 
@@ -2015,10 +2324,10 @@ class ExamWizard {
             dimensionsContainer.innerHTML = this.data.dimensions.map(dim => `
                 <div class="summary-dimension-item">
                     <span class="dimension-name-badge">${WimiEscape.html(dim.name)}</span>
-                    ${dim.isRequired ? '<span class="badge badge-required">Required</span>' : ''}
+                    ${dim.isRequired ? '<span class="badge badge-required" title="The entry form notes an entry with no subject from this dimension. The entry still saves.">Required</span>' : ''}
                     ${dim.allowMultiple
                         ? '<span class="badge badge-optional" title="More than one subject from this dimension is expected on an entry.">Multi-select</span>'
-                        : '<span class="badge badge-optional" title="One subject from this dimension is expected. WIMI warns if an entry carries more, it does not block saving (#209).">One expected</span>'}
+                        : '<span class="badge badge-optional" title="One subject from this dimension is expected. The entry form notes an entry that carries more. The entry still saves.">One expected</span>'}
                 </div>
             `).join('');
         } else {
@@ -2044,9 +2353,6 @@ class ExamWizard {
         });
         
         // Weight settings
-        document.getElementById('summary-balancing').textContent = 
-            this.data.weightSettings.autonomousBalancing ? 'Enabled' : 'Disabled';
-        
         const precisionLabels = {
             0: 'Whole numbers',
             1: 'One decimal place',
@@ -2054,13 +2360,6 @@ class ExamWizard {
         };
         document.getElementById('summary-precision').textContent = 
             precisionLabels[this.data.weightSettings.precision];
-        
-        const algorithmLabels = {
-            'proportional': 'Proportional',
-            'even': 'Even Distribution'
-        };
-        document.getElementById('summary-algorithm').textContent = 
-            algorithmLabels[this.data.weightSettings.balancingAlgorithm];
     }
     
     formatDate(dateString) {
@@ -2145,10 +2444,6 @@ class ExamWizard {
                     if (select.id === 'weight-precision-select') {
                         this.data.weightSettings.precision = parseInt(value);
                         this.markTemplateModified();
-                    } else if (select.id === 'balancing-algorithm-select') {
-                        this.data.weightSettings.balancingAlgorithm = value;
-                        this.updateAlgorithmPreview();
-                        this.markTemplateModified();
                     }
                 });
             });
@@ -2203,6 +2498,13 @@ class ExamWizard {
             if (this.isEditMode) {
                 // Update existing exam
                 result = await this.updateExam(existingSubjects);
+                // #1117 decision 3: the student saved this exam's details
+                // themselves, so the assistant's bubbles on it go. The form
+                // saves every field at once, so every mark on it does.
+                if (api.clearAssistantMarks) {
+                    api.clearAssistantMarks('exam', Number(this.editExamId), null)
+                        .catch(err => console.warn('Could not clear the assistant\'s marks:', err));
+                }
             } else {
                 // Create new exam
                 result = await this.createNewExam();
@@ -2215,9 +2517,21 @@ class ExamWizard {
             // field is what the student typed; the result is what was saved.
             const savedName = (this.isEditMode && result && result.exam_name)
                 || this.data.examName;
-            const successMessage = this.isEditMode
+            let successMessage = this.isEditMode
                 ? `"${savedName}" has been updated successfully.`
                 : `"${this.data.examName}" has been created and is ready to use.`;
+            // A format copy whose source went since the offer was skipped;
+            // the banks were still listed (round-2 review E).
+            const skippedCopies = (result && result.banks && result.banks.formats_skipped) || [];
+            if (skippedCopies.length) {
+                successMessage += ` ${skippedCopies.length === 1 ? 'One results format was' : skippedCopies.length + ' results formats were'}`
+                    + ' not copied, because the exam it was copied from no longer has it;'
+                    + ' WIMI remembers it again once you save an entry from the next block.';
+            }
+            if (result && result.banksError) {
+                successMessage += ` Its question banks were not saved (${result.banksError}).`
+                    + ' Add them with the exam card\'s Edit button.';
+            }
             document.getElementById('success-message').textContent = successMessage;
             if (this.isEditMode) this.showExistingSubjectsOutcome(result);
             document.getElementById('success-modal').classList.remove('hidden');
@@ -2325,12 +2639,12 @@ class ExamWizard {
 
     async createNewExam() {
         // Prepare weight rules
+        // No autonomous_weight_balancing / balancing_algorithm (#687): the
+        // wizard no longer offers either, because nothing redistributes a
+        // weight except Rebalance siblings (#447).
         const weightRules = {
-            autonomous_weight_balancing: this.data.weightSettings.autonomousBalancing,
-            allow_absolute_weight_editing: !this.data.weightSettings.autonomousBalancing,
             precision_decimal_places: this.data.weightSettings.precision,
-            require_exact_100: true,
-            balancing_algorithm: this.data.weightSettings.balancingAlgorithm
+            require_exact_100: true
         };
         
         // Create exam context via API
@@ -2398,7 +2712,20 @@ class ExamWizard {
             // Attach created dimensions to result for reference
             examResult.dimensions = createdDimensions;
         }
-        
+
+        // #831 Wave 4 (owner 2026-11-20): the exam's question banks, right
+        // after the exam exists, in one transaction of their own. The exam
+        // stands either way; a failure is said on the success screen, with
+        // where to add them.
+        const banks = this.banks ? this.banks.forSave() : null;
+        if (banks && banks.length) {
+            try {
+                examResult.banks = await api.setExamQuestionSources(examResult.id, banks);
+            } catch (bankError) {
+                examResult.banksError = bankError.message || String(bankError);
+            }
+        }
+
         return examResult;
     }
     
@@ -2427,9 +2754,7 @@ class ExamWizard {
             exam_date: this.data.examDate,
             color_hex: this.data.examColor || null,
             notes: this.data.notes,
-            autonomous_balancing: this.data.weightSettings.autonomousBalancing,
-            precision: this.data.weightSettings.precision,
-            balancing_algorithm: this.data.weightSettings.balancingAlgorithm
+            precision: this.data.weightSettings.precision
         };
         const length = {
             kind: this.data.examLength.kind,
@@ -2455,15 +2780,57 @@ class ExamWizard {
         // if one exists now, the save is refused rather than archiving an
         // axis this page never drew.
         const firstAxis = this.loadedWithAxes === false && ordered !== null;
+        // #449: renamed and added levels ride in the same call, so a rename
+        // and the subjects that follow it are saved with the rest or not at
+        // all. The list is checked here as well as on its step, because edit
+        // mode can reach Save without passing through the step's Next.
+        if (!this.validateHierarchyLevels()) {
+            throw new Error('Nothing was saved. '
+                + document.getElementById('hierarchy-levels-error').textContent);
+        }
+        const levels = this.levelsForSave();
+        // #831 Wave 4: the bank list rides in the same transaction; null
+        // (the list never loaded) leaves the exam's banks alone.
+        const banks = this.banks ? this.banks.forSave() : null;
+        // #1159 Wave 3: saved levels the student removed, each with the
+        // level its subjects move to; removed before `levels` is synced.
+        const removeLevels = this.removedLevels.length
+            ? this.removedLevels.map(item => ({
+                id: item.id, move_to_id: item.count > 0 ? item.moveToId : null }))
+            : null;
         const result = await api.saveExamEdit(this.editExamId, {
             settings, length, dimensions,
             existing_subjects: existingSubjects,
-            first_axis: firstAxis
+            first_axis: firstAxis,
+            levels,
+            remove_levels: removeLevels,
+            banks
         });
+        // Read the list back, so a second save from this page writes against
+        // what is saved now (a new bank has an id; a copied format is the
+        // exam's own and is not copied again).
+        if (banks && this.banks) {
+            await this.banks.init(this.editExamId,
+                () => this.data.examName || '').catch(() => {});
+        }
 
         // New axes now have ids; keep the local list in step with them.
         if (ordered && result && Array.isArray(result.dimension_ids)) {
             ordered.forEach((dim, i) => { dim.dbId = result.dimension_ids[i]; });
+        }
+        // #449: likewise the levels, so a second save from this page writes
+        // against the list as it now is rather than the one it opened with.
+        if (levels || removeLevels) {
+            try {
+                const defs = await api.getHierarchyLevels(this.editExamId);
+                this.levelIds = defs.map(d => d.id);
+                this.data.hierarchyLevels = defs.map(d => d.level_name);
+                this.rememberSavedLevels(defs);
+            } catch (e) {
+                this.levelIds = null;
+            }
+            this.loadedLevelNames = [...this.data.hierarchyLevels];
+            this.levelBaseCount = this.data.hierarchyLevels.length;
         }
         return result;
     }

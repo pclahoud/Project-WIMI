@@ -126,7 +126,13 @@ def test_deep_dive_renders_no_related_topics_panel(
                 '[data-testid="deep-dive-empty-state-related-topics"]'),
             item: !!document.querySelector('[data-testid^="deep-dive-related-topic-"]'),
             card: !!document.querySelector('.related-card'),
+            // The #14 relations card (and, since #1007 Wave 4, the graph
+            // in it) is headed "Related Topics" too and is not the removed
+            // siblings panel: this subject has two parents, so it now has
+            // a graph to draw. Only a heading OUTSIDE that card is a
+            // leftover of the old panel.
             heading: Array.from(document.querySelectorAll('h1, h2, h3, h4'))
+                .filter(h => !h.closest('[data-testid="deep-dive-relations-panel"]'))
                 .some(h => /related topics/i.test(h.textContent || '')),
         }))()
         """

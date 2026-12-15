@@ -25,6 +25,7 @@ from _helpers.quick_note import (
     set_editor, wait_dialog_closed, wait_dialog_open,
 )
 from _helpers.w114_form_ready import poll
+from _helpers.entry_header import press_header_action
 
 TEXT = "QNC a note that is not about this entry"
 ENTRY_STATE = (
@@ -66,7 +67,7 @@ def test_saving_a_free_note_leaves_the_form_clean(
     assert own_junction_before == 1
 
     # ---- Act: write and save a free note -------------------------------
-    wimi_page.locator(testid="entry-form-quick-note-button").click()
+    press_header_action(wimi_page, "entry-form-quick-note-button")
     wait_dialog_open(wimi_page)
     set_editor(wimi_page, f"<p>{TEXT}</p>")
     wimi_page.locator(testid="quick-note-save-button").click()

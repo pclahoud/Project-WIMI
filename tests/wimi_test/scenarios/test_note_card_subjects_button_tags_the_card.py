@@ -11,11 +11,11 @@ Save resolving ``null``, or the ``.then`` never running -- would close the
 chooser with no chip drawn, save the card untagged, and leave every quoted
 test green. A note no subject names is one ``+ Add existing`` never offers.
 
-So this presses a card's Subjects button, ticks the entry's subject and
+So this presses a card's Subjects button, checks the entry's subject and
 presses the chooser's Save, all hit-tested, and reads the chip, the card's
 ``linkedSubjectIds`` and ``isDirty`` afterwards. The Cancel branch opens the
-chooser again -- pre-ticked from the card's current ids, which is the other
-direction of the plumbing -- unticks the subject and cancels: nothing may
+chooser again -- pre-checked from the card's current ids, which is the other
+direction of the plumbing -- unchecks the subject and cancels: nothing may
 change and the form stays clean.
 """
 from __future__ import annotations
@@ -80,12 +80,12 @@ def test_the_cards_subjects_button_tags_the_card_and_cancel_changes_nothing(
     temp_id = before["tempId"]
     sid = world["subject_id"]
 
-    # ---- Act: Subjects -> tick -> Save, every press hit-tested ---------
+    # ---- Act: Subjects -> check -> Save, every press hit-tested ---------
     wimi_page.locator(testid=f"entry-form-note-card-{temp_id}-subject-button").click()
     assert poll(wimi_page, CHOOSER_OPEN, timeout_ms=5000), (
         "the card's Subjects button did not open the chooser")
     assert wimi_page.eval_js(f"document.querySelector('{_checkbox(sid)}').checked") is False, (
-        "the chooser opened with the subject already ticked on an untagged card")
+        "the chooser opened with the subject already checked on an untagged card")
     wimi_page.locator(css=_checkbox(sid)).click()
     assert poll(wimi_page, f"document.querySelector('{_checkbox(sid)}').checked", timeout_ms=3000)
     wimi_page.locator(testid="note-subject-modal-save").click()
@@ -104,12 +104,12 @@ def test_the_cards_subjects_button_tags_the_card_and_cancel_changes_nothing(
     assert after["dirty"] is True, (
         "tagging the card did not mark the entry dirty, so the autosave would never write the tag")
 
-    # ---- Act: open again, untick, Cancel -------------------------------
+    # ---- Act: open again, uncheck, Cancel -------------------------------
     _mark_clean(wimi_page)
     wimi_page.locator(testid=f"entry-form-note-card-{temp_id}-subject-button").click()
     assert poll(wimi_page, CHOOSER_OPEN, timeout_ms=5000)
     assert wimi_page.eval_js(f"document.querySelector('{_checkbox(sid)}').checked") is True, (
-        "the chooser did not open pre-ticked from the card's current ids")
+        "the chooser did not open pre-checked from the card's current ids")
     wimi_page.locator(css=_checkbox(sid)).click()
     assert poll(wimi_page, f"!document.querySelector('{_checkbox(sid)}').checked", timeout_ms=3000)
     wimi_page.locator(testid="note-subject-modal-cancel").click()

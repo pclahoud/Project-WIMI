@@ -102,12 +102,9 @@ celerybeat.pid
 # Environments
 .env
 .venv
-# The relation-extraction runtime lives in its own environment (#60), so the
-# default `.venv` stays exactly what the DEFAULT artifact ships -- no torch,
-# no transformers, no gliner2. check_relations_runtime_imports.py exists
-# because "the development venv has torch installed" is how a module-scope
-# import reaches the artifact that does not; keeping the two apart makes that
-# structurally harder rather than only guarded.
+# Side environments (`.venv-<purpose>`) stay out of the tree. This was added
+# for the relation-extraction runtime's own venv (#60); that runtime is
+# retired (#1007 Wave 3), and the pattern still covers any other side venv.
 #
 # Trailing slash on purpose: this matches DIRECTORIES only, so it cannot
 # swallow a source or test file the way `*_backup.*` did in #298.

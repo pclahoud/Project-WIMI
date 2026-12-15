@@ -66,6 +66,13 @@ class AnkiErrorKind(str, Enum):
     #: ``detail``.
     FAILED = 'failed'
 
+    # -- the add-on's capabilities (#1203) ------------------------------------
+    #: Anki answered, and this AnkiConnect does not have the action asked for
+    #: (``apiReflect`` does not list it), or has no API v1 at all. A different
+    #: fact from ``ACTION_FAILED``: the fix is updating the add-on, not asking
+    #: again, so it is not retryable.
+    ACTION_MISSING = 'action_missing'
+
 
 #: Kinds where offering a retry is honest. ``UNAVAILABLE`` is retryable because
 #: the usual cause is "Anki is not open yet"; ``ACTION_FAILED`` and

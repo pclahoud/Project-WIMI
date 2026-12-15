@@ -48,10 +48,22 @@
  *    a recording the student did not finish.
  *
  * The lock is held until the transcript lands, not merely until the
- * microphone closes. That is deliberate and it is the backend's shape:
- * `stopRecording` forgets the previous job (`_stt_last_job_id` is singular),
- * so a second stop while the first job is still running would throw the first
- * transcript away and answer the poll with `unknown_job`.
+ * microphone closes: one recording at a time means one transcription at a
+ * time too.
+ *
+ * **Since #1092 the lock that matters is in Python.** The WIMI panel's
+ * message box has a microphone too, and it is a different view with a
+ * different JavaScript world, so `_lock` cannot see it. The bridge keeps the
+ * holder (`{holder, label, view, phase}`), refuses a start while anybody has
+ * it (`busy: true`), and announces every change (`api.onMicrophoneChanged`);
+ * `_remote` is the last thing it said. `_lock` stays for the two fields on
+ * one page, where it answers without a bridge call. Each controller names
+ * itself with `options.holder` and `options.label`, and the other view's
+ * button reads that label: "WIMI is still working on “WIMI message box”".
+ *
+ * A plain `<textarea>` is a target too: `textareaEditor(el)` adapts one to
+ * the three things this module asks of an editor (an insertion point, an
+ * insert, and the focus event).
  *
  * The four resting states (§3.8, §7)
  * ----------------------------------
@@ -91,6 +103,32 @@
 
     /** Every controller on the page, so the lock can update the others. */
     var _controllers = [];
+
+    /**
+     * Who the bridge says has the microphone (#1092), from either view, or
+     * null. Kept from `getSttStatus().microphone`, from a refused start and
+     * from `api.onMicrophoneChanged`.
+     */
+    var _remote = null;
+    var _remoteWatched = false;
+
+    function setRemote(holder) {
+        _remote = holder && typeof holder === 'object' ? holder : null;
+        _controllers.forEach(function (c) { c.refreshIdle(); });
+    }
+
+    /** Subscribe once per page to the bridge's microphone notice. */
+    function watchRemote() {
+        if (_remoteWatched) return;
+        _remoteWatched = true;
+        var a = api();
+        if (!a || typeof a.onMicrophoneChanged !== 'function') return;
+        try {
+            Promise.resolve(a.onMicrophoneChanged(setRemote)).catch(function () {
+                // No signal: a status read and a refused start still say it.
+            });
+        } catch (e) { /* the same */ }
+    }
 
     /**
      * Monotonically increasing, page-wide. Stamped onto a job at record-stop
@@ -264,7 +302,7 @@
                 };
             case 'download_cancelled':
                 return {
-                    title: 'Download cancelled',
+                    title: 'Download canceled',
                     hint: 'Nothing was kept. You can start it again whenever '
                         + 'you like.',
                     offersDownload: true
@@ -343,6 +381,77 @@
     }
 
     // ------------------------------------------------------------------
+    // A plain textarea as a dictation target (#1092)
+    // ------------------------------------------------------------------
+
+    /**
+     * Adapt a `<textarea>` to what `attachDictation` asks of an editor.
+     *
+     * The insertion point is `selectionStart`/`selectionEnd` at record-start,
+     * clamped to the text as it is when the transcript lands (the student may
+     * have typed, or sent, meanwhile). The transcript replaces whatever was
+     * selected then, with a space either side where it would otherwise weld
+     * onto a word, the same rule `RichEditor.insertTranscript` applies. It goes
+     * in through `execCommand('insertText')` so Ctrl+Z removes it, falling
+     * back to `setRangeText` plus an `input` event where that is refused.
+     *
+     * @param {HTMLTextAreaElement} textarea
+     * @returns {object} the adapter.
+     */
+    function textareaEditor(textarea) {
+        var focusHandlers = [];
+        textarea.addEventListener('focus', function () {
+            focusHandlers.forEach(function (fn) { fn(); });
+        });
+        return {
+            isInitialized: true,
+            getEditor: function () {
+                return {
+                    on: function (name, fn) {
+                        // A textarea has no whole-document SetContent; a
+                        // conversation switch is the panel's stale case and
+                        // its getContext says so.
+                        if (name === 'focus') focusHandlers.push(fn);
+                    }
+                };
+            },
+            captureInsertionPoint: function (opts) {
+                var length = textarea.value.length;
+                if (opts && opts.atEnd) return { start: length, end: length };
+                return {
+                    start: textarea.selectionStart,
+                    end: textarea.selectionEnd
+                };
+            },
+            insertTranscript: function (text, bookmark) {
+                var body = String(text == null ? '' : text).trim();
+                if (!body) return false;
+                var value = textarea.value;
+                var at = bookmark || { start: value.length, end: value.length };
+                var start = Math.max(0, Math.min(Number(at.start) || 0, value.length));
+                var end = Math.max(start, Math.min(Number(at.end) || 0, value.length));
+                var before = value.slice(0, start);
+                var after = value.slice(end);
+                var insert = (before && !/\s$/.test(before) ? ' ' : '') + body
+                    + (after && !/^\s/.test(after) ? ' ' : '');
+                textarea.focus();
+                textarea.setSelectionRange(start, end);
+                var done = false;
+                try {
+                    done = document.execCommand('insertText', false, insert);
+                } catch (e) {
+                    done = false;
+                }
+                if (!done || textarea.value === value) {
+                    textarea.setRangeText(insert, start, end, 'end');
+                    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                return true;
+            }
+        };
+    }
+
+    // ------------------------------------------------------------------
     // The controller
     // ------------------------------------------------------------------
 
@@ -366,6 +475,24 @@
      *     module docstring for what happens if nothing does.
      * @param {function} [options.notify] `(level, title, message)` for a
      *     toast. Optional; the status line always says it too.
+     * @param {string} [options.holder] the id this control holds the
+     *     microphone under, across views (#1092). Defaults to
+     *     `'entry:' + fieldKey`.
+     * @param {HTMLElement} [options.statusMountEl] where the status line
+     *     goes, if not under the button (the WIMI panel keeps the button in
+     *     its message bar and the line beneath the bar).
+     * @param {boolean} [options.hideEmptyStatus] hide the status line while
+     *     it has nothing to say.
+     * @param {string} [options.readyTitle] the resting line when the
+     *     microphone is ready; `''` says nothing.
+     * @param {boolean} [options.hideWhenNoEngine] hide the control (its
+     *     mount and status line) while the build has no speech engine.
+     * @param {string} [options.movedReason] how a transcript discarded
+     *     because `getContext().entry_id` changed explains itself.
+     * @param {boolean} [options.noDeviceOnPress] keep "No microphone
+     *     found" unsaid until the student presses the button, which stays
+     *     pressable until then (#1180, owner 2026-12-04: "Show it on
+     *     press"). The WIMI panel's; the entry form says it from the start.
      * @returns {object} the controller.
      */
     function attachDictation(options) {
@@ -376,6 +503,14 @@
         var getContext = options.getContext || function () { return {}; };
         var onInserted = options.onInserted || function () {};
         var notify = options.notify || function () {};
+        var holderInfo = {
+            holder: options.holder || ('entry:' + fieldKey),
+            label: label
+        };
+        var readyTitle = options.readyTitle !== undefined
+            ? options.readyTitle
+            : 'Explain it out loud, as if you were teaching it.';
+        var movedReason = options.movedReason || 'you moved to a different entry';
 
         var state = 'starting';
         var status = null;          // the last getSttStatus() payload
@@ -387,6 +522,10 @@
         var destroyed = false;
         var everFocused = false;
         var downloadJobId = null;
+        // #1180: whether the student has pressed the button while no
+        // microphone was found. Until then a `noDeviceOnPress` host shows
+        // no sentence about it; once pressed it is said and stays said.
+        var noDevicePressed = false;
 
         // -- markup ----------------------------------------------------
 
@@ -431,7 +570,7 @@
         });
 
         root.appendChild(row);
-        root.appendChild(statusLine);
+        (options.statusMountEl || root).appendChild(statusLine);
         mountEl.appendChild(root);
 
         // -- rendering -------------------------------------------------
@@ -457,7 +596,18 @@
 
             var text = view.title;
             if (view.hint) text = text ? text + ' ' + view.hint : view.hint;
+            if (quietNoDevice()) text = '';
             statusLine.textContent = text;
+            if (options.hideEmptyStatus) statusLine.hidden = !text;
+            if (options.hideWhenNoEngine) {
+                // A build with no speech engine cannot dictate at all and
+                // the student can do nothing about it, so a compact host
+                // (the WIMI panel) shows no microphone rather than a
+                // permanent sentence about one (#1092).
+                var gone = state === 'engine_problem';
+                mountEl.hidden = gone;
+                if (gone) statusLine.hidden = true;
+            }
             statusLine.className = 'dictation-status'
                 + (view.tone ? ' dictation-status--' + view.tone : '');
 
@@ -472,6 +622,14 @@
 
             meter.hidden = !view.meterVisible;
             if (!view.meterVisible) meterFill.style.width = '0%';
+        }
+
+        /** No microphone, not yet pressed, on a host that waits (#1180). */
+        function quietNoDevice() {
+            return Boolean(options.noDeviceOnPress) && !noDevicePressed
+                && state === 'mic_problem'
+                && Boolean(status && status.mic && status.mic.error
+                           && status.mic.error.kind === 'no_input_device');
         }
 
         function setView(next) {
@@ -522,12 +680,26 @@
                 return;
             }
             if (destroyed) return;
+            if (status && Object.prototype.hasOwnProperty.call(status, 'microphone')) {
+                // The bridge's word on who has the microphone (#1092); the
+                // other controllers re-render from it too.
+                _remote = status.microphone || null;
+            }
             restIdle();
         }
 
         /** Park on whichever of the four resting states the status names. */
+        /** The label of whoever else has the microphone, or null. */
+        function blockedBy() {
+            if (_lock && _lock !== controller) return _lock.label;
+            if (_remote && _remote.holder !== holderInfo.holder) {
+                return _remote.label || 'another field';
+            }
+            return null;
+        }
+
         function restIdle() {
-            if (_lock && _lock !== controller) {
+            if (blockedBy() !== null) {
                 restBlocked();
                 return;
             }
@@ -561,7 +733,10 @@
                     // `retryable` is the taxonomy's own answer to whether a
                     // retry button is honest here. It is never re-derived.
                     actionLabel: micError.retryable ? 'Try again' : '',
-                    actionHandler: micError.retryable ? refreshStatus : null
+                    actionHandler: micError.retryable ? refreshStatus : null,
+                    // #1180: a host that says this on press keeps the
+                    // button pressable until it has been said.
+                    buttonDisabled: !quietNoDevice()
                 });
                 if (micError.kind === 'no_input_device') {
                     // Qt signals a device list change, but nothing exposes
@@ -601,7 +776,7 @@
             setView({
                 buttonLabel: 'Speak',
                 buttonDisabled: false,
-                title: 'Explain it out loud, as if you were teaching it.',
+                title: readyTitle,
                 hint: ''
             });
         }
@@ -609,7 +784,7 @@
         /** The other field holds the microphone. Say so, do not just grey. */
         function restBlocked() {
             state = 'blocked';
-            var holder = _lock ? _lock.label : 'another field';
+            var holder = blockedBy() || 'another field';
             setView({
                 buttonLabel: 'Speak',
                 buttonDisabled: true,
@@ -747,7 +922,7 @@
         // -- recording -------------------------------------------------
 
         async function startRecording() {
-            if (_lock && _lock !== controller) { restBlocked(); return; }
+            if (blockedBy() !== null) { restBlocked(); return; }
             if (state === 'recording' || state === 'transcribing') return;
 
             if (!status || !status.model_ready) {
@@ -775,7 +950,7 @@
 
             var started;
             try {
-                started = await api().startRecording();
+                started = await api().startRecording('', holderInfo);
             } catch (e) {
                 releaseLock();
                 state = 'error';
@@ -792,6 +967,16 @@
 
             // A named capture failure arrives HERE, on the resolve path,
             // with a kind to branch on -- not as a rejection.
+            // The other view has the microphone (#1092). Checked before the
+            // error, which a busy refusal also carries: this is not a
+            // microphone fault and must not read as one.
+            if (started && started.busy) {
+                releaseLock();
+                state = 'ready';
+                setRemote(started.microphone || { holder: '', label: '' });
+                restBlocked();
+                return;
+            }
             if (started.error) {
                 releaseLock();
                 reportError(started.error, startRecording);
@@ -873,7 +1058,7 @@
                 tone: 'busy'
             });
             try {
-                await api().cancelRecording();
+                await api().cancelRecording(holderInfo);
             } catch (e) {
                 // Idempotent on the bridge side, and there is nothing the
                 // student can do about a failed cancel.
@@ -928,6 +1113,7 @@
             var context = {
                 entry_id: pending.entryId,
                 field_key: fieldKey,
+                holder: holderInfo,
                 token: pending.token,
                 subject_ids: here.subject_ids || [],
                 exam_context_id: here.exam_context_id === undefined
@@ -1014,10 +1200,10 @@
             var nowId = here.entry_id === undefined ? null : here.entry_id;
             if (pending.entryIndex !== null && here.entry_index !== undefined
                 && here.entry_index !== pending.entryIndex) {
-                return 'you moved to a different entry';
+                return movedReason;
             }
             if (pending.entryId !== null && nowId !== pending.entryId) {
-                return 'you moved to a different entry';
+                return movedReason;
             }
             return null;
         }
@@ -1126,6 +1312,14 @@
 
         button.addEventListener('click', function () {
             if (state === 'recording') { stopRecording(); return; }
+            if (quietNoDevice()) {
+                // #1180: the press is the moment to say it. Ask again first,
+                // in case a microphone has arrived; if not, the line now
+                // speaks and the button rests disabled, as the entry form's.
+                noDevicePressed = true;
+                refreshStatus(true);
+                return;
+            }
             if (state === 'ready' || state === 'no_model'
                 || state === 'error') {
                 startRecording();
@@ -1216,6 +1410,8 @@
         // disabled -- and the first press would fetch the status anyway.
 
         window.addEventListener('focus', onWindowFocus);
+        // Signal wiring, not a status read: it waits on the bridge itself.
+        watchRemote();
 
         return controller;
     }
@@ -1224,8 +1420,13 @@
     window.Dictation = {
         attach: attachDictation,
         describeError: describeError,
+        textareaEditor: textareaEditor,
         /** Whoever holds the microphone, or null. For tests. */
-        holder: function () { return _lock ? _lock.fieldKey : null; }
+        holder: function () { return _lock ? _lock.fieldKey : null; },
+        /** What the bridge last said about the microphone (#1092). For tests. */
+        remoteHolder: function () { return _remote; },
+        /** As the bridge's microphoneChanged would (#1092). For tests. */
+        setRemoteHolder: setRemote
     };
 
 })(window, document);

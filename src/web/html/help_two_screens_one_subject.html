@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -124,7 +125,7 @@ The subject you are worst at and the subject you mention most would become the
 same thing, and the whole point of the analytics is to tell those apart. So
 every screen that produces a **total** filters to the primary tag:
 
-- the **Top subject** card in the dashboard's Quick Analytics panel;
+- the **Top system** and **Top topic** cards in the dashboard's Quick Analytics panel;
 - the **By Subject** sunburst and the dimension sunbursts on the analytics
   dashboard;
 - the **Subject vs Exam Weight Analysis** quadrants and recommendations;
@@ -143,7 +144,10 @@ primary subject is this subject or any subject beneath it, which is the same set
 the page's Total Mistakes figure counts, so the two always agree. It follows
 the page's **Show as part of** choice the same way the figures beside it do.
 Fast and slow still use your median for the whole exam, so a mistake is fast or
-slow on the deep dive for the same reason it is on the dashboard.
+slow on the deep dive for the same reason it is on the dashboard, as long as both
+pages have **Include correct answers** set the same way. If only one includes
+correct answers, the two medians differ, and a question can be fast on one page
+and slow on the other.
 
 Clicking a quadrant there opens the entry browser with a **Counted under** chip,
 which makes the browser use this counting rule for once instead of its usual
@@ -163,7 +167,7 @@ So every screen that **retrieves entries** includes every tag:
 - the entry browser's **Subject** filter;
 - the browser's search box, including the `subject:` operator;
 - the related-topics navigation that walks you from one subject to its
-  neighbours.
+  neighbors.
 
 A student looking for their DVT questions wants every entry that mentions DVT.
 
@@ -194,13 +198,13 @@ The practical reading:
   tagging second and never first is telling you something real: you notice it,
   and it is not what is actually catching you out.
 
-## The sunburst's centre and its rings do not match either
+## The sunburst's center and its rings do not match either
 
 <!-- tour
 page: analytics
 anchor: analytics-sunburst-centre
-text: The centre is a count of your entries and each arc counts the entries
-  rolling up through one branch, so the arcs add up to more than the centre
+text: The center is a count of your entries and each arc counts the entries
+  rolling up through one branch, so the arcs add up to more than the center
   whenever a subject sits under several parents. Eleven entries can correctly
   draw arcs of 5, 6 and 3.
 -->
@@ -208,13 +212,13 @@ text: The centre is a count of your entries and each arc counts the entries
 The **By Subject** chart on the analytics dashboard has a second version of the
 same honesty problem, and it is worth knowing before it bothers you.
 
-- **The centre is a count of entries.** It is literally the same number as the
+- **The center is a count of entries.** It is literally the same number as the
   **Total Entries** card above it on the page — read from the same place, so
   the two cannot drift apart.
 - **The rings are counts per parent.** Each segment says how many entries roll
   up through that branch.
 
-Those two will not add up, and the gap is not a rounding artefact. A subject
+Those two will not add up, and the gap is not a rounding artifact. A subject
 can sit under more than one parent in WIMI — the chapter *Subjects that live in
 more than one place* is about that — and when it does, an entry on it rolls up
 through each of those branches. Eleven entries can quite correctly draw
@@ -225,15 +229,15 @@ under each parent, so the segments add up to more than the total.* Hover or tab
 to it and that is the sentence you get.
 
 Do not try to reconcile them, because the reconciliation would have to be a
-lie. Making the rings sum to the centre means deciding which single parent each
+lie. Making the rings sum to the center means deciding which single parent each
 shared subject "really" belongs under and dropping it from the others, and
-there is no honest way to pick. Making the centre the sum of the rings means
+there is no honest way to pick. Making the center the sum of the rings means
 the chart claims you have logged more entries than you have, inches below a
 card that says otherwise.
 
 What each one is for:
 
-- **The centre answers "how much work is in here".** It is a count of your
+- **The center answers "how much work is in here".** It is a count of your
   entries, full stop.
 - **A segment answers "how much of this branch is mistakes".** It is the right
   number for comparing branches, which is what you are doing when you look at a
@@ -243,9 +247,19 @@ What each one is for:
 
 One more thing that makes two screens look like they disagree, and the short
 answer is that they do not: an unfinished entry counts on every analytics
-surface in WIMI. It is in the sunburst, in Top subject, in the deep dive, in
+surface in WIMI. It is in the sunburst, in Top system and Top topic, in the deep dive, in
 the weight quadrants, in the difficulty and time card. The exception is goals, which is a chapter of its own —
 see *Goals, and why drafts do not count toward them*.
+
+## Correct answers are left out unless you ask
+
+If you log the questions you answered correctly, a screen that counts mistakes
+leaves them out until its **Include correct answers** box is checked, and each
+screen remembers its own box. So the subject's deep dive with its box checked
+and the dashboard's sunburst with its box clear count different entries for
+the same subject, and both are right. The activity screens (Activity Over Time,
+the calendar and the streak) always count both; the weekly goal never counts a
+correct answer.
 
 ## A checklist for a number that looks wrong
 
@@ -254,9 +268,11 @@ In order, because the first two explain most of it:
 - **Is this screen counting or finding?** A filter list and a chart segment are
   answering different questions.
 - **Does the subject have more than one parent?** If so, the sunburst's
-  segments will not sum to its centre, and that is correct.
+  segments will not sum to its center, and that is correct.
 - **Are you comparing the same exam?** Most analytics screens carry an exam
   filter, and two screens on different exams will agree about nothing.
+- **Is Include correct answers checked on one screen and not the other?** Each
+  screen keeps its own box.
 - **Are you comparing the same window?** "This week" on the dashboard is the
   last seven days of practice; a weekly goal is Monday to Sunday of entries
   logged. Again, see *Goals, and why drafts do not count toward them*.

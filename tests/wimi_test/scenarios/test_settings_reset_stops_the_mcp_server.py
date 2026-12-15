@@ -2,7 +2,7 @@
 
 ``resetToDefaults()`` posted ``DEFAULTS`` (``mcp_server_enabled: false``),
 redrew the form and cleared the dirty flag, and never called the one function
-that starts or stops the server. So the box read unticked while the server
+that starts or stops the server. So the box read unchecked while the server
 kept listening until the next launch, when the stored ``false`` finally
 stopped it from starting. Save went through ``_applyMcpServerState``; Reset
 did not. Both now go through ``_reconcileMcpServer``.
@@ -52,7 +52,7 @@ def test_reset_stops_a_server_the_stored_setting_had_running(
     wimi_session: WimiTestSession, wimi_page: WimiPage,
 ) -> None:
     db = wimi_session.user.db
-    # The stored state a student reaches by ticking the box and pressing Save.
+    # The stored state a student reaches by checking the box and pressing Save.
     db.update_settings(mcp_server_enabled=True, mcp_server_port=PORT)
     assert db.get_device_settings().mcp_server_enabled is True, "arrange did not stick"
 
@@ -74,7 +74,7 @@ def test_reset_stops_a_server_the_stored_setting_had_running(
     assert _poll(wimi_page, lambda: db.get_device_settings().mcp_server_enabled, False) is False, (
         "the reset never reached the database")
     assert _poll(wimi_page, lambda: _server_running(wimi_page), False) is False, (
-        "#707: the box is unticked but the MCP server is still listening")
+        "#707: the box is unchecked but the MCP server is still listening")
     assert wimi_page.eval_js("document.getElementById('mcp_server_enabled').checked") is False
     status_text = wimi_page.eval_js("document.getElementById('mcpStatusText').textContent")
     assert "Running" not in status_text, f"the status line still claims a running server: {status_text!r}"

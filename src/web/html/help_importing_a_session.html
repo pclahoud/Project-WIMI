@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Importing a session from a file - WIMI manual</title>
+    <link rel="stylesheet" href="../css/styles.css">
+    <link rel="stylesheet" href="../css/help.css">
+    <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+    <script src="../js/api/_bridge.js"></script>
+    <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
+    <script src="../js/themes.js"></script>
+    <script src="../js/event_bus.js"></script>
+    <script src="../js/plugin_loader.js"></script>
+</head>
+<!--
+  GENERATED PAGE - DO NOT EDIT BY HAND (issue #428).
+
+  The single source is docs/manual/35_importing_a_session.md. Edit that file, then run:
+
+      python scripts/check_manual_sync.py --write
+
+  to regenerate this page and the chapter list in help.html. The same script
+  with no arguments is a CI gate.
+
+  This page is deliberately NOT page-gated (#114/#127). A gate exists to stop
+  a page accepting input it cannot keep; a chapter has no form state to lose
+  and waits on no bridge call, so `inert` here would buy nothing and cost the
+  whole subtree its place in the accessibility tree while the markdown
+  rendered. entry_detail.html is the other ungated page, for the same kind of
+  reason. If a future chapter page grows something that can be typed into,
+  read docs/guides/PAGE_GATE.md before adding one.
+-->
+<body>
+    <div class="help-page">
+        <header class="help-header">
+            <a href="help.html" class="help-back-link" data-testid="help-chapter-back">
+                <span class="help-back-arrow" aria-hidden="true">&#8592;</span>
+                <span>WIMI manual</span>
+            </a>
+        </header>
+        <main class="help-main">
+            <article class="help-article">
+                <p class="help-eyebrow">Chapter 16</p>
+                <h1 class="help-title" data-testid="help-chapter-title">Importing a session from a file</h1>
+                <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
+                    <p class="help-body-holding">Opening this chapter&hellip;</p>
+                </div>
+            </article>
+            <nav class="help-chapter-nav" aria-label="Chapters" data-testid="help-chapter-nav">
+                <a class="help-chapter-nav-link help-chapter-nav-link--prev" href="help_planning_sessions.html" data-testid="help-chapter-prev">
+                    <span class="help-chapter-nav-label">Previous</span>
+                    <span class="help-chapter-nav-title">Planning sessions on the calendar</span>
+                </a>
+                <a class="help-chapter-nav-link help-chapter-nav-link--next" href="help_finding_an_entry.html" data-testid="help-chapter-next">
+                    <span class="help-chapter-nav-label">Next</span>
+                    <span class="help-chapter-nav-title">Finding an entry again</span>
+                </a>
+            </nav>
+        </main>
+    </div>
+    <script type="text/markdown" id="help-chapter-source">
+# Importing a session from a file
+
+## In short
+
+If a tool saved a block of your missed questions as a JSON file (a question bank scraper, a spreadsheet you exported, or a file an assistant wrote for you), Session Setup can turn it into a review session in one step: one new session, with one entry for every question in the file. Every entry it makes is a question you got wrong, with no subject and no error type yet, so each one is a draft until you open it and finish it. An assistant can do the same import for you; it is made at once, marked as entered by the assistant, and you can undo it.
+
+## Starting an import
+
+On **Session Setup**, press **Import Session**, beside *Start New Session*. The import takes five steps, and **Next** moves on once a step is done:
+
+- **Select JSON File.** Choose the file. WIMI counts its questions, the fields each question has, and the images in a folder called `images` beside the file, if there is one.
+- **Map Fields.** Say which field in the file becomes which part of an entry: your answer, the correct answer, the explanation, your reflection, notes, the question's number, its difficulty and the time you spent. WIMI suggests a mapping from the names it recognizes, such as `incorrect_answer` for your answer, and a sample question shows the result. You can save a mapping as a profile and pick it next time; *AMBOSS (Default)* and *UWorld (Default)* are there already.
+- **Session Configuration.** The question bank, the day, a name, the length and the kind (*Practice* or *Practice exam*). A file that names its session or the day it was saved fills those in for you.
+- **Preview & Confirm.** What will be imported, with the first question as it will be saved.
+- **Import**, pressed on the preview. WIMI makes the session and says how many entries and images it made, and which questions it could not import.
+
+The link **What file the import takes**, under the file picker, opens this chapter.
+
+## What the file looks like
+
+The file is one JSON object with a `questions` list. Each question can use any field names: the mapping step is where you say what they mean. Two kinds of nested list are read for you: answer choices become one line per choice, with *[CORRECT]* after the right one, and Anki cards become a line of card ids. A field the mapping does not use is ignored.
+
+The full description of the format, with examples, is the Session Import Format Guide. It is what an assistant reads before writing a file for you, so the two of you are working from the same description.
+
+## What an import makes
+
+- **Always a new session.** The file is never matched against a session you already have, so importing the same file twice makes two sessions.
+- **On the exam you are on.** Nothing in the file chooses the exam.
+- **Every question as a mistake.** The import never records a question as answered correctly, even when the file marks a choice as correct. The session counts its questions from the entries in it, like any session you start on Session Setup.
+- **Drafts.** No entry gets a subject or an error type, because nothing in the file is matched against your subject tree or your error types. Each entry stays a draft until you open it on the entry form and add them. Drafts still count in your analytics; only your weekly goal waits for them to be finished (see [Weekly goals and drafts](help_goals_and_drafts.html)).
+- **Images**, when the file names them and they are in the `images` folder beside it. A missing image is reported and the rest of the import goes on.
+
+A question that cannot be saved, such as one with a difficulty outside 1 to 5, is reported by number at the end, and the other questions are imported.
+
+## When an assistant imports it
+
+You can give the assistant a file, or the text of one, and ask it to import it. It reads the format, then imports the whole file as **one change**, through the same importer. With WIMI open it is made at once: the new session and its entries carry the *Entered by the AI assistant* bubble, and the change is listed on the **Assistant changes** page as a session import. Filed by an assistant app that started WIMI's server itself, with no WIMI window, it waits on that page instead, under *Waiting for your answer*, for you to accept or reject.
+
+- **Every entry is a draft** until you open it on the entry form and press Save yourself, and the entry browser's *From the assistant, to review* lists them in order.
+- **All or nothing.** If any question cannot be saved, nothing is imported and the assistant is told which question.
+- **No images.** The assistant's import has no folder beside it, so it cannot bring images. Its card on the Assistant changes page says how many questions named one; to keep them, import the file yourself.
+- **At most 200 questions** in one import.
+- **Your own words.** An explanation or reflection in the file has to be yours. In the assistant panel, WIMI checks each one against what you sent the assistant, so a file you pasted passes and words the assistant made up are refused. An assistant connected from another app cannot be checked, and its card on the Assistant changes page says so beside both fields.
+- **Undo**, in the session's bubble or on the Assistant changes page, removes the imported session and its entries, unless you have changed something in it since.
+
+## Where to go next
+
+- [Logging a mistake](help_logging_a_mistake.html) — finishing each draft on the entry form.
+- [The assistant](help_the_assistant.html) — what else it can change, and the switch that lets it.
+- [Planning sessions on the calendar](help_planning_sessions.html) — the sessions an import sits beside.
+    </script>
+    <script src="../js/help_page.js"></script>
+</body>
+</html>

@@ -91,6 +91,20 @@ _STABILITY_STEP_S: float = 0.016
 # point. The stability wait can only ever make a click *later*, never fewer.
 _STABILITY_BUDGET_MS: int = 2000
 
+# A JS predicate over a CSS property name (kebab-case from a transition,
+# camelCase from ``getKeyframes``): can animating it move or resize a box?
+# ``_wait_clickable`` treats a running animation of such a property on the
+# target or an ancestor as motion (#1230). Colour, opacity and
+# ``visibility`` are deliberately absent: they cannot move anything, and
+# blocking on them is what retimed the dictation scenario in #117.
+_GEOMETRY_PROPERTY_JS: str = (
+    "(p => /^(transform|translate|scale|rotate|perspective|top|left|right"
+    "|bottom|inset\\w*|width|height|(min|max)(width|height)|margin\\w*"
+    "|padding\\w*|border\\w*width|flex\\w*|grid\\w*|gap|fontsize|lineheight"
+    "|letterspacing|zoom)$/.test(String(p).replace(/-/g, '')"
+    ".toLowerCase()))"
+)
+
 
 # ---------------------------------------------------------------------- helpers
 
@@ -471,6 +485,34 @@ class WimiLocator:
         ``awaitPromise`` on a callback that an offscreen compositor is
         not contractually obliged to run, and a click that hangs is far
         worse than a click that waits 16 ms.
+
+        **Two equal rects are not proof of rest, and that was #1230.**
+        A CSS animation's current time is sampled when a frame *begins*,
+        and ``getBoundingClientRect`` reads the transform at that time.
+        Two evaluates that fall inside one frame interval -- 16 ms apart
+        against a ~16.7 ms frame, or any gap at all while the compositor
+        is starved -- therefore read the same mid-transition rect, and
+        the comparison above declares a moving button settled. Measured
+        on Linux offscreen (2026-12-14), the Add Child modal opened and
+        its Save pressed 40 times in one session: **every one of the 40
+        clicks** was dispatched while the button was still scaled (width
+        190-198 px against 210 at rest), and **17 of 40** lost the press
+        to the ``.modal`` behind the button as it grew past the measured
+        point -- a ``click`` that fired on the wrong element, not a
+        missing one. Under eight busy CPU loops it was **29 of 40**.
+
+        So the scriptlet also reports ``moving``: a running animation
+        on the element **or an ancestor** that animates a property able
+        to move or resize a box (``_GEOMETRY_PROPERTY_JS``), with the
+        animation's own ``playState`` as the clock rather than wall time.
+        It is ``getAnimations`` narrowed to exactly what the rejection
+        above was about: a colour, opacity or ``visibility`` transition
+        cannot move anything and is ignored, so ``.dictation-btn``'s
+        presses are not retimed; and the rect comparison stays beside it
+        for motion no animation object describes (D3, JS). A pseudo-
+        element's animation is ignored too, since it does not move its
+        host. Both must agree. The budget is unchanged, so a perpetual
+        geometry animation still falls back to the last measured point.
         """
         deadline = time.time() + timeout_ms / 1000.0
         last_reason: str = "not_found"
@@ -519,10 +561,28 @@ class WimiLocator:
                     }};
                 }}
 
+                // Is a running animation moving or resizing this element
+                // or an ancestor (#1230)? Equal rects alone can be two
+                // reads of one frame; the animation's playState cannot.
+                const geometry = {_GEOMETRY_PROPERTY_JS};
+                const moving = document.getAnimations().some(a => {{
+                    if (a.playState !== 'running') return false;
+                    const fx = a.effect;
+                    const host = fx && fx.target;
+                    if (!host || fx.pseudoElement) return false;
+                    if (!(host === el || host.contains(el))) return false;
+                    if (typeof a.transitionProperty === 'string')
+                        return geometry(a.transitionProperty);
+                    try {{
+                        return fx.getKeyframes().some(
+                            k => Object.keys(k).some(geometry));
+                    }} catch (e) {{ return true; }}
+                }});
+
                 // The rect travels back so the caller can tell whether
                 // this element is still moving (#117).
                 return {{
-                    ready: true, x: cx, y: cy,
+                    ready: true, x: cx, y: cy, moving: moving,
                     rect: [rect.left, rect.top, rect.width, rect.height],
                 }};
             }})()
@@ -540,9 +600,12 @@ class WimiLocator:
                         _STABILITY_BUDGET_MS, timeout_ms) / 1000.0
                 rect = v.get("rect")
                 # A fake tab in a unit test may answer without the #117
-                # field; treat its absence as "stationary" so the
-                # readiness contract stays backward compatible.
-                settled = rect is None or rect == previous_rect
+                # or #1230 field; treat its absence as "stationary" so
+                # the readiness contract stays backward compatible.
+                settled = (
+                    (rect is None or rect == previous_rect)
+                    and not v.get("moving")
+                )
                 if settled or time.time() >= stability_deadline:
                     return float(v["x"]), float(v["y"]), ""
                 previous_rect = rect

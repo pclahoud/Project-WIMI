@@ -204,9 +204,20 @@ class TestJobs:
         assert 'Invalid' in _err(bridge.startAnkiJob('ping', '[1]'))
 
     def test_ping_on_the_saved_port_and_on_an_explicit_one(self, bridge, anki):
-        assert _run(bridge, 'ping', {})['result'] == {'version': 6}
-        assert _run(bridge, 'ping', {'port': anki.port})['result'] == {'version': 6}
+        both = {'version': 6, 'can_reschedule': True}
+        assert _run(bridge, 'ping', {})['result'] == both
+        assert _run(bridge, 'ping', {'port': anki.port})['result'] == both
         assert '1000 to 65535' in _err(bridge.startAnkiJob('ping', '{"port": 80}'))
+
+    @pytest.mark.parametrize('legacy', [True, False])
+    def test_ping_says_when_the_add_on_cannot_reschedule(self, bridge, anki, legacy):
+        """WIMI's minimum AnkiConnect (#1203 comment 16706): a capability,
+        since the add-on reports no release."""
+        if legacy:
+            anki.v1 = False
+        else:
+            anki.missing_actions = {'operations.get'}
+        assert _run(bridge, 'ping', {})['result'] == {'version': 6, 'can_reschedule': False}
 
     def test_jobs_need_the_feature_switched_on(self, bridge, world):
         world['db'].update_device_settings(anki_integration_enabled=False)
@@ -452,6 +463,144 @@ class TestJobs:
         assert world['db'].anki_get_match({'exam_context_id': world['exam'].id,
                                            'question_source_id': world['bank'].id,
                                            'question_id': '7'}) is None
+
+
+# ---------------------------------------------- durable jobs (#953)
+
+def _start(bridge, kind, params):
+    return _ok(bridge.startAnkiJob(kind, json.dumps(params)))['job_id']
+
+
+def _until_answered(bridge, job_id, deadline_s=10.0):
+    """Anki has answered; nobody has polled. Reads the job layer directly,
+    because polling is the one thing these tests must not do."""
+    bridge._anki_jobs()._jobs[job_id].future.result(timeout=deadline_s)
+
+
+def _queue(db, card_id):
+    row = db.fetchone("SELECT queue FROM anki_cards WHERE card_id = ?", (card_id,))
+    return None if row is None else row['queue']
+
+
+def _key(world):
+    return {'exam_context_id': world['exam'].id, 'question_source_id': world['bank'].id,
+            'question_id': '7'}
+
+
+class TestDurableJobs:
+    """#953: a job that changes Anki records its answer even when the page
+    that started it left before polling. Each test leaves the page by simply
+    never calling ``pollAnkiJob`` -- that is what a previous/next load does."""
+
+    @pytest.mark.parametrize('kind, before, expected', [
+        ('suspend', 0, True), ('unsuspend', -1, False)])
+    def test_an_unpolled_suspension_shows_on_the_next_read(self, bridge, world, anki,
+                                                           kind, before, expected):
+        """Failing first: on master the next page read the old state."""
+        entry_id = world['entry'].id
+        anki.cards[102]['queue'] = before
+        _run(bridge, 'refresh_entry', {'entry_id': entry_id})
+        _until_answered(bridge, _start(bridge, kind, {'entry_id': entry_id,
+                                                       'card_ids': [102]}))
+        stats = _ok(bridge.getAnkiEntryStats(entry_id))    # the next page's first read
+        assert {c['card_id']: c['suspended'] for c in stats['cards']}[102] is expected
+
+    def test_an_unpolled_suspension_is_recorded_at_teardown(self, bridge, world, anki):
+        entry_id = world['entry'].id
+        _run(bridge, 'refresh_entry', {'entry_id': entry_id})
+        _until_answered(bridge, _start(bridge, 'suspend', {'entry_id': entry_id,
+                                                            'card_ids': [102]}))
+        bridge.teardownAnki()                                # the window closed
+        assert _queue(world['db'], 102) == -1
+
+    def test_control_a_polled_suspension_writes_exactly_once(self, bridge, world, anki,
+                                                              monkeypatch):
+        entry_id = world['entry'].id
+        _run(bridge, 'refresh_entry', {'entry_id': entry_id})
+        db, writes = world['db'], []
+        real = db.anki_set_card_queue
+        monkeypatch.setattr(db, 'anki_set_card_queue',
+                            lambda *a, **k: writes.append(a) or real(*a, **k))
+        report = _run(bridge, 'suspend', {'entry_id': entry_id, 'card_ids': [102]})
+        assert report['state'] == 'done'
+        _ok(bridge.getAnkiEntryStats(entry_id))
+        bridge.teardownAnki()
+        assert len(writes) == 1
+
+    def test_a_late_poll_after_a_settle_gets_the_answer_without_a_rewrite(
+            self, bridge, world, anki, monkeypatch):
+        entry_id = world['entry'].id
+        _run(bridge, 'refresh_entry', {'entry_id': entry_id})
+        db, writes = world['db'], []
+        real = db.anki_set_card_queue
+        monkeypatch.setattr(db, 'anki_set_card_queue',
+                            lambda *a, **k: writes.append(a) or real(*a, **k))
+        job_id = _start(bridge, 'suspend', {'entry_id': entry_id, 'card_ids': [102]})
+        _until_answered(bridge, job_id)
+        _ok(bridge.getAnkiEntryStats(entry_id))              # settles
+        report = _ok(bridge.pollAnkiJob(job_id))             # the page polls late
+        assert report['state'] == 'done'
+        assert {c['card_id']: c['suspended'] for c in report['result']['cards']}[102] is True
+        assert len(writes) == 1
+
+    def test_control_an_unpolled_refresh_still_writes_nothing(self, bridge, world, anki):
+        """A read-only refresh is not durable: the next open fetches again."""
+        entry_id = world['entry'].id
+        _until_answered(bridge, _start(bridge, 'refresh_entry', {'entry_id': entry_id}))
+        assert _ok(bridge.getAnkiEntryStats(entry_id))['synced'] is False
+        bridge.teardownAnki()
+        assert world['db'].anki_get_match(_key(world)) is None
+
+    def test_an_unpolled_save_image_still_attaches_on_the_next_settle(self, bridge, world,
+                                                                     anki):
+        entry_id = world['entry'].id
+        _run(bridge, 'refresh_entry', {'entry_id': entry_id})
+        _until_answered(bridge, _start(bridge, 'save_image', {'entry_id': entry_id,
+                                                               'filename': 'pic.png'}))
+        _ok(bridge.getAnkiEntryStats(entry_id))
+        names = [m.original_filename for m in world['db'].get_entry_media_list(entry_id)]
+        assert names == ['pic.png']
+
+    def test_a_suspension_in_flight_at_close_forgets_the_match(self, bridge, world, anki,
+                                                               monkeypatch):
+        """Anki may yet suspend the card, so the cache cannot claim either
+        state: the match goes and the next open refetches, even with
+        auto-refresh off. The student's verdicts are theirs and stay."""
+        from app.anki import jobs as anki_jobs
+        monkeypatch.setattr(anki_jobs, 'TEARDOWN_WAIT_S', 0.2)
+        db, entry_id = world['db'], world['entry'].id
+        db.update_preferences(anki_auto_refresh=False)
+        _run(bridge, 'refresh_entry', {'entry_id': entry_id})
+        db.anki_set_verdict(entry_id, 101, 'confirmed')
+        anki.delay_s = 1.0
+        _start(bridge, 'suspend', {'entry_id': entry_id, 'card_ids': [102]})
+        bridge.teardownAnki()
+        assert db.anki_get_match(_key(world)) is None
+        assert _queue(db, 102) is None and _queue(db, 101) is None
+        assert db.anki_get_verdicts(entry_id) == {101: 'confirmed'}
+        stats = _ok(DatabaseBridge(master_db=None, user_db=db).getAnkiEntryStats(entry_id))
+        assert stats['synced'] is False and stats['stale'] is True
+
+    def test_a_profile_switch_before_the_settle_still_writes_nothing(
+            self, bridge, world, anki, tmp_path):
+        """The accepted leftover (owner, #953): the answer is not written into
+        either profile, and a manual Refresh corrects the first."""
+        entry_id = world['entry'].id
+        _run(bridge, 'refresh_entry', {'entry_id': entry_id})
+        anki.delay_s = 0.3
+        job_id = _start(bridge, 'suspend', {'entry_id': entry_id, 'card_ids': [102]})
+        real = bridge.user_db
+        other = UserDatabase(tmp_path / 'other.db', user_id=2, username='other')
+        try:
+            bridge.user_db = ThreadGuardedDB(other)
+            _until_answered(bridge, job_id)
+            bridge.getAnkiEntryStats(entry_id)             # settles under profile 2
+            bridge.teardownAnki()
+        finally:
+            bridge.user_db = real
+            other.close()
+        assert _queue(world['db'], 102) == 0
+        assert world['db'].anki_get_match(_key(world)) is not None
 
 
 def test_main_window_tears_the_anki_worker_down_before_the_databases_close():

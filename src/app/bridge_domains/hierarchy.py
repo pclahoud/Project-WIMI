@@ -57,6 +57,16 @@ class HierarchyBridgeMixin:
                     'weight': node.exam_weight_low or 0,
                     'exam_weight_low': node.exam_weight_low,
                     'exam_weight_high': node.exam_weight_high,
+                    # #454: the dimensioned path loads ``SELECT *`` and so
+                    # always carried these three; this whitelist did not,
+                    # so on an exam without dimensions the Add Child modal
+                    # never offered Relative Weight, the weight panel was
+                    # always Absolute and User Defined, a locked subject
+                    # rendered editable and no row drew (rel). The two
+                    # load paths must hand the page the same facts.
+                    'relative_weight': node.relative_weight,
+                    'weight_source': node.weight_source,
+                    'weight_locked': bool(node.weight_locked),
                     'aliases': node_aliases,
                     'aliasesString': ' '.join(node_aliases),
                     # Polyhierarchy: TRUE when this row is a non-primary
@@ -98,15 +108,18 @@ class HierarchyBridgeMixin:
           next level;
         - the parent's ``level_type`` is not in the list at all. An
           imported outline brings its own vocabulary (Section / Domain /
-          Skill), and ``update_hierarchy_level`` renames a level without
-          back-filling ``subject_nodes``, so every existing node is
-          instantly carrying a name the list no longer has. This branch
+          Skill), which the list need not have. (A level renamed in the
+          exam wizard is not this case since #449: the rename moves the
+          exam's subjects at that level with it.) This branch
           used to swallow the ``ValueError`` and fall through to the
           literal ``'System'`` — substituting the app's vocabulary for
           the user's. There is no derivable "one below Domain";
           repeating it is the honest answer, and it is what the tree
-          editor's Add Child modal pre-selects too
-          (``suggestChildLevelName`` in tree_editor.js).
+          editor's Add Child modal pre-selects too: since #1159 the
+          modal asks this same derivation through ``suggestChildLevel``.
+
+        Since #1159 the step is the exam's one list with the axis skip
+        (``HierarchyMixin.derive_child_level_type``, decision 7).
 
         Returns ``None`` when there is nothing to derive from — no
         parent, no such active parent, or a parent with no stored level —
@@ -122,25 +135,9 @@ class HierarchyBridgeMixin:
         ``self._derive_child_level_type(...)`` with no import. Keep the
         two callers in step: any change here must hold for both.
         """
-        if not parent_id:
-            return None
-
-        parent_row = self.user_db.fetchone(
-            "SELECT level_type FROM subject_nodes "
-            "WHERE id = ? AND status = 'active'",
-            (parent_id,)
-        )
-        if not parent_row or not parent_row['level_type']:
-            return None
-
-        parent_level = parent_row['level_type']
-        levels = self.user_db.get_hierarchy_levels(exam_context_id)
-        level_names = [l.level_name for l in levels]
-        if parent_level in level_names:
-            parent_idx = level_names.index(parent_level)
-            if parent_idx + 1 < len(level_names):
-                return level_names[parent_idx + 1]
-        return parent_level
+        # #984 T4.0: the derivation is HierarchyMixin.derive_child_level_type,
+        # so an assistant's subject proposal derives the same level.
+        return self.user_db.derive_child_level_type(exam_context_id, parent_id)
 
     @pyqtSlot(str, result=str)
     @instrumented_slot
@@ -246,20 +243,21 @@ class HierarchyBridgeMixin:
                     return serialize_response(
                         False, error='A subject needs a name, so the old name'
                                      ' was kept.')
-                update_fields.append('name = ?')
-                params.append(name)
+                # Written through HierarchyMixin.rename_subject below
+                # (#984 T4.0), inside this slot's transaction.
             if 'sort_order' in updates:
                 update_fields.append('sort_order = ?')
                 params.append(updates['sort_order'])
-            if 'level_type' in updates:
-                update_fields.append('level_type = ?')
-                params.append(updates['level_type'])
-            if 'exam_weight_low' in updates:
-                update_fields.append('exam_weight_low = ?')
-                params.append(updates['exam_weight_low'])
-            if 'exam_weight_high' in updates:
-                update_fields.append('exam_weight_high = ?')
-                params.append(updates['exam_weight_high'])
+            # A level is written through HierarchyMixin.set_subject_levels
+            # below (#1159), inside this slot's transaction: it must be one
+            # of the exam's listed levels and is stored in the list's
+            # spelling, the same rule an assistant's re-level follows.
+            level_changed = 'level_type' in updates
+            # A weight band is written through
+            # HierarchyMixin.set_subject_weight_range below (#984 T4.0),
+            # with its history row, inside this slot's transaction.
+            weight_changed = ('exam_weight_low' in updates
+                              or 'exam_weight_high' in updates)
             if 'weight_source' in updates:
                 update_fields.append('weight_source = ?')
                 params.append(updates['weight_source'])
@@ -267,93 +265,30 @@ class HierarchyBridgeMixin:
                 update_fields.append('weight_locked = ?')
                 params.append(1 if updates['weight_locked'] else 0)
 
-            if update_fields:
-                update_fields.append('updated_at = CURRENT_TIMESTAMP')
-                params.append(node_id)
-
+            if update_fields or 'name' in updates or weight_changed or level_changed:
                 with self.user_db.transaction():
-                    self.user_db.execute(f"""
-                        UPDATE subject_nodes
-                        SET {', '.join(update_fields)}
-                        WHERE id = ?
-                    """, tuple(params))
-
-                    weight_changed = 'exam_weight_low' in updates or 'exam_weight_high' in updates
+                    if 'name' in updates:
+                        self.user_db.rename_subject(node_id, name)
+                    if level_changed:
+                        self.user_db.set_subject_levels(
+                            [{'subject_id': node_id,
+                              'level_type': updates['level_type']}])
                     if weight_changed:
-                        old_low = node.exam_weight_low
-                        old_high = node.exam_weight_high
-                        new_low = updates.get('exam_weight_low', old_low)
-                        new_high = updates.get('exam_weight_high', old_high)
-
-                        if new_low != new_high:
-                            weight_value = (new_low + new_high) / 2
-                            reason = f"Weight range updated: {old_low}%-{old_high}% → {new_low}%-{new_high}%"
-                        else:
-                            weight_value = new_low
-                            reason = f"Weight updated: {old_low}% → {new_low}%"
-
-                        try:
-                            self.user_db.execute("""
-                                INSERT INTO subject_node_weights (
-                                    subject_node_id, weight_value, edited_by, edited_reason,
-                                    previous_weight, change_type, affected_siblings
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                            """, (
-                                node_id,
-                                weight_value,
-                                'user',
-                                reason,
-                                old_low or 0,
-                                'manual_edit',
-                                '[]'
-                            ))
-                        except Exception as e:
-                            self._log_error(
-                                f'Could not record weight history: {e}',
-                                {
-                                    'node_id': node_id,
-                                    'weight_value': weight_value,
-                                    'previous_weight': old_low or 0,
-                                },
-                            )
+                        self.user_db.set_subject_weight_range(
+                            node_id,
+                            updates.get('exam_weight_low', node.exam_weight_low),
+                            updates.get('exam_weight_high', node.exam_weight_high),
+                        )
+                    if update_fields:
+                        update_fields.append('updated_at = CURRENT_TIMESTAMP')
+                        params.append(node_id)
+                        self.user_db.execute(f"""
+                            UPDATE subject_nodes
+                            SET {', '.join(update_fields)}
+                            WHERE id = ?
+                        """, tuple(params))
 
             node = self.user_db.get_subject_node(node_id)
-
-            # Graph dual-write for name or level_type changes.
-            #
-            # #301 listed these two `_build_subject_path` calls as "tree
-            # payloads"; they are not. Both write a LadybugDB node property
-            # and reach no UI, so they take the filtered path and no tooltip
-            # machinery.
-            if 'name' in updates or 'level_type' in updates:
-                _node_id = node_id
-                _new_name = node.name
-                _new_level_type = node.level_type
-                _full_path = self.user_db._build_subject_path(node_id)
-
-                def _graph_write():
-                    self.user_db._graph_execute(
-                        "MATCH (s:Subject {sqlite_id: $id}) "
-                        "SET s.name = $name, s.level_type = $level_type, s.full_path = $path",
-                        {"id": _node_id, "name": _new_name,
-                         "level_type": _new_level_type, "path": _full_path}
-                    )
-                    # If name changed, update full_path on all descendants
-                    if 'name' in updates:
-                        desc_result = self.user_db._graph_execute(
-                            "MATCH (s:Subject {sqlite_id: $id})-[:HAS_CHILD*1..20]->(child:Subject) "
-                            "RETURN child.sqlite_id",
-                            {"id": _node_id}
-                        )
-                        desc_rows = self.user_db._graph_collect(desc_result)
-                        for row in desc_rows:
-                            child_id = row[0]
-                            child_path = self.user_db._build_subject_path(child_id)
-                            self.user_db._graph_execute(
-                                "MATCH (s:Subject {sqlite_id: $id}) SET s.full_path = $path",
-                                {"id": child_id, "path": child_path}
-                            )
-                self.user_db._dual_write_graph("update_subject_node", _graph_write)
 
             return serialize_response(True, data={
                 'id': node.id,
@@ -377,6 +312,91 @@ class HierarchyBridgeMixin:
                 },
             )
             return serialize_response(False, error=f'Failed to update node: {e}')
+
+    @pyqtSlot(int, result=str)
+    @instrumented_slot
+    def suggestChildLevel(self, parent_id: int) -> str:
+        """The level the tree editor's Add Child pre-selects (#1159).
+
+        The one derivation, ``HierarchyMixin.derive_child_level_type``, so
+        the modal's suggestion and what a create without a level stores
+        cannot differ; the page used to carry its own copy of the rule
+        (``suggestChildLevelName``) and could not see the axis skip.
+
+        Returns ``{"level_type": name | None}``; None when the parent has no
+        stored level, leaving the page's own default.
+        """
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            row = self.user_db.fetchone(
+                "SELECT ec.id AS exam_id FROM subject_nodes sn"
+                " JOIN exam_contexts ec ON ec.exam_name = sn.exam_context"
+                " AND ec.user_id = ?"
+                " WHERE sn.id = ? AND sn.status = 'active'",
+                (self.user_db.user_id, parent_id))
+            if row is None:
+                return serialize_response(False, error='Subject node not found')
+            level = self.user_db.derive_child_level_type(row['exam_id'], parent_id)
+            return serialize_response(True, data={'level_type': level})
+        except Exception as e:
+            self._log_error(f'Error suggesting a child level: {e}',
+                            {'parent_id': parent_id})
+            return serialize_response(False, error=f'Failed to suggest a level: {e}')
+
+    @pyqtSlot(int, str, result=str)
+    @instrumented_slot
+    def previewLevelReconcile(self, exam_context_id: int, order_json: str) -> str:
+        """What Tidy levels would do for this exam (#1159 Wave 3). Read-only.
+
+        ``order_json`` is ``''`` for WIMI's own placement of the new level
+        names, or a JSON list: the student's arrangement, in which the
+        exam's existing levels keep their order (decision 4). Returns
+        ``HierarchyMixin.plan_level_reconcile``'s plan, digest included,
+        which ``applyLevelReconcile`` must send back.
+        """
+        from database.exceptions import ValidationError
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            order = json.loads(order_json) if order_json else None
+            return serialize_response(
+                True, data=self.user_db.plan_level_reconcile(exam_context_id, order))
+        except (ValidationError, ValueError) as e:
+            return serialize_response(False, error=str(e))
+        except Exception as e:
+            self._log_error(f'Error previewing Tidy levels: {e}',
+                            {'exam_context_id': exam_context_id})
+            return serialize_response(False, error=f'Could not look at the levels: {e}')
+
+    @pyqtSlot(int, str, result=str)
+    @instrumented_slot
+    def applyLevelReconcile(self, exam_context_id: int, request_json: str) -> str:
+        """Apply Tidy levels: ``{"order": [...] | null, "relevel": [subject ids], "digest"}``.
+
+        Re-plans and refuses with a sentence if the preview's digest has
+        moved; adds the levels and re-levels the chosen subjects in one
+        transaction (``HierarchyMixin.apply_level_reconcile``). The
+        student's own action: no assistant mark, no undo.
+        """
+        from database.exceptions import ValidationError
+        if not self.user_db:
+            return serialize_response(False, error='No user database connected')
+        try:
+            request = json.loads(request_json or '{}')
+            if not isinstance(request, dict):
+                raise ValidationError('Tidy levels could not read what to change.')
+            result = self.user_db.apply_level_reconcile(
+                exam_context_id, request.get('order'),
+                request.get('relevel') or [], request.get('digest'))
+            return serialize_response(True, data=result)
+        except (ValidationError, ValueError) as e:
+            return serialize_response(False, error=str(e))
+        except Exception as e:
+            self._log_error(f'Error applying Tidy levels: {e}',
+                            {'exam_context_id': exam_context_id})
+            return serialize_response(
+                False, error=f'Nothing was changed. Tidy levels failed: {e}')
 
     @pyqtSlot(int, result=str)
     @instrumented_slot
@@ -460,44 +480,9 @@ class HierarchyBridgeMixin:
             if not node:
                 return serialize_response(False, error='Subject node not found')
 
-            # Collect all descendant IDs before deletion for graph cleanup
-            descendant_ids = []
-            if hasattr(self.user_db, '_graph_available') and self.user_db._graph_available:
-                desc_result = self.user_db._graph_execute(
-                    "MATCH (s:Subject {sqlite_id: $id})-[:HAS_CHILD*1..20]->(child:Subject) "
-                    "RETURN child.sqlite_id",
-                    {"id": node_id}
-                )
-                desc_rows = self.user_db._graph_collect(desc_result)
-                descendant_ids = [row[0] for row in desc_rows]
-
             result = self.user_db.delete_subject_subtree(
                 node_id, promote_children=bool(promote_children)
             )
-
-            # Graph dual-write: DETACH DELETE only what SQLite archived.
-            # A promoted or detached child survives in SQLite and must
-            # survive in the graph too, so intersect the legacy descendant
-            # list with the plan's archived set rather than deleting the
-            # whole subtree.
-            archived_ids = {item['id'] for item in result['archived']}
-            _node_id = node_id
-            _descendant_ids = [d for d in descendant_ids if d in archived_ids]
-
-            def _graph_write():
-                # Delete descendants first (leaf to root order not required
-                # with DETACH DELETE, but we delete each explicitly)
-                for desc_id in _descendant_ids:
-                    self.user_db._graph_execute(
-                        "MATCH (s:Subject {sqlite_id: $id}) DETACH DELETE s",
-                        {"id": desc_id}
-                    )
-                # Delete the target node itself
-                self.user_db._graph_execute(
-                    "MATCH (s:Subject {sqlite_id: $id}) DETACH DELETE s",
-                    {"id": _node_id}
-                )
-            self.user_db._dual_write_graph("delete_subject_node", _graph_write)
 
             return serialize_response(True, data={
                 'id': node_id,
@@ -550,50 +535,11 @@ class HierarchyBridgeMixin:
         a number, an object with no ``name``) degrades to ``None``, which
         is the "file does not say" case and shows no note.
         """
-        data = json.loads(hierarchy_json) if hierarchy_json else {}
-        if not isinstance(data, dict):
-            return {'root_nodes': [], 'dimension_id': None,
-                    'file_exam_name': None, 'declares_dimensions': False,
-                    'dimensions': []}
-        root_nodes = data.get('root_nodes')
-        if not isinstance(root_nodes, list):
-            root_nodes = data.get('subjects')
-        if not isinstance(root_nodes, list):
-            root_nodes = []
-        raw_exam_context = data.get('exam_context')
-        if isinstance(raw_exam_context, dict):
-            file_exam_name = raw_exam_context.get('name')
-        else:
-            file_exam_name = raw_exam_context
-        if not isinstance(file_exam_name, str) or not file_exam_name.strip():
-            file_exam_name = None
-        whole_exam = data.get('dimensions')
-        declares_dimensions = isinstance(whole_exam, list)
-        return {
-            'root_nodes': root_nodes,
-            'dimension_id': data.get('dimension_id'),
-            'file_exam_name': file_exam_name,
-            # #66 Wave 3's whole-exam format: a top-level `dimensions` list,
-            # each entry carrying an axis and its own tree (#241).
-            #
-            # `declares_dimensions` decides which planner runs, and it is
-            # keyed on the **list type** rather than the key's presence.
-            # `"dimensions": 3` is a malformed file, not a whole-exam file,
-            # and belongs to the ordinary validation path.
-            #
-            # This flag is load-bearing rather than informational, because
-            # the reader below it only looks at `root_nodes`/`subjects`. Let
-            # a whole-exam file through here and it reaches the single-tree
-            # planner as an EMPTY node list -- and "this file lists no
-            # subjects" is exactly the input #67 guarantees will remove
-            # nothing, so the import silently does nothing and reports
-            # 0 added, 0 updated, 0 removed (#240). Worse, a file carrying
-            # BOTH keys loses its axes entirely: `root_nodes` wins here, so a
-            # whole-exam blueprint would import as one tree and the student
-            # would be told it succeeded. The dispatch is what stops both.
-            'declares_dimensions': declares_dimensions,
-            'dimensions': whole_exam if declares_dimensions else [],
-        }
+        # #984 T4.0: the reading is database.domains.subject_import's
+        # pure read_import_request, so an assistant's import proposal reads
+        # a file exactly as this slot does.
+        from database.domains.subject_import import read_import_request
+        return read_import_request(hierarchy_json)
 
     @staticmethod
     def _import_preview_payload(
@@ -649,6 +595,14 @@ class HierarchyBridgeMixin:
             'kept_in_use_total': len(plan['kept_in_use']),
             'kept_as_ancestor': cap(plan['kept_as_ancestor']),
             'kept_as_ancestor_total': len(plan['kept_as_ancestor']),
+            # #1159: the file's level names the exam's list gains. Small
+            # (one row per distinct name), so passed whole. A whole-exam
+            # payload carries it once at the top; its axes have none.
+            'levels': plan.get('levels'),
+            # #1159 decision 3: every conflict, NOT capped. The student has
+            # to answer each one before Import, so a capped list would leave
+            # answers the modal cannot ask for; the modal pages the rows.
+            'level_conflicts': plan.get('level_conflicts') or [],
             'errors': plan['errors'],
         }
 
@@ -691,6 +645,11 @@ class HierarchyBridgeMixin:
             # #605 Wave 2: what the first-axis prompt lists, or None. Small
             # already (one row per top-level subject), so passed whole.
             'first_axis_offer': plan.get('first_axis_offer'),
+            # #1159: merged once over every axis, because one list.
+            'levels': plan.get('levels'),
+            # #1159 decision 3: pooled over every axis, answered once; the
+            # axes below carry none, so nothing is listed twice.
+            'level_conflicts': plan.get('level_conflicts') or [],
             'counts': plan['counts'],
             'entries_affected': plan['entries_affected'],
             'dimensions_added': plan['dimensions_added'],
@@ -712,6 +671,7 @@ class HierarchyBridgeMixin:
                     changes=axis['changes'],
                     declares_no_subjects=axis['declares_no_subjects'],
                     coverage=axis['coverage'],
+                    level_conflicts=[],
                 )
                 for axis in plan['axes']
             ],
@@ -824,6 +784,10 @@ class HierarchyBridgeMixin:
 
         A choice on a single-tree file is refused: such a file never creates
         an axis, so there is nothing for it to answer.
+
+        Since #1159 Wave 2 it delegates to ``importSubjectHierarchyWithAnswers``
+        with the choice as ``existing_subjects`` and no level answers, so a
+        file whose re-import raises level conflicts is refused here.
         """
         try:
             choice = json.loads(choice_json) if choice_json else None
@@ -831,21 +795,65 @@ class HierarchyBridgeMixin:
             return serialize_response(
                 False, error='Nothing was saved. The choice about your '
                              'existing subjects could not be read.')
+        return self.importSubjectHierarchyWithAnswers(
+            exam_context_id, hierarchy_json,
+            json.dumps({'existing_subjects': choice}))
+
+    @pyqtSlot(int, str, str, result=str)
+    @instrumented_slot
+    def importSubjectHierarchyWithAnswers(
+        self, exam_context_id: int, hierarchy_json: str, answers_json: str
+    ) -> str:
+        """Import a file with every answer its preview asked for (#1159 Wave 2).
+
+        ``answers_json`` is ``{"existing_subjects": <the first-axis answer,
+        as importSubjectHierarchyWithChoice takes it, or null>,
+        "level_conflicts": {subject_id: "keep" | "file"}}``. The second
+        answers the plan's ``level_conflicts``: subjects whose level the file
+        only implies by position and which differs from the level they have
+        (owner, #1159 decision 3: raised as a conflict, never settled
+        silently). An unanswered conflict refuses the import with nothing
+        written.
+
+        **The answers travel here and never inside the file**, #605 Wave 2's
+        rule: ``_read_import_request`` reads no such key, so answers written
+        into the JSON are ignored. A new name rather than a new arity of
+        ``importSubjectHierarchyWithChoice``, for #15's reason.
+        """
+        unreadable = ('Nothing was saved. The answers to this import\'s '
+                      'questions could not be read.')
+        try:
+            answers = json.loads(answers_json) if answers_json else {}
+        except (TypeError, ValueError):
+            return serialize_response(False, error=unreadable)
+        if answers is None:
+            answers = {}
+        if not isinstance(answers, dict):
+            return serialize_response(False, error=unreadable)
+        choice = answers.get('existing_subjects')
         if choice is not None and not isinstance(choice, dict):
             return serialize_response(
                 False, error='Nothing was saved. The choice about your '
                              'existing subjects could not be read.')
+        levels = answers.get('level_conflicts')
+        if levels is not None and not isinstance(levels, dict):
+            return serialize_response(
+                False, error='Nothing was saved. The answers about subjects\' '
+                             'levels could not be read.')
         return self._import_subject_hierarchy(
-            exam_context_id, hierarchy_json, existing_subjects=choice)
+            exam_context_id, hierarchy_json, existing_subjects=choice,
+            level_resolutions=levels)
 
     def _import_subject_hierarchy(
         self,
         exam_context_id: int,
         hierarchy_json: str,
         existing_subjects: Optional[Dict[str, Any]] = None,
+        level_resolutions: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """The shared body of both import slots. ``existing_subjects`` only
-        ever comes from ``importSubjectHierarchyWithChoice``'s own argument."""
+        """The shared body of the import slots. ``existing_subjects`` and
+        ``level_resolutions`` only ever come from
+        ``importSubjectHierarchyWithAnswers``' own argument, never the file."""
         if not self.user_db:
             return serialize_response(False, error='No user database connected')
 
@@ -859,6 +867,7 @@ class HierarchyBridgeMixin:
                 result = self.user_db.apply_whole_exam_import(
                     exam_context_id, request['dimensions'],
                     existing_subjects=existing_subjects,
+                    level_resolutions=level_resolutions,
                 )
                 payload = self._whole_exam_preview_payload(
                     result, request['file_exam_name']
@@ -877,6 +886,7 @@ class HierarchyBridgeMixin:
                     'axis_results': result['axis_results'],
                     'warnings': result['warnings'],
                     'moved_existing': result.get('moved_existing'),
+                    'levels_added': result.get('levels_added', []),
                 })
                 return serialize_response(True, data=payload)
 
@@ -891,6 +901,7 @@ class HierarchyBridgeMixin:
                 exam_context_id,
                 request['root_nodes'],
                 dimension_id=request['dimension_id'],
+                level_resolutions=level_resolutions,
             )
 
             payload = self._import_preview_payload(
@@ -903,6 +914,7 @@ class HierarchyBridgeMixin:
                 'removed_ids': result['removed_ids'],
                 'delete_batch_ids': result['delete_batch_ids'],
                 'warnings': result['warnings'],
+                'levels_added': result.get('levels_added', []),
             })
             return serialize_response(True, data=payload)
 

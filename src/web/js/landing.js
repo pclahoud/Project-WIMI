@@ -40,82 +40,10 @@ const LandingState = {
 // Toast Notification System
 // =========================================================================
 
-const Toast = {
-    container: null,
-    
-    init() {
-        if (!this.container) {
-            this.container = document.createElement('div');
-            this.container.className = 'toast-container';
-            document.body.appendChild(this.container);
-        }
-    },
-    
-    show(type, title, message, duration = 4000) {
-        this.init();
-        
-        const icons = {
-            success: '✓',
-            error: '✕',
-            warning: '⚠',
-            info: 'ℹ'
-        };
-        
-        // Built from text nodes, not innerHTML (#548): callers pass an exam's
-        // name in the message, and a name is text a student typed or imported.
-        const toast = document.createElement('div');
-        toast.className = `toast toast--${type}`;
-        const icon = document.createElement('span');
-        icon.className = 'toast-icon';
-        icon.textContent = icons[type] || 'ℹ';
-        const content = document.createElement('div');
-        content.className = 'toast-content';
-        const titleEl = document.createElement('p');
-        titleEl.className = 'toast-title';
-        titleEl.textContent = title;
-        content.appendChild(titleEl);
-        if (message) {
-            const messageEl = document.createElement('p');
-            messageEl.className = 'toast-message';
-            messageEl.textContent = message;
-            content.appendChild(messageEl);
-        }
-        const close = document.createElement('button');
-        close.className = 'toast-close';
-        close.setAttribute('aria-label', 'Close');
-        close.textContent = '×';
-        toast.append(icon, content, close);
-        
-        this.container.appendChild(toast);
-        
-        // Trigger animation
-        requestAnimationFrame(() => {
-            toast.classList.add('show');
-        });
-        
-        // Close button
-        toast.querySelector('.toast-close').addEventListener('click', () => {
-            this.dismiss(toast);
-        });
-        
-        // Auto dismiss
-        if (duration > 0) {
-            setTimeout(() => this.dismiss(toast), duration);
-        }
-        
-        return toast;
-    },
-    
-    dismiss(toast) {
-        toast.classList.remove('show');
-        setTimeout(() => toast.remove(), 300);
-    },
-    
-    success(title, message) { return this.show('success', title, message); },
-    error(title, message) { return this.show('error', title, message); },
-    warning(title, message) { return this.show('warning', title, message); },
-    info(title, message) { return this.show('info', title, message); }
-};
+// Toasts are toast.js's (#417): one implementation, announced through a live
+// region that exists before the first toast. `Toast` is its window global and
+// takes the same calls this file's own copy did. landing.css paints the card.
+WimiToast.configure({ look: 'card' });
 
 // =========================================================================
 // Suspend Modal
@@ -262,7 +190,13 @@ function getExamDateBadge(dateStr) {
 }
 
 function renderExamCard(exam) {
-    const stats = exam.stats || { subject_count: 0, question_count: 0 };
+    // No stats means the read failed: both values render empty, never as
+    // a zero the page does not know (#686, #289's "empty, not a dash").
+    const stats = exam.stats || null;
+    const subjectText = stats
+        ? `${stats.subject_count} subject${stats.subject_count !== 1 ? 's' : ''}`
+        : '';
+    const loggedText = stats ? `${stats.question_count} logged` : '';
     const dateBadge = getExamDateBadge(exam.exam_date);
     const isSuspended = !exam.is_active;
     const suspendedStyle = isSuspended ? ' style="opacity: 0.6; filter: grayscale(0.5);"' : '';
@@ -320,14 +254,14 @@ function renderExamCard(exam) {
                     <span class="exam-stat-icon">📊</span>
                     <div>
                         <div class="exam-stat-label">Subjects</div>
-                        <div class="exam-stat-value" data-testid="dashboard-exam-${exam.id}-subject-count">${stats.subject_count} subject${stats.subject_count !== 1 ? 's' : ''}</div>
+                        <div class="exam-stat-value" data-testid="dashboard-exam-${exam.id}-subject-count">${subjectText}</div>
                     </div>
                 </div>
                 <div class="exam-stat">
                     <span class="exam-stat-icon">❓</span>
                     <div>
                         <div class="exam-stat-label">Questions</div>
-                        <div class="exam-stat-value">${stats.question_count} logged</div>
+                        <div class="exam-stat-value" data-testid="dashboard-exam-${exam.id}-logged-count">${loggedText}</div>
                     </div>
                 </div>
                 <div class="exam-stat">
@@ -440,12 +374,14 @@ function applyHeroState(hasExams) {
 // Exam Operations
 // =========================================================================
 
-async function loadExams() {
+async function loadExams({ quiet = false } = {}) {
     const container = document.getElementById('exams-grid');
     if (!container) return;
     
     LandingState.isLoading = true;
-    container.innerHTML = renderLoadingState();
+    // #1193 Wave 11: an assistant's redraw keeps the cards on screen while
+    // it reads, so nothing flashes and the page does not jump.
+    if (!quiet) container.innerHTML = renderLoadingState();
     
     try {
         await api.ready();
@@ -460,8 +396,10 @@ async function loadExams() {
                 const stats = await api.getExamContextStats(exam.id);
                 exam.stats = stats;
             } catch (e) {
-                // Stats method might not exist yet
-                exam.stats = { subject_count: 0, question_count: 0 };
+                // The card leaves both counts blank rather than reading a
+                // false "0" (#686, #289): a failed read does not know them.
+                console.error('Error loading exam stats:', e);
+                exam.stats = null;
             }
         }
         
@@ -485,6 +423,7 @@ async function loadExams() {
                     confirmHardDeleteExam(Number(btn.dataset.hardDeleteExamId));
                 });
             });
+            drawExamMarks();
         }
 
     } catch (error) {
@@ -499,6 +438,84 @@ async function loadExams() {
     } finally {
         LandingState.isLoading = false;
     }
+}
+
+/**
+ * The assistant's bubble on an exam it made or changed (#1117 Wave 4,
+ * exams.*): under the card's title, with Undo while the exam is as it left
+ * it. An exam is edited in the exam wizard, whose save clears the mark.
+ */
+let examMarksToken = 0;
+async function drawExamMarks() {
+    const container = document.getElementById('exams-grid');
+    if (!container || typeof AssistantMark === 'undefined') return;
+    const token = ++examMarksToken;
+    const marks = await AssistantMark.fetchMarks('exam', LandingState.exams.map(e => e.id));
+    if (token !== examMarksToken) return;
+    AssistantMark.unmountAll(container, 'exam-card-mark-');
+    AssistantMark.byTarget(marks).forEach((list, examId) => {
+        const mark = AssistantMark.newest(list);
+        const title = container.querySelector(`.exam-card[data-exam-id="${examId}"] .exam-card-title`);
+        if (!mark || !title) return;
+        AssistantMark.mount(title, mark, {
+            key: `exam-card-mark-${examId}`,
+            where: 'after',
+            fieldLabel: 'this exam',
+            confirm: AssistantMark.confirmFor(mark),
+            onUndone: (result) => {
+                Toast.success('Undone', (result && result.message) || 'The assistant\'s change was undone.');
+                loadExams();
+            },
+            onRefused: (message) => Toast.warning('Not undone', message)
+        });
+    });
+}
+
+// An assistant made or changed an exam: the cards are redrawn. The
+// dashboard holds nothing unsaved.
+//
+// #1193 Wave 11 (owner, #1199): also an entry or a session, which the exam
+// cards count ("N logged") and Quick Analytics reads. Through the shared
+// watcher, so a block of results is one redraw; the cards are read again
+// in place (no loading state), focus is kept, and a card whose counts
+// changed gets the short highlight. Quick Analytics waits while its exam
+// menu is open.
+function examCardSnapshot() {
+    const out = new Map();
+    (LandingState.exams || []).forEach(e => out.set(e.id, JSON.stringify(e.stats || null)));
+    return out;
+}
+
+async function redrawDashboardForAssistant(marks) {
+    if (LandingState.isLoading) return false;
+    const preview = window.analyticsPreview;
+    if (preview && preview.isDropdownOpen) return false;
+    const before = examCardSnapshot();
+    await AssistantRedraw.keepFocus(async () => {
+        await loadExams({ quiet: true });
+        if (preview && typeof preview.loadAnalyticsData === 'function'
+                && marks.some(m => m.target_kind !== 'exam')) {
+            await preview.loadAnalyticsData();
+        }
+    });
+    const changed = [];
+    examCardSnapshot().forEach((stats, id) => {
+        if (!before.has(id) || before.get(id) !== stats) {
+            const card = document.querySelector(`.exam-card[data-exam-id="${Number(id)}"]`);
+            if (card) changed.push(card);
+        }
+    });
+    if (changed.length) AssistantRedraw.highlight(changed);
+    AssistantRedraw.announce('The assistant changed your data. The dashboard is up to date.');
+    return true;
+}
+
+if (typeof AssistantRedraw !== 'undefined') {
+    AssistantRedraw.watch({
+        name: 'dashboard',
+        kinds: ['exam', 'entry', 'review_session', 'session'],
+        redraw: redrawDashboardForAssistant
+    });
 }
 
 function openExam(examId) {

@@ -18,7 +18,7 @@
  * There is deliberately **no** `setCloudSyncEnabled`. The link *is* the
  * state (settled 2026-09-21): `getFolderSyncLink().linked` is what the
  * "Enable Cloud Sync" checkbox shows, and linking or unlinking is what
- * ticking it does. Storing a separate boolean would be a second answer
+ * checking it does. Storing a separate boolean would be a second answer
  * to the same question, free to disagree — and the column it would have
  * used travels inside a `.wimi`, so it would arrive on another machine
  * claiming to sync with no folder linked there.
@@ -63,7 +63,7 @@
      * Stop syncing this profile on this machine.
      *
      * **Nothing in the folder is touched.** The archives are the
-     * student's, and an unlink that deleted them would make unticking a
+     * student's, and an unlink that deleted them would make unchecking a
      * checkbox destructive.
      *
      * @returns {Promise<object>} `{linked: false}`.

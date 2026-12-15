@@ -213,7 +213,10 @@ def test_a_weighted_tree_shows_its_steps_keeps_a_tip_through_a_redraw_and_holds_
     # panel and the total further down.
     assert titles == [
         "About: System",
-        "About: Range: 10%–20%",
+        # The weight chip's tooltip names its source since #454 put
+        # weight_source in the plain payload, as the dimensioned path's
+        # "About: User Defined" further down always did.
+        "About: User Defined | Range: 10%–20%",
         "About: This subject lives in 2 places. Click to manage parents.",
         "About: Archived subjects",
         "About: Published ranges total 25–45% of the exam.",

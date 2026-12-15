@@ -197,7 +197,7 @@ def parse_manifest(payload: bytes | str) -> SyncManifest:
 
     if raw.get("format") != MANIFEST_FORMAT:
         raise ManifestError(
-            f"unrecognised manifest format {raw.get('format')!r} "
+            f"unrecognized manifest format {raw.get('format')!r} "
             f"(expected {MANIFEST_FORMAT!r})"
         )
 

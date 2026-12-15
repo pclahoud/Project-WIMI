@@ -18,54 +18,38 @@ REM except for one runtime hook, and the only build that accepts --test-mode
 REM (a Chromium remote debugger). Point WIMI_TEST_BINARY at a test build.
 REM Never distribute one.
 REM
-REM "relations" is a SECOND, ORTHOGONAL flag (#60): it bundles the
-REM relation-extraction runtime (torch / transformers / gliner2), which WIMI
-REM ships as its own artifact rather than in everyone's download. The two
-REM compose, in any order and in either combination:
-REM
-REM   build_windows.bat                 -> dist\WIMI
-REM   build_windows.bat test            -> dist\WIMI-test
-REM   build_windows.bat relations       -> dist\WIMI-relations
-REM   build_windows.bat test relations  -> dist\WIMI-test-relations
-REM
-REM A shift loop rather than a four-way compare, deliberately: the names
-REM compose because the flags do, and a compare over the combinations is the
-REM enum this design rejected (see wimi.spec's variant block).
+REM "relations" used to be a second flag that bundled the local
+REM relation-extraction runtime (#60). That runtime is retired (#1007 Wave 3,
+REM 2026-11-15): Find related topics asks the student's assistant, and there
+REM is one artifact again. The argument is refused by name rather than as an
+REM unknown one, so an old command line says why it no longer works.
 set "WIMI_BUILD_VARIANT=release"
-set "WIMI_BUILD_RELATIONS=0"
 :parse_args
 if "%~1"=="" goto args_done
 if /i "%~1"=="test" (
     set "WIMI_BUILD_VARIANT=test"
 ) else if /i "%~1"=="relations" (
-    set "WIMI_BUILD_RELATIONS=1"
+    echo [ERROR] "relations" is retired ^(#1007^). There is no relations build
+    echo         any more: Find related topics uses the student's assistant.
+    echo         Run with no argument for a release build, or "test".
+    exit /b 1
 ) else (
     echo [ERROR] Unknown argument "%~1".
-    echo         No argument makes a release build without the
-    echo         relation-extraction runtime. "test" makes a test build;
-    echo         "relations" bundles that runtime. Both may be given.
+    echo         No argument makes a release build; "test" makes a test build.
     exit /b 1
 )
 shift
 goto parse_args
 :args_done
 
-REM One line per flag, so the composition is diffable by eye against
-REM build_macos.sh's three equivalent lines. WIMI_BUILD_RELATIONS is set
-REM BEFORE check_build_env.py runs below: the gate reads it to decide whether
-REM to verify requirements-relations.txt and that torch is the CPU build, so
-REM that call needs no extra argument (#60).
+REM Diffable by eye against build_macos.sh's equivalent lines.
 set "DIST_NAME=WIMI"
 if /i "%WIMI_BUILD_VARIANT%"=="test" set "DIST_NAME=%DIST_NAME%-test"
-if "%WIMI_BUILD_RELATIONS%"=="1" set "DIST_NAME=%DIST_NAME%-relations"
 
-REM PyInstaller's workpath needs the relations flag too, or a relations build
-REM and a default build share build\release -- so each would wipe the other's
-REM intermediate work, which is what the clean step below says it does NOT do.
-REM The existing build\release and build\test paths are unchanged.
+REM PyInstaller's workpath: build\release or build\test, so a test build does
+REM not wipe a release build's intermediate work.
 set "BUILD_TAG=%WIMI_BUILD_VARIANT%"
-if "%WIMI_BUILD_RELATIONS%"=="1" set "BUILD_TAG=%BUILD_TAG%-relations"
-echo Variant: %WIMI_BUILD_VARIANT%  relations: %WIMI_BUILD_RELATIONS%  (output: dist\%DIST_NAME%\)
+echo Variant: %WIMI_BUILD_VARIANT%  (output: dist\%DIST_NAME%\)
 echo.
 
 REM Check if virtual environment exists.
@@ -197,18 +181,6 @@ for /f "delims=" %%v in ('python scripts\stage_license_files.py --print-version'
 if /i "%WIMI_BUILD_VARIANT%"=="test" (
     echo This is a TEST build: it accepts --test-mode, which starts a remote
     echo debugger. Use it for WIMI_TEST_BINARY. Do NOT distribute it.
-) else if "%WIMI_BUILD_RELATIONS%"=="1" (
-    REM Asset naming follows the existing WIMI_win_v0.1.0-beta.zip shape (#60).
-    REM Provisional but committed: the owner has approved this shape and will
-    REM write the release-page copy that explains what the larger download buys.
-    echo To distribute:
-    echo   - Zip the entire dist\%DIST_NAME% folder as
-    echo     WIMI_win_relations_v%APP_VERSION%.zip
-    echo.
-    echo This is the RELATIONS artifact: it carries the relation-extraction
-    echo runtime and is roughly twice the size of the default one. It is a
-    echo SEPARATE download, not a replacement -- publish both, and do not let
-    echo this one take the default artifact's name.
 ) else (
     echo To distribute:
     echo   - Zip the entire dist\WIMI folder as WIMI_win_v%APP_VERSION%.zip

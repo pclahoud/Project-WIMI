@@ -4,9 +4,18 @@
 (function(api) {
     'use strict';
 
-    api.getAnalyticsOverview = async function(examContextId) {
+    // sessionKind (#998): 'practice', 'practice_exam' or 'unspecified'
+    // counts only entries from sessions of that kind; omitted or 'all' is
+    // the unfiltered figure.
+    //
+    // includeCorrect (#831), here and on every mistake wrapper below:
+    // true adds questions logged as answered correctly; omitted or false
+    // counts mistakes, which is what every page did before the switch.
+    api.getAnalyticsOverview = async function(examContextId, sessionKind, includeCorrect) {
         return api._callBridge('getAnalyticsOverview', JSON.stringify({
-            exam_context_id: examContextId || null
+            exam_context_id: examContextId || null,
+            session_kind: sessionKind && sessionKind !== 'all' ? sessionKind : null,
+            include_correct: includeCorrect === true
         }));
     };
 
@@ -15,7 +24,19 @@
         return api._callBridge('getSubjectAnalytics', JSON.stringify({
             exam_context_id: params.examContextId || null,
             limit: params.limit || 10,
-            include_children: params.includeChildren !== false
+            include_children: params.includeChildren !== false,
+            session_kind: params.sessionKind && params.sessionKind !== 'all' ? params.sessionKind : null,
+            include_correct: params.includeCorrect === true
+        }));
+    };
+
+    // #709: { top_system, top_topic }, each { subject_id, subject_name,
+    // entry_count } or null. A null examContextId means All Exams.
+    api.getTopSystemAndTopic = async function(params) {
+        params = params || {};
+        return api._callBridge('getTopSystemAndTopic', JSON.stringify({
+            exam_context_id: params.examContextId || null,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -24,13 +45,16 @@
         return api._callBridge('getTagAnalytics', JSON.stringify({
             exam_context_id: params.examContextId || null,
             group_by_parent: params.groupByParent !== false,
-            dimension_id: params.dimensionId || null
+            dimension_id: params.dimensionId || null,
+            session_kind: params.sessionKind && params.sessionKind !== 'all' ? params.sessionKind : null,
+            include_correct: params.includeCorrect === true
         }));
     };
 
-    api.getDifficultyDistribution = async function(examContextId) {
+    api.getDifficultyDistribution = async function(examContextId, includeCorrect) {
         return api._callBridge('getDifficultyDistribution', JSON.stringify({
-            exam_context_id: examContextId || null
+            exam_context_id: examContextId || null,
+            include_correct: includeCorrect === true
         }));
     };
 
@@ -53,7 +77,8 @@
         params = params || {};
         return api._callBridge('getPatternsAndInsights', JSON.stringify({
             exam_context_id: params.examContextId || null,
-            limit: params.limit || 5
+            limit: params.limit || 5,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -62,14 +87,17 @@
         return api._callBridge('getSubjectDeepDive', JSON.stringify({
             subject_id: params.subjectId,
             exam_context_id: params.examContextId || null,
-            primary_parent_id: params.primaryParentId || null
+            primary_parent_id: params.primaryParentId || null,
+            include_correct: params.includeCorrect === true
         }));
     };
 
     api.getSubjectHierarchyWithMistakes = async function(params) {
         params = params || {};
         return api._callBridge('getSubjectHierarchyWithMistakes', JSON.stringify({
-            exam_context_id: params.examContextId
+            exam_context_id: params.examContextId,
+            session_kind: params.sessionKind && params.sessionKind !== 'all' ? params.sessionKind : null,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -114,7 +142,8 @@
         params = params || {};
         return api._callBridge('getSourceComparison', JSON.stringify({
             examContextId: params.examContextId || null,
-            months: params.months || 6
+            months: params.months || 6,
+            include_correct: params.includeCorrect === true
         }));
     };
 
@@ -142,6 +171,8 @@
      * @param {boolean} [params.untagged] - Mistakes with no error type.
      *     Exclusive with tagIds.
      * @param {'any'|'all'} [params.match] - How several tagIds combine.
+     * @param {boolean} [params.includeCorrect] - #831: add questions
+     *     answered correctly. The median stays over mistakes either way.
      */
     api.getDifficultyTimeQuadrants = async function(params) {
         params = params || {};
@@ -151,7 +182,8 @@
             primary_parent_id: params.primaryParentId || null,
             tag_ids: params.tagIds || [],
             untagged: params.untagged === true,
-            match: params.match || 'any'
+            match: params.match || 'any',
+            include_correct: params.includeCorrect === true
         }));
     };
 

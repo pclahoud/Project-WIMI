@@ -6,7 +6,7 @@ Why this file exists at all
 tree's 45 modal surfaces are not there**. They are built at runtime by
 ``goal_widget.js``, ``export_dialog.js``, ``image_browser.js``,
 ``rich_editor.js``, ``alias_manager.js``, ``subject_relations.js``,
-``media_upload.js`` (four), ``import_export.js`` (two) and
+``media_upload.js`` (four; five since #1031's caption dialog), ``import_export.js`` (two) and
 ``question_entry.js``. #319's own measurement was taken over the HTML pages, so
 none of these were in its count of 25 -- and ``analytics_dashboard.html``,
 ``subject_deep_dive.html`` and ``entry_browser.html`` did not appear in its
@@ -330,7 +330,8 @@ def test_both_construction_styles_are_detected() -> None:
     module owns, so the file cannot go green by seeing nothing.
     """
     templated = {           # found by parsing the module's own markup
-        "media_upload.js": 4,
+        # Five since #1031 added the Edit caption dialog beside Rename.
+        "media_upload.js": 5,
         "alias_manager.js": 1,
     }
     dom_built = {           # found only by the coarse className rule
@@ -342,6 +343,9 @@ def test_both_construction_styles_are_detected() -> None:
         # The first-axis prompt (#605 Wave 1), shared by the wizard and,
         # from Wave 2, the tree editor's import.
         "first_axis_dialog.js": 1,
+        # The assistant's proposals over any page (#1077), loaded on demand
+        # by ai_screen.js.
+        "proposals_dialog.js": 1,
     }
     # Built with createElement for the overlay and a template for the inside,
     # so the overlay is invisible to the parse and the className rule is what
@@ -371,7 +375,9 @@ def test_both_construction_styles_are_detected() -> None:
 
     total = sum(templated.values()) + sum(dom_built.values()) \
         + sum(mixed.values())
-    assert total == 16, f"the inventory no longer adds up to 16: {total}"
+    # 17 since #1031 (media_upload.js's caption dialog); 18 since #1077
+    # (proposals_dialog.js).
+    assert total == 18, f"the inventory no longer adds up to 18: {total}"
 
     marked = sum(
         (WEB_JS / name).read_text(encoding="utf-8").count(MARKER)

@@ -1,0 +1,77 @@
+/* The assistant's proposals in a dialog over any page (#1077 change 3).
+   Loaded on demand by ai_screen.js with assistant_proposals.css, which
+   styles the cards themselves. Theme tokens only. The overlay is
+   full-viewport and fixed, so tests/test_modal_dialog_markup.py derives it
+   as an overlay class and requires the marked surface inside it. */
+
+.proposals-dialog-backdrop {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: var(--z-modal-backdrop);
+    padding: var(--space-md);
+    box-sizing: border-box;
+}
+
+.proposals-dialog {
+    display: flex;
+    flex-direction: column;
+    width: min(920px, 100%);
+    max-height: 100%;
+    box-sizing: border-box;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    z-index: var(--z-modal);
+}
+
+.proposals-dialog-header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-md) var(--space-md) 0;
+}
+
+.proposals-dialog-title {
+    margin: 0 auto 0 0;
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-semibold);
+}
+
+.proposals-dialog-intro {
+    margin: var(--space-xs) 0 0;
+    padding: 0 var(--space-md);
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+}
+
+.proposals-dialog-all {
+    color: var(--color-primary-text);
+}
+
+.proposals-dialog-all:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+}
+
+/* The list scrolls, not the page behind: a block of up to 100 results is
+   one card and must stay inside the dialog (#831 Wave 4). */
+.proposals-dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-sm) var(--space-md) var(--space-md);
+}
+
+.proposals-dialog-empty {
+    margin: 0;
+    color: var(--text-secondary);
+}

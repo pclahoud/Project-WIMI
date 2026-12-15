@@ -189,7 +189,7 @@ def test_changes_made_during_load_are_refused_rather_than_reverted(
     assert animations_during is True, (
         "a real click toggled the 'Show animations' checkbox during load. "
         "populateForm() writes `el.checked` for every [data-field] element, "
-        "so the student watches the box they ticked tick itself back (#119)")
+        "so the student watches the box they checked uncheck itself (#119)")
     assert dirty_during is not True, (
         f"the page reported itself dirty from input it had not accepted "
         f"(isDirty={dirty_during!r})")

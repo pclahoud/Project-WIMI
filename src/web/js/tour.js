@@ -91,15 +91,49 @@
         return rect.width > 0 && rect.height > 0;
     }
 
-    /** The first rendered element carrying this anchor identifier, or null. */
-    function resolveAnchor(id) {
+    /**
+     * The button a control is collapsed behind, when it is (#1029).
+     *
+     * A container marked `data-tour-collapsed-into="<button id>"` is a menu
+     * whose items are not drawn while it is closed (the entry form's More
+     * menu in its compact header). A step anchored on one of those items
+     * points at the button instead, and keeps the item's name. Only a control
+     * hidden BY the collapse qualifies: one carrying `hidden` itself (the
+     * question bank button where no pane exists) is absent, not collapsed.
+     */
+    function collapsedInto(el) {
+        const holder = el.closest('[data-tour-collapsed-into]');
+        if (!holder) return null;
+        const blocker = el.closest('[hidden], .hidden');
+        if (blocker && blocker !== holder && holder.contains(blocker)) return null;
+        const button = document.getElementById(holder.getAttribute('data-tour-collapsed-into'));
+        return button && isRendered(button) ? button : null;
+    }
+
+    /**
+     * Where a step points now: `target` is what the ring goes round, `named`
+     * is the control the step is about. They differ only for a control
+     * collapsed into a menu. Null when neither renders.
+     */
+    function resolveStop(id) {
         if (typeof id !== 'string' || !IDENTIFIER.test(id)) return null;
+        let collapsed = null;
         for (const attr of ['data-tour-anchor', 'data-testid']) {
             for (const el of document.querySelectorAll(`[${attr}="${id}"]`)) {
-                if (isRendered(el)) return el;
+                if (isRendered(el)) return { target: el, named: el };
+                if (!collapsed) {
+                    const button = collapsedInto(el);
+                    if (button) collapsed = { target: button, named: el };
+                }
             }
         }
-        return null;
+        return collapsed;
+    }
+
+    /** The element the ring goes round for this anchor identifier, or null. */
+    function resolveAnchor(id) {
+        const stop = resolveStop(id);
+        return stop ? stop.target : null;
     }
 
     /**
@@ -195,7 +229,34 @@
         return big.height <= 3 * small.height && centre >= big.top && centre <= big.bottom;
     }
 
+    /**
+     * A page laid out in side-by-side columns reads one column at a time
+     * (#202). Session setup became a form on the left and previous sessions
+     * on the right, and row bands across the two hopped from a card's Logged
+     * count to + Add New and back. A container marked `data-tour-column`
+     * groups its steps: groups go in source order (a step in no column
+     * first), and screen order applies inside each. Opt-in, so every page
+     * without the attribute orders exactly as #682 set out; and on a narrow
+     * window, where the columns stack, column order and screen order agree.
+     */
+    function columnOf(entry) {
+        const column = entry.target.closest('[data-tour-column]');
+        if (!column) return -1;
+        return [...document.querySelectorAll('[data-tour-column]')].indexOf(column);
+    }
+
     function inScreenOrder(entries) {
+        const groups = new Map();
+        for (const entry of entries) {
+            const column = columnOf(entry);
+            if (!groups.has(column)) groups.set(column, []);
+            groups.get(column).push(entry);
+        }
+        return [...groups.keys()].sort((a, b) => a - b)
+            .flatMap(column => inRowOrder(groups.get(column)));
+    }
+
+    function inRowOrder(entries) {
         const byTop = [...entries].sort((a, b) =>
             a.box.top - b.box.top || a.box.left - b.box.left || a.order - b.order);
         const rows = [];
@@ -397,7 +458,8 @@
         });
         panel.replaceChildren();
 
-        const what = nameOf(target);
+        const named = queue[index].named || target;
+        const what = nameOf(named);
         const key = queue[index].key;
         if (!tipNumbers.has(key)) tipNumbers.set(key, tipNumbers.size + 1);
         panel.appendChild(make('p', { class: 'wimi-tour-count', 'data-testid': 'tour-count',
@@ -410,6 +472,12 @@
         if (slides.length > 1) {
             panel.appendChild(make('p', { class: 'wimi-tour-count', 'data-testid': 'tour-slide' },
                 `${slide + 1} of ${slides.length}`));
+        }
+        // A control collapsed into a menu (#1029): the ring is on the menu's
+        // button, so the tip says where the control is.
+        if (named !== target) {
+            panel.appendChild(make('p', { class: 'wimi-tour-where', 'data-testid': 'tour-where' },
+                `Find it under ${nameOf(target) || 'the menu'}.`));
         }
         panel.appendChild(make('p', { class: 'wimi-tour-text', id: 'wimi-tour-text',
             'data-testid': 'tour-text' }, step.text));
@@ -562,9 +630,10 @@
             const rest = [];
             for (const stop of stopsFor(page)) {
                 if (seen.has(stop.key)) continue;
-                const target = resolveAnchor(anchorFor(stop.step));
-                if (!target) continue;
-                const entry = { ...stop, target, box: target.getBoundingClientRect() };
+                const resolved = resolveStop(anchorFor(stop.step));
+                if (!resolved) continue;
+                const { target, named } = resolved;
+                const entry = { ...stop, target, named, box: target.getBoundingClientRect() };
                 if (stop.key === keep) kept = entry;
                 else rest.push(entry);
             }

@@ -3,10 +3,11 @@
 
 Both issues are one defect. ``__init__`` connects at ``user_db.py``'s
 ``super().__init__(db_path)`` and *then* runs the migration runner, claims
-m021's handover row, initialises the graph and writes planner statistics. A
-failure anywhere after the connect escapes the constructor with the
-connection live, and — because the exception escapes before the assignment
-completes — **the caller is never handed the object it would have to close**.
+m021's handover row and writes planner statistics (until #1007 Wave 0 it
+also initialised the graph). A failure anywhere after the connect escapes
+the constructor with the connection live, and — because the exception
+escapes before the assignment completes — **the caller is never handed
+the object it would have to close**.
 ``profile_archive.install_profile_as_new``'s rollback is written correctly
 against an object it cannot get: ``if verify_db is not None`` is False
 precisely when there is something to close.
@@ -282,21 +283,23 @@ def test_the_caller_still_sees_the_original_failure(
 
 # ==================== #281: the misleading AttributeError ====================
 
-def test_close_graph_tolerates_an_instance_that_never_reached_init_graph():
-    """``_close_graph`` is reached from ``__del__`` on a half-built object.
+def test_close_tolerates_a_userdatabase_that_never_reached_init():
+    """``close()`` is reached from ``__del__`` on a half-built object.
 
-    ``_init_graph`` is what assigns ``_graph_conn``, and it runs *after*
-    the migration runner, so the attribute is simply absent on this path.
-    No database is opened here: the point is that the attribute read must
-    not depend on ``__init__`` having completed, and ``object.__new__``
-    states that as narrowly as it can be stated.
+    This was the graph half of #281: ``UserDatabase.close()`` called
+    ``_close_graph()`` first, and ``_graph_conn`` was assigned only after
+    the migration runner, so the read raised ``AttributeError`` before
+    ``BaseDatabase.close()`` ran. The graph layer is gone (#1007 Wave 0)
+    and ``UserDatabase`` no longer overrides ``close()``, but the property
+    the test guarded is still the one that matters: closing an instance
+    that never ran ``__init__`` must not raise. No database is opened
+    here; ``object.__new__`` states that as narrowly as it can be stated.
     """
     orphan = object.__new__(UserDatabase)
 
-    orphan._close_graph()  # must not raise AttributeError
+    orphan.close()  # must not raise AttributeError
 
-    assert orphan._graph_conn is None
-    assert orphan._graph_db is None
+    assert orphan.conn is None
 
 
 def test_close_tolerates_an_instance_that_never_entered_base_init(tmp_path):
@@ -415,9 +418,11 @@ def test_a_failed_master_init_closes_its_connection(tmp_path, monkeypatch):
     # above: this test is where that was found. Written without the
     # binding it passed against the unfixed code, because dropping the
     # exception let `__del__` close the connection before the assertion
-    # ran. `MasterDatabase` has no `GraphMixin`, so nothing interrupted
-    # its `close()` -- which is why the same omission on the user-database
-    # test was still red there and the hole was invisible from that side.
+    # ran. `MasterDatabase` never had the graph mixin, so nothing
+    # interrupted its `close()` -- which is why the same omission on the
+    # user-database test was still red there (the graph close raised first;
+    # that mixin is gone since #1007 Wave 0) and the hole was invisible from
+    # that side.
     with pytest.raises(sqlite3.OperationalError) as excinfo:
         MasterDatabase(data_dir=tmp_path / "master", error_logger=None)
 

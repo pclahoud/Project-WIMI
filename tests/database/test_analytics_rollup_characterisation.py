@@ -158,10 +158,15 @@ def world(user_db):
         "migraine": migraine.id,
         "entry_ctx": entry(1, htn.id, cardio.id),
         "entry_null": entry(2, htn.id, None),
-        # get_subject_analytics only returns subjects that have their own
-        # direct entries -- an ancestor with none never appears in the
-        # rows at all. Give both systems one so the descendant rollup is
-        # observable on this surface.
+        # Each system gets one entry of its own, so the §5.4 assertions
+        # below compare an own entry plus what rolls up. That was once
+        # required: get_subject_analytics returned only subjects with direct
+        # entries. Since #973 (owner's option 1) it reads
+        # get_top_system_and_topic's walk instead -- untagged levels pass
+        # counts through, an untagged system ranks, and a branch counts each
+        # entry once -- so the own entries are kept for the arithmetic, not
+        # for visibility. test_an_untagged_system_ranks_with_its_branch
+        # below is the issue's reproduction.
         "entry_cardio": entry(3, cardio.id, None),
         "entry_preg": entry(4, pregnancy.id, None),
     }
@@ -279,17 +284,65 @@ def test_top_subjects_rolls_up_per_chosen_parent(user_db, world):
     )
 
 
-def test_only_subjects_with_direct_entries_appear(user_db, world):
-    """Ancestors without their own entries never appear in Top Subjects.
+def test_an_untagged_system_ranks_with_its_branch(user_db, world):
+    """A system with no entry of its own appears, with its branch (#973).
 
-    Not a defect, but load-bearing for reading this file: the rollup
-    totals exist only on rows that earned a place by having direct
-    entries. migraine has none, so it is absent.
+    This test used to be ``test_only_subjects_with_direct_entries_appear``
+    and asserted the opposite: only subjects with direct entries were
+    rows. The owner chose option 1 on #973, the Quick Analytics card's
+    calculation, so the issue's reproduction -- Sys2 with no entries, its
+    topics A with 2 and B with 1 -- now ranks Sys2 with 3.
+
+    A subject no primary entry reaches is still absent: Neuro and migraine
+    carry nothing, and an empty row would be a ranking of nothing.
     """
-    names = {r["subject_name"] for r in
-             user_db.get_subject_analytics(world["exam_id"], limit=50)}
-    assert "migraine" not in names
-    assert {"hypertension", "Cardio", "Pregnancy"} <= names
+    def node(name, parent=None):
+        return user_db.create_subject_node(
+            exam_context=EXAM, name=name,
+            level_type="Topic" if parent else "System",
+            parent_id=parent, sort_order=1,
+        ).id
+
+    sys2 = node("Sys2")
+    a = node("A", sys2)
+    b = node("B", sys2)
+    session = user_db.create_review_session(
+        exam_context_id=world["exam_id"], total_questions=3,
+        total_incorrect=3, session_name="973", date_encountered=date.today(),
+    )
+    for subject in (a, a, b):
+        user_db.create_question_entry(
+            review_session_id=session.id, user_answer="a", correct_answer="b",
+            primary_subject_ids=[subject],
+        )
+
+    rows = {r["subject_name"]: r for r in
+            user_db.get_subject_analytics(world["exam_id"], limit=50)}
+    assert "Sys2" in rows, f"Sys2 carries no tag and was not ranked: {sorted(rows)}"
+    assert (rows["Sys2"]["mistake_count"],
+            rows["Sys2"]["total_mistake_count"]) == (0, 3), rows["Sys2"]
+    assert rows["A"]["total_mistake_count"] == 2
+    assert rows["B"]["total_mistake_count"] == 1
+    assert "migraine" not in rows and "Neuro" not in rows
+    assert {"hypertension", "Cardio", "Pregnancy"} <= set(rows)
+
+
+# ------------------------------- surface: Top system / Top topic (#709)
+
+
+def test_top_system_honours_parent_context(user_db, world):
+    """The dashboard's Top system follows the same §5.4 rule (#709).
+
+    Cardio holds its own entry, the Cardio-scoped hypertension entry and
+    the NULL one: 3. Pregnancy holds its own and the NULL one: 2. Top
+    topic counts direct tags only, so hypertension's 2 beat either
+    system's single own entry.
+    """
+    tops = user_db.get_top_system_and_topic(world["exam_id"])
+    assert (tops["top_system"]["subject_name"],
+            tops["top_system"]["entry_count"]) == ("Cardio", 3)
+    assert (tops["top_topic"]["subject_name"],
+            tops["top_topic"]["entry_count"]) == ("hypertension", 2)
 
 
 # ------------------------------------------------- surface: weight quadrant

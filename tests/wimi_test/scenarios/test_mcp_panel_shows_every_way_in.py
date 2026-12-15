@@ -4,9 +4,12 @@ three copy-ready blocks that an MCP client of any vendor can use.
 The blocks are read back from the rendered page and parsed, so a block that
 is drawn but not valid JSON, or that names a route the bridge did not offer,
 fails here rather than on a student's clipboard. The stdio block's command
-must be this process's interpreter and end in --mcp-server, which is what the
+must be this process's interpreter running --mcp-server, which is what the
 bridge derives for a checkout; a frozen build derives the executable instead
-(not measured here, #760).
+(not measured here, #760). Since #984 Wave 0 the stdio server reads the
+folder its flags name, so a window on any folder but the default (as every
+test session is) adds --app-data-dir naming it; without that the block would
+serve a different WIMI's data.
 """
 from __future__ import annotations
 
@@ -70,7 +73,11 @@ def test_the_panel_shows_two_addresses_and_three_parseable_blocks(
         assert blocks["mcpConfigHttp"] == {"type": "http", "url": http_url}
         assert blocks["mcpConfigJson"] == {"type": "sse", "url": sse_url}
         stdio = blocks["mcpConfigStdio"]
-        assert stdio["args"][-1] == "--mcp-server"
+        assert "--mcp-server" in stdio["args"], stdio
+        assert "--app-data-dir" in stdio["args"], (
+            "a test session runs on its own folder, so the stdio block must "
+            "name it or it serves the default app_data/", stdio)
+        assert stdio["args"][stdio["args"].index("--app-data-dir") + 1], stdio
         assert stdio["command"].rstrip("3").endswith("python") or "python" in stdio["command"].lower(), stdio
         assert stdio["cwd"], "the stdio block names no working directory"
 

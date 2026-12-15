@@ -1008,3 +1008,35 @@
     gap: var(--space-sm);
     flex-wrap: wrap;
 }
+
+/* =========================================================================
+   The assistant's proposals link and its waiting count (#984 Wave 1).
+   The count is text in the link's own accessible name, not a dot: a
+   colour alone would say nothing to a screen reader.
+   ========================================================================= */
+
+.proposals-link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+
+/* A class's display beats the attribute, so `[hidden]` is restated (the
+   sync notice's reason above). The "to review" link (#1117 Wave 3) ships
+   hidden and is shown only when an assistant's entries are waiting. */
+.proposals-link[hidden] {
+    display: none;
+}
+
+.proposals-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    padding: 0 var(--space-xs);
+    border-radius: var(--radius-full);
+    background: var(--color-primary);
+    color: var(--text-inverse);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-bold);
+}

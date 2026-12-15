@@ -6,12 +6,15 @@
     <title>WIMI - Settings</title>
     <link rel="stylesheet" href="../css/styles.css">
     <link rel="stylesheet" href="../css/settings.css">
+    <link rel="stylesheet" href="../css/bank_format_offer.css">
     <link rel="stylesheet" href="../css/settings_anki.css">
     <link rel="stylesheet" href="../css/tour.css">
+    <link rel="stylesheet" href="../css/assistant_mark.css">
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/escape.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <!-- The page gate's voice (#127). Before settings.js, which calls
          PageGate.release() from markSettingsPageReady(). -->
@@ -135,6 +138,10 @@
                 <button class="settings-nav-item" data-panel="self_assessment" data-testid="settings-nav-self-assessment">
                     <span class="nav-icon">&#128203;</span>
                     <span class="nav-label">Self-assessment</span>
+                </button>
+                <button class="settings-nav-item" data-panel="assistant" data-testid="settings-nav-assistant" aria-label="WIMI, your assistant">
+                    <span class="nav-icon">&#128172;</span>
+                    <span class="nav-label">WIMI</span>
                 </button>
                 <button class="settings-nav-item" data-panel="about" data-testid="settings-nav-about">
                     <span class="nav-icon">&#8505;</span>
@@ -307,7 +314,7 @@
                             <input type="checkbox" id="manual_break_control" data-field="manual_break_control">
                             <span>Only take breaks when I ask</span>
                         </label>
-                        <p class="field-description">When ticked, WIMI does not offer a break at the end of a round. Either way, <strong>Take a break</strong> beside the timer starts one whenever you like, and stops the round's clock until it ends.</p>
+                        <p class="field-description">When checked, WIMI does not offer a break at the end of a round. Either way, <strong>Take a break</strong> beside the timer starts one whenever you like, and stops the round's clock until it ends.</p>
                     </div>
 
                     <hr class="settings-divider">
@@ -395,40 +402,6 @@
                         <p class="field-description">The activity heatmap and the weekly goal, for every exam.</p>
                     </div>
 
-                    <!-- #133. The score no longer discounts itself for
-                         weights it cannot vouch for; the student decides
-                         whether the remaining uncertainty is drawn. Off by
-                         default: the rating bands (Excellent / Good / ...)
-                         assume a single number.
-
-                         #146, 2026-10-05: HIDDEN, because the score it
-                         decorates is hidden. This control's only effect is
-                         to choose whether the efficiency score is drawn as
-                         one number or as a range, and there is no score on
-                         the page to draw -- so offering it would be a
-                         setting that changes nothing a student can see
-                         (#289's "the page states what it does not know",
-                         and #174's rule against directing a press that
-                         cannot work).
-
-                         `hidden` rather than deleted, and the input stays
-                         in the DOM on purpose: settings.js binds it by
-                         `data-field`, so the preference still loads and
-                         saves, and a value a student set before this is
-                         neither lost nor silently rewritten. Removing the
-                         attribute is the whole of re-enabling it, in the
-                         same change that flips
-                         EFFICIENCY_SCORE_ENABLED in weight_analysis.js. -->
-                    <div class="form-group" hidden data-disabled-by="146">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="efficiency_show_confidence_band"
-                                   data-testid="settings-analytics-efficiency-band"
-                                   data-field="efficiency_show_confidence_band">
-                            <span>Show the efficiency score as a range</span>
-                        </label>
-                        <p class="field-description">Your subject weights come from two places: some are copied from the official exam blueprint, and others you typed in or WIMI worked out from the ones around them. The efficiency score can't tell the difference &mdash; it treats every weight as if it were published. Turn this on and the score is shown as a range instead of a single number, widened by how much of your exam's weight was never taken from a blueprint. The score itself doesn't change; only how much precision it claims.</p>
-                    </div>
-
                     <hr class="settings-divider">
                     <h3 class="subsection-title">Per-Exam Analytics Configuration</h3>
                     <p class="field-description" style="margin-bottom: 16px;">Configure which charts are visible and set default dimension filtering for each exam.</p>
@@ -458,7 +431,7 @@
 
                         <div class="form-group">
                             <label>Chart Visibility</label>
-                            <p class="field-description">Toggle which charts appear on the analytics dashboard for this exam. A chart switched off by the settings above stays off whatever is ticked here.</p>
+                            <p class="field-description">Toggle which charts appear on the analytics dashboard for this exam. A chart switched off by the settings above stays off whatever is checked here.</p>
                             <div class="chart-toggle-list" id="chartToggleList">
                                 <!-- Generated dynamically -->
                             </div>
@@ -508,14 +481,14 @@
                 <div class="settings-panel" data-panel="question_banks" data-testid="settings-panel-question-banks">
                     <h2 class="panel-title" data-tour-anchor="settings-question-banks">Question Banks</h2>
                     <p class="field-description">
-                        Shortcuts appear in the browser pane. Add a web address to get a button.
+                        Shortcuts appear in the browser pane. Add a web address to get a button. While you log a session, the pane shows the banks on that session's exam.
                     </p>
 
                     <div id="questionBankList" class="qbank-list" data-testid="settings-qbank-list"></div>
 
                     <div class="form-group">
                         <label for="pane_open_mode">When the pane opens</label>
-                        <p class="field-description">Where the browser pane starts each time you open it.</p>
+                        <p class="field-description">Where the browser pane starts when you are not logging a session. During a session it opens that session's question bank.</p>
                         <select id="pane_open_mode" data-field="pane_open_mode"
                                 data-testid="settings-pane-open-mode">
                             <option value="last">Where I left off</option>
@@ -629,10 +602,10 @@
                     <h3 class="subsection-title">Speech model</h3>
 
                     <p class="field-description">
-                        The model does the recognising, and it is downloaded once rather
-                        than shipped with WIMI. A bigger one recognises more technical
+                        The model does the recognizing, and it is downloaded once rather
+                        than shipped with WIMI. A bigger one recognizes more technical
                         terms and takes longer to run. Measured on this project's own
-                        corpus: <code>small.en-q5_1</code> recognised 84% of the terms
+                        corpus: <code>small.en-q5_1</code> recognized 84% of the terms
                         at about half of real time, <code>small.en</code> 85% for two and
                         a half times the download, and <code>base.en</code> 75% for a
                         third of the size. Like the microphone, the choice stays on this
@@ -697,10 +670,10 @@
                             <input type="checkbox" id="stt_priming_enabled"
                                    data-field="stt_priming_enabled"
                                    data-testid="settings-stt-priming">
-                            <span>Prime the recogniser with my own subject names</span>
+                            <span>Prime the recognizer with my own subject names</span>
                         </label>
                         <p class="field-description">
-                            Before each recording WIMI gives the recogniser a short piece
+                            Before each recording WIMI gives the recognizer a short piece
                             of prose built from the subjects on the entry you are writing,
                             so it knows to expect those words. It is the difference between
                             hearing a drug or an eponym correctly and getting something that
@@ -711,129 +684,27 @@
                 </div>
 
                 <!-- ============================================================
-                     Related Topics: relation proposals (#60, decided on #380).
-                     The confidence cutoff is a stated preference and travels
-                     with the profile (m028). The slider's min/max/step are
-                     asserted against runtime.THRESHOLD_* by a test, so the
-                     control cannot offer a value the extraction refuses.
-                     The feature's availability line (#5183) belongs in this
-                     panel too, above the dial; it arrives with the bridge.
+                     Related Topics (#60). Since #1007 Wave 3 (2026-11-15) this
+                     panel only says where Find related topics gets its answers.
+                     The local model's status line, download, progress and
+                     discard controls, and the confidence dial
+                     (relation_confidence_threshold, m028) went with the model:
+                     the assistant reads no threshold. The m028 column stays and
+                     is read by nothing. No control here carries data-field, so
+                     the page's flat save posts nothing for this panel.
                      ============================================================ -->
                 <div class="settings-panel" data-panel="related_topics">
                     <h2 class="panel-title">Related Topics</h2>
-                    <p class="field-description">
-                        WIMI can read the explanation you write on an entry and suggest
-                        relations between your subjects, such as one condition causing
-                        another. Nothing is added until you confirm it.
+                    <p class="field-description" data-testid="settings-relations-about">
+                        <strong>Find related topics</strong>, on an entry, asks WIMI, your
+                        assistant (Settings &rarr; WIMI), to read the explanation you
+                        wrote and suggest relations between your subjects, such as one
+                        condition causing another. Nothing is added until you confirm it.
                     </p>
-
-                    <!-- ONE line, not three (#5183, owner's decision).
-                         Speech to Text gets three rows because its engine, its
-                         model and the microphone fail independently with three
-                         different fixes. Relation extraction is one state
-                         machine of five states, and the decision is explicit:
-                         "Silence in the entry form in every one of these
-                         states; one line in Settings". So one row, and the
-                         line says which state and what the next step is.
-
-                         The dot is aria-hidden because the text states the
-                         state in words -- the colour is never the only carrier.
-                         The dial below stays visible and enabled in EVERY
-                         state, including the ones where nothing can run: the
-                         cutoff is a stated preference that travels in a .wimi
-                         (m028), so a student on the build without the runtime
-                         is setting it for the machine that has it. -->
-                    <div class="form-group">
-                        <label>Status</label>
-                        <div class="feature-status" data-testid="settings-relations-status">
-                            <div class="feature-status-row">
-                                <span class="feature-status-dot unknown" id="relationsStatusDot"
-                                      aria-hidden="true"></span>
-                                <div class="feature-status-body">
-                                    <div class="feature-status-title">Relation suggestions</div>
-                                    <!-- role="status" (#401): the line changes when
-                                         a download finishes, fails or is
-                                         cancelled -- the transitions a student
-                                         needs to hear -- and on the first
-                                         resolve from "Checking". Polite, and
-                                         never display:none, so it is in the
-                                         tree before its text changes. -->
-                                    <div class="feature-status-text" id="relationsStatusText"
-                                         role="status"
-                                         data-testid="settings-relations-status-text">Checking&hellip;</div>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="feature-actions">
-                            <!-- Hidden rather than disabled. A button that
-                                 cannot work must not be offered at all (#174),
-                                 and in four of the five states a download is
-                                 either pointless or not the fix. -->
-                            <button class="btn-save" id="relationsDownloadBtn"
-                                    data-testid="settings-relations-download"
-                                    style="display: none;">Download the model</button>
-                            <button class="btn-cancel" id="relationsCancelDownloadBtn"
-                                    data-testid="settings-relations-cancel-download"
-                                    style="display: none;">Cancel</button>
-                            <!-- Only when partial files exist and nothing is
-                                 running. A cancel KEEPS what it fetched, so
-                                 the next press resumes; this is the explicit
-                                 way to throw that away, for a transfer that
-                                 stalled on a bad link. -->
-                            <button class="btn-cancel" id="relationsDiscardBtn"
-                                    data-testid="settings-relations-discard"
-                                    style="display: none;">Start the download again</button>
-                        </div>
-                        <!-- The progress is a real progressbar (#401): the bar
-                             was a div whose width only a sighted user could
-                             read. settings.js writes aria-valuenow and an
-                             aria-valuetext in megabytes where it sets the
-                             width. The text line beside it is deliberately NOT
-                             a live region: it changes every 400 ms poll, and
-                             over 845 MB that would talk continuously. -->
-                        <div class="feature-progress" id="relationsDownloadProgress"
-                             data-testid="settings-relations-progress" style="display: none;">
-                            <div class="feature-progress-track" id="relationsDownloadTrack"
-                                 role="progressbar" aria-label="Model download"
-                                 aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                                <div class="feature-progress-bar" id="relationsDownloadBar"></div>
-                            </div>
-                            <div class="feature-progress-text" id="relationsDownloadText"
-                                 data-testid="settings-relations-progress-text"></div>
-                        </div>
-                        <!-- role="alert", and therefore NEVER display:none
-                             (#401). A live region has to be in the tree before
-                             its text changes or the change is not announced,
-                             so this stays rendered and empty -- an empty <p>
-                             adds no height here, measured -- and settings.js
-                             only ever writes its text. -->
-                        <p class="field-description feature-problem" id="relationsDownloadError"
-                           role="alert"
-                           data-testid="settings-relations-error"></p>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="relation_confidence_threshold">How sure WIMI must be before suggesting a relation</label>
-                        <div class="range-group">
-                            <input type="range" id="relation_confidence_threshold"
-                                   data-field="relation_confidence_threshold"
-                                   data-display="percent"
-                                   data-testid="settings-relation-threshold"
-                                   min="0.10" max="0.95" step="0.05" value="0.8"
-                                   aria-describedby="relationThresholdHelp">
-                            <div class="range-labels" aria-hidden="true">
-                                <span>More suggestions</span>
-                                <span class="range-value" data-testid="settings-relation-threshold-value">80%</span>
-                                <span>Fewer, surer suggestions</span>
-                            </div>
-                        </div>
-                        <p class="field-description" id="relationThresholdHelp">
-                            Lower shows more suggestions, including more that are wrong; higher
-                            shows fewer that are more often right. 80% is the default. Every
-                            suggestion waits for you to confirm it, so a lower setting costs
-                            your time, never your data.
-                        </p>
-                    </div>
+                    <p class="field-description" data-testid="settings-relations-setup">
+                        Until WIMI has a model, the entry form does not show the
+                        button at all.
+                    </p>
                 </div>
 
                 <!-- ============================================================
@@ -862,7 +733,7 @@
                             <input type="checkbox" id="show_weekend_in_calendar" data-field="show_weekend_in_calendar" checked>
                             <span>Show Saturday and Sunday</span>
                         </label>
-                        <p class="field-description">Untick to hide the weekend columns in both views.</p>
+                        <p class="field-description">Uncheck to hide the weekend columns in both views.</p>
                     </div>
 
                     <!-- Session templates (decision 10). No data-field: templates are rows,
@@ -870,7 +741,7 @@
                          (settings_calendar.js), like the self-assessment panel. -->
                     <div class="form-group" id="calendar-templates">
                         <h3 class="about-subhead">Session templates</h3>
-                        <p class="field-description">A template is a set of plan settings (exam, bank, time, duration, questions) you can start a new plan from. Make one from the calendar's <strong>Plan a session</strong> dialog by ticking <em>save as a template</em>. Archiving one here hides it from the picker; plans already made from it are untouched.</p>
+                        <p class="field-description">A template is a set of plan settings (exam, bank, time, duration, questions) you can start a new plan from. Make one from the calendar's <strong>Plan a session</strong> dialog by checking <em>save as a template</em>. Archiving one here hides it from the picker; plans already made from it are untouched.</p>
                         <p id="calendar-templates-empty" class="field-description" hidden>You have no templates yet.</p>
                         <p id="calendar-templates-error" class="assessment-settings-message is-error" hidden></p>
                         <ul class="calendar-templates-list" id="calendar-templates-list" data-testid="settings-calendar-templates"></ul>
@@ -908,6 +779,7 @@
                             <button type="button" class="btn btn-secondary btn-sm" id="anki-test-connection" data-testid="settings-anki-test">Test connection</button>
                         </div>
                         <p id="anki-connection-status" class="anki-settings-message" role="status" data-testid="settings-anki-connection-status"></p>
+                        <p class="field-description" id="anki-minimum-version" data-testid="settings-anki-minimum-version">Everything here works with any AnkiConnect. The assistant rescheduling your cards when it changes a deck's options needs AnkiConnect 26.10.11 or newer, and Test connection says whether yours can. To update it, in Anki choose Tools, Add-ons, select AnkiConnect, press Check for Updates, then restart Anki.</p>
                     </div>
 
                     <h3 class="anki-subhead">Refreshing and display</h3>
@@ -916,7 +788,7 @@
                             <input type="checkbox" id="anki-auto-refresh" data-testid="settings-anki-auto-refresh">
                             <span>Refresh an entry's cards when they are older than the time below</span>
                         </label>
-                        <p class="field-description">When this is off, cards are fetched only when you ask, from the entry or with Sync below.</p>
+                        <p class="field-description">When this is off, WIMI still fetches an entry's cards the first time you open it. After that it fetches again only when you ask, with Refresh from Anki on the entry or Fetch this exam's cards now below.</p>
                         <div class="anki-inline-row">
                             <label for="anki-refresh-minutes" class="anki-inline-label">Minutes</label>
                             <input type="number" id="anki-refresh-minutes" min="1" max="1440" step="1" value="60" data-testid="settings-anki-refresh-minutes">
@@ -1120,7 +992,9 @@
                         on this computer can read your WIMI data. Any assistant or tool that
                         speaks MCP can connect: a desktop chat app, a code editor, or a
                         front end for a model running on this computer, so nothing has to
-                        leave the machine. WIMI favours no provider; the server is read-only.
+                        leave the machine. WIMI favors no provider. An assistant can read
+                        your data. It can change things only once you turn on the switch
+                        below, which is off by default.
                     </p>
 
                     <div class="form-group">
@@ -1129,6 +1003,33 @@
                             <span>Enable MCP Server</span>
                         </label>
                         <p class="field-description">Start a server on this computer only (127.0.0.1) when enabled.</p>
+                    </div>
+
+                    <!-- #984 Wave 1, decision 9: write access has its own switch,
+                         off by default, beside the server's. Device-local (#126):
+                         it governs processes on this computer. Decision 13: the
+                         panel says there is a write switch and that it is off by
+                         default; since Wave 3 shipped the first operations it no
+                         longer says the server is read-only. #1117 Wave 2: with WIMI
+                         open a change is made at once and marked, and a removal asks
+                         first; the column is still mcp_write_enabled. -->
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" data-field="mcp_write_enabled" id="mcp_write_enabled" data-testid="settings-mcp-write-enabled" aria-describedby="mcp_write_enabled_help">
+                            <span>Let assistants make changes</span>
+                        </label>
+                        <p class="field-description" id="mcp_write_enabled_help">
+                            Lets an assistant connected to this server change your entries,
+                            notes, subjects, weights, plans on the calendar, weekly goal,
+                            review sessions, exams, question banks, settings and error types.
+                            While WIMI is open each change is made at once and marked as
+                            entered by the AI assistant, and you can undo it. Removing or
+                            archiving something asks you first. A change made while WIMI is
+                            closed waits for you on the Assistant changes page. Applies to
+                            this computer only, and is off unless you turn it on.
+                            It does not cover your Anki cards: changing Anki has its own
+                            switch, "Let WIMI change your Anki cards", in Settings, WIMI.
+                        </p>
                     </div>
 
                     <div class="form-group">
@@ -1309,6 +1210,211 @@
                     </div>
                 </div>
 
+                <!-- ============================================================
+                     Assistant (#984 Wave 6)
+                     Kept apart from the MCP Server panel, which names no product
+                     (tests/test_mcp_panel_is_client_agnostic.py); this one has to.
+                     No control here carries data-field, on purpose: the key is no
+                     setting at all (it goes to this computer's credential store and
+                     is never read back to the page), and the provider, model and
+                     address are validated together. They save through their own
+                     buttons and settings_assistant.js, the Self-assessment and
+                     Calendar panels' precedent.
+                     ============================================================ -->
+                <div class="settings-panel" data-panel="assistant" data-testid="settings-panel-assistant" id="assistant-settings">
+                    <h2 class="panel-title">WIMI, your assistant</h2>
+                    <p class="field-description">WIMI, the assistant in the panel beside the app (View, then WIMI, or Ctrl+Shift+A), answers questions about your study record and, with "Let assistants make changes" on, makes changes for you: each is marked as entered by the AI assistant and can be undone, and a removal asks you first.</p>
+                    <p id="assistant-settings-error" class="assistant-settings-message is-error" role="alert" hidden></p>
+
+                    <!-- #1193 Wave 2: the student's own Claude or ChatGPT plan comes
+                         first, the API-key providers and the model on this computer
+                         under Advanced options (owner, Q2). Drawn from nodes by
+                         settings_assistant_plan.js from getAssistantEngines; it
+                         saves through its own slots, like the rest of this
+                         panel. No reply holds a token. -->
+                    <section class="assistant-plan" id="assistant-plan" data-testid="assistant-plan" aria-labelledby="assistant-plan-title">
+                        <h3 id="assistant-plan-title" class="assistant-plan-title">Your Claude or ChatGPT plan</h3>
+                        <p class="field-description">WIMI can answer on the Claude or ChatGPT plan you already have, through Anthropic's Claude Code or OpenAI's Codex, with no key. The program is set up once for this computer; how this profile signs in is chosen here, per profile.</p>
+                        <p id="assistant-plan-message" class="assistant-settings-message" data-testid="assistant-plan-message" role="status" hidden></p>
+                        <div id="assistant-plan-engines" class="assistant-plan-engines" data-testid="assistant-plan-engines"></div>
+                    </section>
+
+                    <details class="assistant-advanced" id="assistant-advanced" data-testid="assistant-advanced">
+                    <summary class="assistant-advanced-summary">Advanced options: a provider with your key, or a model on this computer</summary>
+
+                    <div class="form-group">
+                        <label for="assistant_provider">Model</label>
+                        <p class="field-description">Saved for this computer only. On another computer you choose again.</p>
+                        <select id="assistant_provider" data-testid="assistant-provider">
+                            <option value="">Not set up</option>
+                            <option value="anthropic">Anthropic (hosted, with your key)</option>
+                            <option value="openai">An OpenAI-compatible service (hosted, with your key)</option>
+                            <option value="local">A model on this computer</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group" id="assistant-model-group">
+                        <label for="assistant_model">Model name</label>
+                        <p class="field-description">As your provider or your model server names it.</p>
+                        <input type="text" id="assistant_model" data-testid="assistant-model-name" autocomplete="off" spellcheck="false">
+                    </div>
+
+                    <div class="form-group" id="assistant-endpoint-group" hidden>
+                        <label for="assistant_endpoint">Address</label>
+                        <p class="field-description" id="assistant-endpoint-hint">The address of an OpenAI-compatible server, ending in /v1.</p>
+                        <input type="url" id="assistant_endpoint" data-testid="assistant-endpoint" autocomplete="off" spellcheck="false">
+                    </div>
+
+                    <div class="form-group" id="assistant-reasoning-group" hidden>
+                        <label for="assistant_reasoning">Reasoning</label>
+                        <p class="field-description" id="assistant-reasoning-hint">How long a reasoning model may think before it answers. Less is faster. For Find related topics on a model that thinks for minutes, Medium answers far sooner without losing accuracy; Off is faster but often links the wrong subject. Model's default sends nothing, for a model that takes no reasoning setting.</p>
+                        <select id="assistant_reasoning" data-testid="assistant-reasoning" aria-describedby="assistant-reasoning-hint">
+                            <option value="">Model's default</option>
+                            <option value="none">Off</option>
+                            <option value="low">Low</option>
+                            <option value="medium">Medium</option>
+                            <option value="high">High</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <button type="button" class="btn btn-secondary btn-sm" id="assistant-save" data-testid="assistant-save">Save model settings</button>
+                        <p id="assistant-save-message" class="assistant-settings-message" role="status" hidden></p>
+                    </div>
+
+                    <div class="form-group" id="assistant-key-group" hidden>
+                        <label for="assistant_key">Key</label>
+                        <p class="field-description assistant-disclosure" id="assistant-disclosure" data-testid="assistant-disclosure">With a hosted provider, your messages and whatever WIMI looks up to answer them (entries, notes, subjects, plans, settings) are sent to that provider under your account. A local model sends nothing off this computer. Your key is kept in this computer's credential store and is not included when you export a profile.</p>
+                        <p id="assistant-key-status" class="field-description" data-testid="assistant-key-status" role="status"></p>
+                        <p id="assistant-no-store" class="assistant-settings-message is-error" data-testid="assistant-no-store" hidden></p>
+                        <input type="password" id="assistant_key" data-testid="assistant-key" autocomplete="off" spellcheck="false" aria-describedby="assistant-disclosure assistant-key-status">
+                        <button type="button" class="btn btn-secondary btn-sm" id="assistant-key-save" data-testid="assistant-key-save">Save key</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="assistant-key-remove" data-testid="assistant-key-remove" hidden>Remove key</button>
+                        <p id="assistant-key-message" class="assistant-settings-message" role="status" hidden></p>
+                    </div>
+                    </details>
+
+                    <!-- #1078, owner 2026-11-21: reading the question bank page is
+                         behind its own switch, off until the student turns it on.
+                         #1106 (owner 2026-11-23): the same switch covers reading
+                         the page's code.
+                         Saved as it changes (setBankPageReadEnabled), not by the
+                         page's flat save, like the rest of this panel. -->
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="assistant_bank_read" data-testid="assistant-bank-read" aria-describedby="assistant-bank-read-help">
+                            <span>Let WIMI read the question bank page</span>
+                        </label>
+                        <p class="field-description" id="assistant-bank-read-help">When WIMI decides it needs to, it reads the text of the page open in the question bank pane, or its code (the page's HTML with its scripts, password fields and token-like hidden fields blanked), and the conversation shows each read. What it reads goes to the model you chose, and a question bank's terms of use may forbid copying its content. Applies to this computer only, and is off unless you turn it on.</p>
+                        <p id="assistant-bank-read-message" class="assistant-settings-message" role="status" hidden></p>
+                    </div>
+
+                    <!-- #1079, owner 2026-11-21: controlling the question bank pane is
+                         behind its own switch, off until the student turns it on, and
+                         the same switch sits beside Send in WIMI's panel. Saved
+                         as it changes (setBrowserControlEnabled), like the rest of
+                         this panel. -->
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="assistant_browser_control" data-testid="assistant-browser-control" aria-describedby="assistant-browser-control-help">
+                            <span>Let WIMI control the question bank page</span>
+                        </label>
+                        <p class="field-description" id="assistant-browser-control-help">When it decides to, WIMI opens addresses, scrolls, clicks, types and presses keys in the question bank pane, and the conversation shows each action. Before a click whose label looks irreversible, such as Submit, End block or Reset, it asks you in the panel; Stop halts it. A question bank's terms of use may forbid automated use and can put your account at risk, and with a hosted model the pages it visits go to that provider. Reading a page's text is the switch above. Applies to this computer only, and is off unless you turn it on. The same switch is beside Send in WIMI's panel.</p>
+                        <p id="assistant-browser-control-message" class="assistant-settings-message" role="status" hidden></p>
+                    </div>
+
+                    <!-- #1203 Wave 2, owner's Q8 ("Option A and C", confirmed as "No
+                         existing switch"): the assistant's Anki has two switches of
+                         its own, read and change, off until the student turns them on,
+                         on this computer only (device_settings, m062). Neither the Anki
+                         panel's switch nor "Let assistants make changes" covers them.
+                         The change switch is disabled while reading is off, because a
+                         change starts with a read. Saved as they change
+                         (setAssistantAnkiReadEnabled / setAssistantAnkiChangeEnabled),
+                         like the rest of this panel, not by the flat save. -->
+                    <div class="form-group" id="assistant-anki-read-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="assistant_anki_read" data-testid="assistant-anki-read" aria-describedby="assistant-anki-read-help">
+                            <span>Let WIMI read your Anki cards</span>
+                        </label>
+                        <p class="field-description" id="assistant-anki-read-help">When it decides to, WIMI reads your Anki collection through AnkiConnect: your decks, notes, cards, tags, deck options, note types, review history and media. Anki must be open. The conversation shows each read, and for an app outside WIMI the bar along the top of the question bank pane does. Card text it reads goes to the model you chose. This switch does not need the Anki panel on an entry to be turned on. Applies to this computer only, and is off unless you turn it on.</p>
+                        <p id="assistant-anki-read-message" class="assistant-settings-message" role="status" hidden></p>
+                    </div>
+
+                    <div class="form-group" id="assistant-anki-change-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="assistant_anki_change" data-testid="assistant-anki-change" aria-describedby="assistant-anki-change-help">
+                            <span>Let WIMI change your Anki cards</span>
+                        </label>
+                        <p class="field-description" id="assistant-anki-change-help">Lets WIMI change your Anki collection. Each change is recorded on the Assistant changes page, and you can undo it there when it can be undone; a change that cannot be undone from WIMI asks you first. WIMI never syncs Anki. Needs "Let WIMI read your Anki cards" on. "Let assistants make changes", in MCP Server, does not cover Anki, and this switch does not cover changes in WIMI. Applies to this computer only, and is off unless you turn it on.</p>
+                        <p id="assistant-anki-change-message" class="assistant-settings-message" role="status" hidden></p>
+                    </div>
+
+                    <!-- #1153 Wave 4, owner 2026-12-01: "ask each time, with a trust
+                         this directory". The folders trusted from an ask, on this
+                         computer only (device_settings, m061), each with Remove. Not
+                         part of the flat save, and no Add: trust is given when WIMI asks,
+                         through the ask itself (settings_assistant.js). -->
+                    <div class="form-group" id="assistant-image-folders-group">
+                        <h3 class="subsection-title">Folders WIMI reads images from without asking</h3>
+                        <p class="field-description" id="assistant-image-folders-help">When an assistant asks to add an image file from this computer to an entry, WIMI asks you first, and you can choose Allow, and trust this folder. Files in a folder listed here are then read without asking; each is still marked as entered by the AI assistant and can be undone. Remove a folder and WIMI asks again. Applies to this computer only.</p>
+                        <ul id="assistant-image-folders" class="assistant-image-folders" data-testid="assistant-image-folders" aria-describedby="assistant-image-folders-help"></ul>
+                        <p id="assistant-image-folders-message" class="assistant-settings-message" role="status" hidden></p>
+                    </div>
+
+                    <!-- #1095, owner 2026-11-22: one limit for every step in a turn,
+                         5 to 500, 50 by default. In the profile (m055), so it travels.
+                         Not part of the page's flat save, like the rest of this panel:
+                         it saves as it changes through setAssistantStepLimit, and an out-of-range
+                         number is refused with a sentence rather than clamped. The
+                         panel's step-limit dialog links here
+                         (settings.html?focus=assistant_step_limit#assistant). -->
+                    <div class="form-group" id="assistant-step-limit-group">
+                        <label for="assistant_step_limit">Steps WIMI may take before it stops and asks you</label>
+                        <p class="field-description" id="assistant-step-limit-help">A step is one answer from the model, which may read a page, click or type in the question bank, or look something up in WIMI. When WIMI has taken this many steps on one message it stops and asks whether to continue, and Continue lets it take up to this many more. From 5 to 500; 50 unless you change it. A change applies from your next message.</p>
+                        <input type="number" id="assistant_step_limit" data-testid="assistant-step-limit"
+                               min="5" max="500" step="1" inputmode="numeric"
+                               aria-describedby="assistant-step-limit-help assistant-step-limit-message">
+                        <p id="assistant-step-limit-message" class="assistant-settings-message" role="status" hidden></p>
+                    </div>
+
+                    <!-- #1095 scope addition, owner 2026-11-22: "Stop at N (whatever
+                         number user wants) or have no stop at all". The repetition
+                         guard's stop (app/assistant/guard.py), in the profile (m055).
+                         2 or more, no upper limit; the checkbox saves 0, never. Saves
+                         as it changes through setAssistantRepeatStop, not the flat save. -->
+                    <div class="form-group" id="assistant-repeat-stop-group">
+                        <label for="assistant_repeat_stop">End the turn when the same step repeats this many times</label>
+                        <p class="field-description" id="assistant-repeat-stop-help">The same step is the same action asked again with the same result, such as the same search finding the same thing, or the same thing not found on the page however it is asked for. Reading the page after a click does not count, and nor does a click that moves the page on. A few repeats before the end, WIMI tells the model to try something else. From 2 up; 5 unless you change it. With Never stop for repeated steps, WIMI still tells the model at the third repeat, and only your step limit ends the turn.</p>
+                        <input type="number" id="assistant_repeat_stop" data-testid="assistant-repeat-stop"
+                               min="2" step="1" inputmode="numeric"
+                               aria-describedby="assistant-repeat-stop-help assistant-repeat-stop-message">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="assistant_repeat_never" data-testid="assistant-repeat-never"
+                                   aria-describedby="assistant-repeat-stop-help">
+                            <span>Never stop for repeated steps</span>
+                        </label>
+                        <p id="assistant-repeat-stop-message" class="assistant-settings-message" role="status" hidden></p>
+                    </div>
+
+                    <!-- #1089, owner 2026-11-21: the assistant's memories, per question
+                         bank, per exam and in general, kept in the profile. The
+                         assistant saves them on its own (asking first after it has
+                         read or used the bank page); the student adds, edits and
+                         deletes them here, through their own slots
+                         (settings_assistant_memory.js). -->
+                    <div class="form-group" id="assistant-memories-group">
+                        <h3 class="subsection-title">What the assistant remembers</h3>
+                        <p class="field-description" id="assistant-memories-help">As it works, the assistant saves short notes for itself, such as how a question bank's results page reads or how you like answers, so it need not work them out again. Each is kept for one question bank, one exam or in general, and the conversation shows each one it saves. They are part of this profile, so they travel when you export it. A note never holds a key or password. Add your own with Add a memory, or edit or delete any of them here. A note the assistant wants to save after it has read or used the question bank page waits for your Allow in the panel.</p>
+                        <div id="assistant-memories" data-testid="assistant-memories" aria-describedby="assistant-memories-help"></div>
+                    </div>
+
+                    <div class="form-group">
+                        <p class="field-description" id="assistant-writes" data-testid="assistant-writes"></p>
+                        <button type="button" class="btn btn-primary btn-sm" id="assistant-open" data-testid="assistant-open">Open WIMI</button>
+                    </div>
+                </div>
+
                 <div class="settings-panel" data-panel="about" data-testid="settings-panel-about">
                     <h2 class="panel-title">About</h2>
 
@@ -1349,7 +1455,7 @@
                             without renaming it there goes red rather than silent.
                         -->
                         <p class="field-description">
-                            Licence texts conveyed with this build, in the folder
+                            License texts conveyed with this build, in the folder
                             containing the application:
                         </p>
                         <ul class="field-description" data-testid="about-licence-files">
@@ -1358,6 +1464,12 @@
                                 Qt&nbsp;6 and QtWebEngine. LGPL-3.0 incorporates the terms
                                 of GPL-3.0 and adds permissions to them, so both texts are
                                 needed to read either.</li>
+                            <li><code>licenses/Windows-Terminal-MIT.txt</code> &mdash; MIT,
+                                Microsoft&rsquo;s <code>conpty.dll</code> and
+                                <code>OpenConsole.exe</code> (Windows builds only)</li>
+                            <li><code>licenses/winpty-MIT.txt</code> &mdash; MIT, winpty&rsquo;s
+                                <code>winpty.dll</code> and <code>winpty-agent.exe</code>
+                                (Windows builds only)</li>
                         </ul>
                         <p class="field-description">
                             Source code: https://github.com/pclahoud/Project-WIMI
@@ -1375,39 +1487,82 @@
                         <p class="field-description">
                             WIMI is distributed with the components below. Each is
                             the property of its own copyright holders and is used
-                            under the licence shown. Several of these licences
+                            under the license shown. Several of these licenses
                             require that this notice accompany the software.
                         </p>
 
                         <h4 class="about-subhead">Application framework and Python libraries</h4>
                         <table class="about-notices-table" data-testid="about-notices-python">
                             <thead>
-                                <tr><th>Component</th><th>Version</th><th>Licence</th></tr>
+                                <tr><th>Component</th><th>Version</th><th>License</th></tr>
                             </thead>
                             <tbody>
-                                <tr><td>PyQt6 &mdash; Riverbank Computing</td><td>6.9.1</td><td>GPL v3</td></tr>
-                                <tr><td>PyQt6-WebEngine &mdash; Riverbank Computing</td><td>6.9.0</td><td>GPL v3</td></tr>
-                                <tr><td>PyQt6-sip &mdash; Riverbank Computing</td><td>13.12.0</td><td>BSD 2-Clause</td></tr>
-                                <tr><td>Qt 6 &mdash; The Qt Company and contributors</td><td>6.9.2</td><td>LGPL v3</td></tr>
-                                <tr><td>Qt WebEngine (includes Chromium)</td><td>6.9.2</td><td>LGPL v3</td></tr>
+                                <tr><td>PyQt6 &mdash; Riverbank Computing</td><td>6.11.0</td><td>GPL v3</td></tr>
+                                <tr><td>PyQt6-WebEngine &mdash; Riverbank Computing</td><td>6.11.0</td><td>GPL v3</td></tr>
+                                <tr><td>PyQt6-sip &mdash; Riverbank Computing</td><td>13.13.1</td><td>BSD 2-Clause</td></tr>
+                                <tr><td>Qt 6 &mdash; The Qt Company and contributors</td><td>6.11.2</td><td>LGPL v3</td></tr>
+                                <tr><td>Qt WebEngine (includes Chromium)</td><td>6.11.2</td><td>LGPL v3</td></tr>
                                 <tr><td>Pillow &mdash; Jeffrey A. Clark and contributors</td><td>11.3.0</td><td>MIT-CMU</td></tr>
                                 <tr><td>python-json-logger</td><td>4.2.0</td><td>BSD 2-Clause</td></tr>
                                 <tr><td>MCP Python SDK &mdash; Anthropic, PBC</td><td>1.27.0</td><td>MIT</td></tr>
+                                <tr><td>HTTPX &mdash; Encode OSS Ltd.</td><td>0.28.1</td><td>BSD 3-Clause</td></tr>
+                                <tr><td>keyring &mdash; Jason R. Coombs and contributors, with its platform helpers (jaraco.classes, jaraco.functools, jaraco.context; SecretStorage and jeepney on Linux; pywin32-ctypes on Windows)</td><td>25.6.0</td><td>MIT (SecretStorage and pywin32-ctypes: BSD 3-Clause)</td></tr>
+                                <tr><td>Claude Agent SDK &mdash; Anthropic, PBC</td><td>0.2.190</td><td>MIT</td></tr>
+                                <tr><td>sniffio &mdash; Nathaniel J. Smith</td><td>1.3.1</td><td>MIT or Apache License 2.0, at your choice</td></tr>
                                 <tr><td>PyInstaller (bootloader)</td><td>6.19.0</td><td>GPL v2 or later, with the bundling exception</td></tr>
                             </tbody>
                         </table>
                         <p class="field-description">
-                            PyInstaller's licence carries an explicit exception
+                            PyInstaller's license carries an explicit exception
                             permitting the distribution of applications built
                             with it, including under other terms. That exception
                             is what covers the bootloader embedded in WIMI's
                             executable.
                         </p>
 
+                        <!-- #1193 Wave 5: the Claude Agent SDK's MIT notice, verbatim
+                             from the installed wheel's dist-info/licenses/LICENSE
+                             (0.2.190). tests/test_about_engine_notices_markup.py
+                             compares it with that file when the SDK is installed,
+                             and with a pinned digest otherwise. Do not retype it.
+                             The wheel also carries a Claude Code program; WIMI does
+                             not ship it (plan R1), which the sentence below says. -->
+                        <p class="field-description">
+                            The Claude Agent SDK is distributed under this notice:
+                        </p>
+                        <pre class="about-licence-text" data-testid="about-notice-claude-agent-sdk">MIT License
+
+Copyright (c) 2025 Anthropic, PBC
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+                        <p class="field-description" data-testid="about-engines-not-included">
+                            The Claude Code and Codex programs that run the Claude and
+                            ChatGPT plan engines are not part of WIMI and are not
+                            distributed with it. WIMI downloads them from Anthropic and
+                            OpenAI when you first use a plan, or uses a copy already on
+                            your computer; each is under its own maker&rsquo;s terms.
+                        </p>
+
                         <h4 class="about-subhead">Web libraries bundled with the interface</h4>
                         <table class="about-notices-table" data-testid="about-notices-web">
                             <thead>
-                                <tr><th>Component</th><th>Version</th><th>Licence</th></tr>
+                                <tr><th>Component</th><th>Version</th><th>License</th></tr>
                             </thead>
                             <tbody>
                                 <tr><td>D3.js &mdash; Mike Bostock</td><td>7.9.0</td><td>ISC</td></tr>
@@ -1418,14 +1573,14 @@
                         </table>
                         <p class="field-description">
                             TinyMCE ships its own additional notices alongside
-                            its licence, in <code>tinymce/notices.txt</code>
+                            its license, in <code>tinymce/notices.txt</code>
                             inside the installation.
                         </p>
 
                         <h4 class="about-subhead">Speech-to-text</h4>
                         <table class="about-notices-table" data-testid="about-notices-stt">
                             <thead>
-                                <tr><th>Component</th><th>Version</th><th>Licence</th></tr>
+                                <tr><th>Component</th><th>Version</th><th>License</th></tr>
                             </thead>
                             <tbody>
                                 <tr><td>whisper.cpp / ggml &mdash; The ggml authors</td><td>&mdash;</td><td>MIT</td></tr>
@@ -1443,48 +1598,17 @@
                                     <td><code>MSVCP140</code>, <code>VCRUNTIME140</code>, <code>VCRUNTIME140_1</code>, <code>VCOMP140</code></td>
                                     <td>Microsoft Distributable Code terms</td>
                                 </tr>
+                                <tr>
+                                    <td>pywinpty &mdash; Spyder IDE (3.1.2), the console the plan engines' sign-in runs in</td>
+                                    <td><code>winpty</code>, with <code>conpty.dll</code> and <code>OpenConsole.exe</code> (Microsoft Corporation, from Windows Terminal) and <code>winpty.dll</code> and <code>winpty-agent.exe</code> (the winpty project)</td>
+                                    <td>pywinpty: MIT. Windows Terminal&rsquo;s files: MIT, text in <code>licenses/Windows-Terminal-MIT.txt</code>. winpty 0.4.3&rsquo;s files: MIT, text in <code>licenses/winpty-MIT.txt</code>.</td>
+                                </tr>
                             </tbody>
                         </table>
                         <p class="field-description">
                             These are redistributed app-locally, which is one of
                             the two deployment routes Microsoft documents. They
                             are present only in Windows builds.
-                        </p>
-
-                        <h4 class="about-subhead">Relation suggestions (the larger download only)</h4>
-                        <!--
-                            #336. The relations build bundles the extraction runtime and its
-                            dependencies; scripts/relations_third_party.py stages every
-                            component's own licence and notice files into
-                            licenses/third-party/ with an INDEX.txt giving each one's version,
-                            licence and source. That index is generated from the build's own
-                            metadata, which is why exact versions live there rather than in
-                            this table: a version typed here would drift from the build.
-                        -->
-                        <table class="about-notices-table" data-testid="about-notices-relations">
-                            <thead>
-                                <tr><th>Component</th><th>Licence</th></tr>
-                            </thead>
-                            <tbody>
-                                <tr><td>PyTorch &mdash; the PyTorch contributors</td><td>BSD-style for its own code; Apache 2.0, BSD 2- and 3-Clause, Boost 1.0 and MIT for code it includes</td></tr>
-                                <tr><td>Transformers, Tokenizers, Safetensors, Hugging Face Hub, Accelerate, PEFT &mdash; Hugging Face</td><td>Apache License 2.0</td></tr>
-                                <tr><td>GLiNER2 (the Python package)</td><td>Apache License 2.0</td></tr>
-                                <tr><td>NumPy, SymPy and their supporting libraries</td><td>BSD, MIT and other permissive licences</td></tr>
-                                <tr><td>tqdm</td><td>MPL 2.0 and MIT</td></tr>
-                            </tbody>
-                        </table>
-                        <p class="field-description">
-                            These are present only in the download that includes relation
-                            suggestions. That download carries each component's own licence
-                            and notice files in <code>licenses/third-party/</code>, beside the
-                            application, with <code>INDEX.txt</code> listing every component,
-                            its version, its licence and where its source is published.
-                        </p>
-                        <p class="field-description">
-                            The relation model itself is not part of any download. On first
-                            use WIMI fetches GLiNER2 (<code>fastino/gliner2-base-v1</code>,
-                            Apache License 2.0), which is built on Microsoft's DeBERTa-v3-base
-                            (MIT), from Hugging Face.
                         </p>
 
                         <!-- Self-assessment items (#766 Wave 5b, plan Stage 7). This
@@ -1526,7 +1650,7 @@
                             sent anywhere. Nothing else in WIMI changes because of them yet.
                         </p>
 
-                        <h4 class="about-subhead">Where the full licence texts are</h4>
+                        <h4 class="about-subhead">Where the full license texts are</h4>
                         <p class="field-description">
                             Full texts for the web libraries and for whisper.cpp
                             are installed alongside WIMI:
@@ -1552,14 +1676,27 @@
 
     <!-- Scripts -->
     <script src="../js/modal_dialog.js"></script>
+    <script src="../js/toast.js"></script>
     <!-- The first-run tour (#430): its generated steps, then the runner.
          settings.js starts it once the page gate releases, and again on
          every panel switch. -->
     <script src="../js/tour_steps.js"></script>
     <script src="../js/tour.js"></script>
+    <!-- #831 Wave 4: Question Banks' "What WIMI remembers"; settings.js
+         mounts it under each bank, behind a typeof check. -->
+    <script src="../js/settings_bank_memory.js"></script>
+    <!-- #1089: what the assistant remembers, in Settings -> Assistant and
+         under each bank. -->
+    <script src="../js/settings_assistant_memory.js"></script>
+    <!-- #831 Wave 4: offer a bank's format from another exam when it is
+         listed on one more. -->
+    <script src="../js/bank_format_offer.js"></script>
+    <script src="../js/assistant_mark.js"></script>
     <script src="../js/settings.js"></script>
     <script src="../js/settings_assessment.js"></script>
     <script src="../js/settings_calendar.js"></script>
     <script src="../js/settings_anki.js"></script>
+    <script src="../js/settings_assistant.js"></script>
+    <script src="../js/settings_assistant_plan.js"></script>
 </body>
 </html>

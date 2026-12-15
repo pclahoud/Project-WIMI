@@ -2,9 +2,18 @@
  * WIMI relation proposals — the suggestions beside the explanation (#60).
  *
  * The student writes why the correct answer is correct, presses "Find related
- * topics", and a local model proposes relations between subjects their own
- * sentences already name. Each one waits for them to confirm it. Nothing
- * leaves the machine.
+ * topics", and their assistant proposes relations between subjects their own
+ * sentences already name. Each one waits for them to confirm it.
+ *
+ * **Since #1007 Wave 2 the proposals come from the student's assistant**
+ * (Settings → Assistant), not a local model. Two states only: the assistant
+ * is set up, or this renders nothing (decision 1). A hosted provider is
+ * disclosed once per computer before anything is sent (decision 4): the
+ * bridge answers a first press with `disclosure_needed`, and this file draws
+ * the sentence with Continue and Cancel. Failures arrive with their own
+ * sentence (`error.message`) and a `retryable` flag; there is no wedge any
+ * more, and no model download to point at. What the docstring says below
+ * about the 845 MB model is history.
  *
  * Mirrors `dictation.js`, which solved the same shape of problem for #59: a
  * worker job beside a writing field, a taxonomy of named failures, and a
@@ -60,12 +69,6 @@
  * here are on the kind. Every call therefore checks `result.error` before
  * anything else, exactly as `dictation.js` does.
  *
- * **`wedged` overrides `retryable`.** The taxonomy calls `extraction_timeout`
- * retryable and is right to; a wedged worker is different, because every
- * later attempt fails identically until WIMI restarts. The bridge sets
- * `retryable: false` in that case and carries `wedged: true`; this file reads
- * both rather than re-deriving either (#174).
- *
  * Staleness
  * ---------
  * A pass takes 0.4–8 seconds, and in that window the student may save, move
@@ -109,42 +112,18 @@
     }
 
     /**
-     * Copy for a failure, by kind.
+     * Copy for a failure.
      *
-     * No kind gets a sentence that directs a press the payload says is
-     * impossible — `retryable` decides whether the button is drawn at all,
-     * and these sentences never contradict it (#174).
+     * The bridge sends the sentence (`error.message`, written for this
+     * button in `app/assistant/relations.py`), and `retryable` decides
+     * whether a retry is drawn at all, so the two cannot disagree (#174).
      */
-    function describeFailure(error, wedged) {
-        var kind = (error && error.kind) || 'extraction_failed';
-        if (wedged) {
-            return 'Something in the model stopped responding. Restart WIMI '
-                + 'and it will work again — nothing you wrote is affected.';
+    function describeFailure(error) {
+        if (error && error.message) return error.message;
+        if (error && error.kind === 'unknown_job') {
+            return 'WIMI lost track of that search.';
         }
-        switch (kind) {
-            case 'out_of_memory':
-                return 'This computer ran out of memory reading your '
-                    + 'explanation. Closing some other programs and trying '
-                    + 'again usually fixes it.';
-            case 'extraction_timeout':
-                return 'Reading your explanation took too long and was '
-                    + 'stopped.';
-            case 'model_missing':
-            case 'model_corrupt':
-                // "download" means the model and nothing else (#402): the
-                // same word names the WIMI you installed, the larger WIMI and
-                // this 845 MB fetch, so only the fetch keeps it. Naming the
-                // model rather than writing "them" also matches the button
-                // this sentence sends the student to, "Download the model".
-                return 'The model files are missing or damaged. Settings → '
-                    + 'Related Topics can download the model again.';
-            case 'model_load_failed':
-                return 'The model would not load.';
-            case 'unknown_job':
-                return 'WIMI lost track of that search.';
-            default:
-                return 'WIMI could not read your explanation this time.';
-        }
+        return 'WIMI could not ask your assistant this time.';
     }
 
     /** Why nothing was started. Each is an ordinary state, not an error. */
@@ -165,11 +144,11 @@
                 return 'This exam has no relation types to look for. '
                     + 'Settings can add some.';
             case 'no_subjects':
-                return 'This exam has no subjects yet, so there is nothing '
-                    + 'for a relation to join.';
+                return 'This exam needs at least two subjects before a '
+                    + 'relation can join them.';
             case 'nothing_found':
-                return 'WIMI did not find a relation between your subjects '
-                    + 'in what you wrote.';
+                return 'Your assistant did not find a relation between your '
+                    + 'subjects in what you wrote.';
             default:
                 return 'There was nothing to look for this time.';
         }
@@ -187,9 +166,9 @@
         var running = false;
         var jobId = null;
         var proposals = [];         // what the last pass returned
-        var extra = null;           // unmatched/ambiguous counts, or null
         var pendingElsewhere = [];  // pairs waiting on another entry (#390)
-        var failure = null;         // {error, wedged} or null
+        var failure = null;         // {error} or null
+        var disclosure = null;      // {provider_name} while asking, or null
         var notStarted = null;      // a reason string, or null
         var relationTypes = [];     // the exam's active types, for the selects
 
@@ -311,8 +290,9 @@
          * Say something through the live region (#397).
          *
          * Polite, and one channel: every outcome of a press is spoken here
-         * exactly once. The entry form's toasts are not a live region, so
-         * nothing reaches assistive tech twice today.
+         * exactly once. Toasts are announced since #417, so the host's
+         * `notify` paints its toast with `announce: false`: the owner
+         * decided this region owns a proposal's result (2026-11-11).
          */
         function announce(text) {
             if (!ready) return;
@@ -353,7 +333,7 @@
             var canRun = !!context.entry_id && !!context.has_explanation;
 
             findButton.textContent = running
-                ? 'Reading your explanation…'
+                ? 'Asking your assistant…'
                 : 'Find related topics';
             // While a pass runs the button is aria-disabled, NOT disabled.
             // Measured on this QtWebEngine: a focused button that becomes
@@ -420,6 +400,10 @@
             listEl.innerHTML = '';
             if (!ready) return;
 
+            if (disclosure) {
+                listEl.appendChild(buildDisclosure());
+                return;
+            }
             if (failure) {
                 listEl.appendChild(buildFailure());
                 return;
@@ -440,19 +424,83 @@
             pendingElsewhere.forEach(function (pending) {
                 listEl.appendChild(buildPendingNote(pending));
             });
+        }
 
-            if (extra) listEl.appendChild(buildExtraNote());
+        /**
+         * The one-time disclosure for a hosted provider (#1007 decision 4).
+         *
+         * Drawn before anything is sent: the bridge refuses to start until
+         * `acknowledgeRelationsDisclosure` has been called on this computer,
+         * so Cancel really does send nothing. Continue and Cancel are equal
+         * in size; neither is pressed for the student.
+         */
+        function buildDisclosure() {
+            var box = el('div', 'relprop-disclosure', {
+                role: 'group',
+                'aria-labelledby': 'relprop-disclosure-text',
+                'data-testid': 'entry-form-relations-disclosure'
+            });
+            var text = el('p', 'relprop-disclosure-text',
+                {id: 'relprop-disclosure-text'});
+            text.textContent = disclosureSentence();
+            box.appendChild(text);
+            var actions = el('div', 'relprop-actions');
+            var go = el('button', 'relprop-confirm btn btn-primary', {
+                type: 'button',
+                'data-testid': 'entry-form-relations-disclosure-continue'
+            });
+            go.textContent = 'Continue';
+            go.addEventListener('click', acknowledge);
+            var no = el('button', 'relprop-reject', {
+                type: 'button',
+                'data-testid': 'entry-form-relations-disclosure-cancel'
+            });
+            no.textContent = 'Cancel';
+            no.addEventListener('click', function () {
+                disclosure = null;
+                render();
+                focusFind();
+                announce('Canceled. Nothing was sent.');
+            });
+            actions.appendChild(go);
+            actions.appendChild(no);
+            box.appendChild(actions);
+            return box;
+        }
+
+        function disclosureSentence() {
+            var name = (disclosure && disclosure.provider_name) || 'your provider';
+            return 'Find related topics sends this entry’s explanation and '
+                + 'your exam’s subject names to ' + name + ' '
+                + ((disclosure && disclosure.under) || 'under your key') + '. '
+                + 'WIMI asks once on this computer.';
+        }
+
+        function acknowledge() {
+            api().acknowledgeRelationsDisclosure().then(function () {
+                disclosure = null;
+                render();
+                start();
+            }).catch(function (error) {
+                disclosure = null;
+                failure = {error: {kind: 'internal',
+                                   message: (error && error.message)
+                                       || 'WIMI could not remember that.',
+                                   retryable: true}};
+                render();
+                announceOutcome();
+            });
         }
 
         function buildFailure() {
             var box = el('div', 'relprop-failure',
                 {'data-testid': 'entry-form-relations-failure'});
             var text = el('p', 'relprop-failure-text');
-            text.textContent = describeFailure(failure.error, failure.wedged);
+            text.textContent = describeFailure(failure.error);
             box.appendChild(text);
             // Drawn from the payload's own answer, never re-derived from the
-            // kind. A wedge forces it false (#174).
-            if (failure.error && failure.error.retryable && !failure.wedged) {
+            // kind (#174).
+            if (failure.error && failure.error.retryable) {
                 var again = el('button', 'relprop-retry', {
                     type: 'button',
                     'data-testid': 'entry-form-relations-retry'
@@ -462,46 +510,6 @@
                 box.appendChild(again);
             }
             return box;
-        }
-
-        /**
-         * The count of relations whose ends are not subjects in this tree.
-         *
-         * Without it, "no suggestions" would be the same sentence whether the
-         * model found nothing or found three connections to things the
-         * student has never added as subjects -- and those are very different
-         * facts. It is deliberately not actionable: offering to create a
-         * subject from here is out of #60's scope.
-         */
-        function buildExtraNote() {
-            var note = el('p', 'relprop-note',
-                {'data-testid': 'entry-form-relations-extra'});
-            var parts = [];
-            if (extra.unmatched) {
-                parts.push(extra.unmatched + (extra.unmatched === 1
-                    ? ' connection to something that is not a subject in this '
-                      + 'exam' : ' connections to things that are not subjects '
-                      + 'in this exam'));
-            }
-            if (extra.ambiguous) {
-                // Says what was found, which the first version did not: it
-                // read "WIMI also found 2 where a name matches two
-                // subjects", leaving "2 what?" unanswered. Its singular and
-                // plural arms were also byte-identical, so the ternary was
-                // dead (#396).
-                parts.push(extra.ambiguous + (extra.ambiguous === 1
-                    ? ' name that matches two subjects'
-                    : ' names that each match two subjects'));
-            }
-            // "those" follows the ITEM count, not the number of clauses. The
-            // first version keyed on parts.length, so three unmatched
-            // connections in one clause read "so it did not suggest that"
-            // (#396).
-            var items = (extra.unmatched || 0) + (extra.ambiguous || 0);
-            note.textContent = 'WIMI also found ' + parts.join(' and ')
-                + ', so it did not suggest ' + (items > 1 ? 'those' : 'that')
-                + '.';
-            return note;
         }
 
         /**
@@ -533,20 +541,66 @@
             return note;
         }
 
+        /** The phrase a type reads as, or the untyped phrase. */
+        function typeById(typeId) {
+            for (var i = 0; i < relationTypes.length; i++) {
+                if (relationTypes[i].id === typeId) return relationTypes[i];
+            }
+            return null;
+        }
+
+        /**
+         * One proposal, drawn as the relation it would save.
+         *
+         * The two subjects are stacked with an arrow between them, and the
+         * relation sits on the arrow, so the card reads top to bottom as the
+         * sentence it saves: *from* subject, relation, *to* subject. It used
+         * to be one bold line, and a student shown "asthma causes viral
+         * infections" had no way to see that the direction was the thing
+         * that was wrong, or to fix it short of rejecting the card.
+         *
+         * Everything on the arrow can be changed in place before confirming:
+         * either subject (**Change**, a search of this exam's subjects), the
+         * relation (the select), and the direction (**Swap**, which is
+         * hidden for a symmetric type, where there is no direction). The
+         * sentence above the buttons reads the current choice back, so what
+         * Add this relation saves is always written out in words.
+         *
+         * A proposal without subject ids (the faked one some scenarios
+         * draw) gets the arrow and the select but no Change or Swap: there
+         * is nothing to send for a new end.
+         */
         function buildCard(proposal) {
             var card = el('div', 'relprop-card', {
                 'data-testid': 'entry-form-relation-proposal',
                 'data-relation-id': String(proposal.relation_id)
             });
+            var movable = proposal.from_subject_id != null
+                && proposal.to_subject_id != null;
+            var state = {
+                from: {id: proposal.from_subject_id,
+                       name: proposal.from_subject_name},
+                to: {id: proposal.to_subject_id,
+                     name: proposal.to_subject_name},
+                typeId: proposal.relation_type_id == null
+                    ? null : proposal.relation_type_id
+            };
 
-            var pair = el('p', 'relprop-pair');
-            pair.textContent = proposal.from_subject_name + ' '
-                + proposal.label + ' ' + proposal.to_subject_name;
-            card.appendChild(pair);
-
-            var quote = el('blockquote', 'relprop-passage');
-            quote.textContent = proposal.passage;
-            card.appendChild(quote);
+            var link = el('div', 'relprop-link', {
+                role: 'group',
+                'aria-label': 'The relation to add'
+            });
+            var fromEnd = el('div', 'relprop-end',
+                {'data-testid': 'entry-form-relation-from'});
+            var connector = el('div', 'relprop-connector');
+            var line = el('span', 'relprop-line', {'aria-hidden': 'true'});
+            var toEnd = el('div', 'relprop-end',
+                {'data-testid': 'entry-form-relation-to'});
+            connector.appendChild(line);
+            link.appendChild(fromEnd);
+            link.appendChild(connector);
+            link.appendChild(toEnd);
+            card.appendChild(link);
 
             // The type, visible and changeable. #4904 measured 11 of 31
             // rejections as "right pair, wrong type" -- fixed by choosing the
@@ -559,10 +613,20 @@
             // when the student was never shown a choice.
             var select = null;
             if (relationTypes.length) {
-                var typeRow = el('label', 'relprop-field');
-                typeRow.textContent = 'Relation';
-                select = el('select', 'relprop-type',
-                    {'data-testid': 'entry-form-relation-type'});
+                select = el('select', 'relprop-type', {
+                    'data-testid': 'entry-form-relation-type',
+                    'aria-label': 'Relation'
+                });
+                // "No type" first, and chosen for an untyped proposal
+                // (#1007): the assistant may propose none, and with no option
+                // marked selected the browser selects the FIRST type, so
+                // Add this relation silently typed it as something the
+                // student never chose.
+                var untyped = el('option');
+                untyped.value = '';
+                untyped.textContent = 'No type';
+                untyped.selected = proposal.relation_type_id == null;
+                select.appendChild(untyped);
                 relationTypes.forEach(function (type) {
                     var option = el('option');
                     option.value = String(type.id);
@@ -572,9 +636,48 @@
                     }
                     select.appendChild(option);
                 });
-                typeRow.appendChild(select);
-                card.appendChild(typeRow);
+                select.addEventListener('change', function () {
+                    state.typeId = select.value === ''
+                        ? null : parseInt(select.value, 10);
+                    drawDirection();
+                    readBack();
+                });
+                connector.appendChild(select);
+            } else {
+                var fixed = el('span', 'relprop-type-fixed');
+                fixed.textContent = proposal.label;
+                connector.appendChild(fixed);
             }
+
+            var swap = null;
+            if (movable) {
+                swap = el('button', 'relprop-swap', {
+                    type: 'button',
+                    'data-testid': 'entry-form-relation-swap'
+                });
+                swap.textContent = 'Swap direction';
+                swap.addEventListener('click', function () {
+                    var was = state.from;
+                    state.from = state.to;
+                    state.to = was;
+                    drawEnd(fromEnd, 'from');
+                    drawEnd(toEnd, 'to');
+                    readBack();
+                    announce('Swapped. It now reads: ' + sentence() + '.');
+                });
+            }
+
+            // Where the suggestion came from. Kept beside the editable reason
+            // rather than only inside it, because once the student rewrites
+            // the reason this is the only place the evidence is still shown.
+            var source = el('div', 'relprop-source');
+            var sourceLabel = el('p', 'relprop-source-label');
+            sourceLabel.textContent = 'From your explanation';
+            var quote = el('blockquote', 'relprop-passage');
+            quote.textContent = proposal.passage;
+            source.appendChild(sourceLabel);
+            source.appendChild(quote);
+            card.appendChild(source);
 
             // The reason, PREFILLED AND EDITABLE rather than hidden behind
             // the button (#5494). A blank one is refused by the database
@@ -586,8 +689,210 @@
                 'data-testid': 'entry-form-relation-reason'
             });
             reason.value = proposal.passage;
+            // Grow with the text rather than scroll inside two lines. Only
+            // ever upwards, and only when the text overflows, so `rows`
+            // still sets the resting height (#399).
+            reason.addEventListener('input', function () { fitReason(reason); });
             reasonRow.appendChild(reason);
             card.appendChild(reasonRow);
+
+            // What Add this relation saves, in words. `.relprop-pair` is the
+            // sentence alone, so it reads the same as before this card had
+            // an arrow.
+            var readback = el('p', 'relprop-readback');
+            var readLead = el('span', 'relprop-readback-lead');
+            readLead.textContent = 'Adds: ';
+            var pair = el('span', 'relprop-pair');
+            readback.appendChild(readLead);
+            readback.appendChild(pair);
+            card.appendChild(readback);
+
+            function label() {
+                if (!select) return proposal.label;
+                var type = typeById(state.typeId);
+                return type ? type.label : 'is related to';
+            }
+
+            function symmetric() {
+                var type = typeById(state.typeId);
+                return !!(type && type.is_symmetric);
+            }
+
+            function sentence() {
+                return state.from.name + ' ' + label() + ' ' + state.to.name;
+            }
+
+            function readBack() {
+                pair.textContent = sentence();
+            }
+
+            function drawDirection() {
+                var both = symmetric();
+                line.className = 'relprop-line'
+                    + (both ? ' relprop-line-both' : '');
+                if (!swap) return;
+                // A symmetric type has no direction to swap.
+                if (both && swap.parentNode) {
+                    swap.parentNode.removeChild(swap);
+                } else if (!both && swap.parentNode !== connector) {
+                    connector.appendChild(swap);
+                }
+            }
+
+            function drawEnd(slot, which) {
+                slot.innerHTML = '';
+                slot.className = 'relprop-end';
+                var name = el('span', 'relprop-end-name');
+                name.textContent = state[which].name;
+                slot.appendChild(name);
+                if (!movable) return;
+                var change = el('button', 'relprop-change', {
+                    type: 'button',
+                    'data-testid': 'entry-form-relation-change-' + which,
+                    'aria-label': 'Change ' + state[which].name
+                });
+                change.textContent = 'Change';
+                change.addEventListener('click', function () {
+                    openPicker(slot, which);
+                });
+                slot.appendChild(change);
+            }
+
+            /**
+             * Replace one end by searching this exam's subjects.
+             *
+             * The search is the deep dive's own (`searchRelatableSubjects`),
+             * run from the OTHER end, direction- and type-aware, so it offers
+             * what a hand-written relation from that subject would offer.
+             * Escape or Cancel puts the end back as it was.
+             */
+            function openPicker(slot, which) {
+                var other = which === 'from' ? state.to : state.from;
+                slot.innerHTML = '';
+                slot.className = 'relprop-end relprop-end-picking';
+                var input = el('input', 'relprop-search', {
+                    type: 'search',
+                    'data-testid': 'entry-form-relation-search-' + which,
+                    'aria-label': 'Search your subjects to replace '
+                        + state[which].name,
+                    placeholder: 'Search your subjects',
+                    autocomplete: 'off'
+                });
+                var cancel = el('button', 'relprop-change', {
+                    type: 'button',
+                    'data-testid': 'entry-form-relation-search-cancel'
+                });
+                cancel.textContent = 'Cancel';
+                var results = el('div', 'relprop-results', {
+                    'data-testid': 'entry-form-relation-results'
+                });
+                slot.appendChild(input);
+                slot.appendChild(cancel);
+                slot.appendChild(results);
+
+                function close() {
+                    drawEnd(slot, which);
+                    var back = slot.querySelector('.relprop-change');
+                    if (back) back.focus();
+                }
+
+                var timer = null;
+                var asked = 0;
+                input.addEventListener('input', function () {
+                    if (timer) clearTimeout(timer);
+                    timer = setTimeout(search, 200);
+                });
+                input.addEventListener('keydown', function (event) {
+                    if (event.key === 'Escape') {
+                        event.preventDefault();
+                        close();
+                    } else if (event.key === 'ArrowDown') {
+                        var first = results.querySelector('button');
+                        if (first) {
+                            event.preventDefault();
+                            first.focus();
+                        }
+                    }
+                });
+                results.addEventListener('keydown', function (event) {
+                    var buttons = Array.prototype.slice.call(
+                        results.querySelectorAll('button'));
+                    var at = buttons.indexOf(document.activeElement);
+                    if (event.key === 'Escape') {
+                        event.preventDefault();
+                        close();
+                    } else if (event.key === 'ArrowDown' && at >= 0
+                               && at < buttons.length - 1) {
+                        event.preventDefault();
+                        buttons[at + 1].focus();
+                    } else if (event.key === 'ArrowUp' && at >= 0) {
+                        event.preventDefault();
+                        (at === 0 ? input : buttons[at - 1]).focus();
+                    }
+                });
+                cancel.addEventListener('click', close);
+
+                function search() {
+                    var term = input.value.trim();
+                    results.innerHTML = '';
+                    if (term.length < 2) return;
+                    var mine = ++asked;
+                    api().searchRelatableSubjects({
+                        subjectId: other.id,
+                        query: term,
+                        limit: 8,
+                        direction: symmetric() ? 'symmetric'
+                            : (which === 'to' ? 'outgoing' : 'incoming'),
+                        relationTypeId: state.typeId
+                    }).then(function (found) {
+                        if (mine !== asked) return;
+                        drawResults(found || []);
+                    }).catch(function () {
+                        if (mine !== asked) return;
+                        drawResults([]);
+                    });
+                }
+
+                function drawResults(found) {
+                    results.innerHTML = '';
+                    if (!found.length) {
+                        var none = el('p', 'relprop-results-none');
+                        none.textContent = 'No subject in this exam matches.';
+                        results.appendChild(none);
+                        return;
+                    }
+                    found.forEach(function (subject) {
+                        var option = el('button', 'relprop-result', {
+                            type: 'button',
+                            'data-testid': 'entry-form-relation-result-'
+                                + subject.id
+                        });
+                        var name = el('span', 'relprop-result-name');
+                        name.textContent = subject.name;
+                        option.appendChild(name);
+                        if (subject.path && subject.path !== subject.name) {
+                            var path = el('span', 'relprop-result-path');
+                            path.textContent = subject.path;
+                            option.appendChild(path);
+                        }
+                        option.addEventListener('click', function () {
+                            state[which] = {id: subject.id, name: subject.name};
+                            readBack();
+                            close();
+                            announce('Changed. It now reads: ' + sentence()
+                                + '.');
+                        });
+                        results.appendChild(option);
+                    });
+                }
+
+                input.focus();
+            }
+
+            drawEnd(fromEnd, 'from');
+            drawEnd(toEnd, 'to');
+            drawDirection();
+            readBack();
 
             var actions = el('div', 'relprop-actions');
 
@@ -602,7 +907,7 @@
             confirm.textContent = 'Add this relation';
             confirm.addEventListener('click', function () {
                 accept(proposal, card, select ? select.value : null,
-                       reason.value);
+                       reason.value, state);
             });
             actions.appendChild(confirm);
 
@@ -617,6 +922,9 @@
             // would push students toward the global suppression when they meant
             // the local one, which is the same defect wearing different clothes
             // (see relation_proposals.css above `.relprop-reject`).
+            //
+            // Both reject the pair AS SUGGESTED, not the subjects the student
+            // may have changed it to above.
             var misread = el('button', 'relprop-reject', {
                 type: 'button',
                 'data-testid': 'entry-form-relation-misread'
@@ -651,6 +959,15 @@
 
             card.appendChild(actions);
             return card;
+        }
+
+        /** Let the reason grow past its rows when the text needs it. */
+        function fitReason(reason) {
+            reason.style.height = '';
+            if (reason.scrollHeight > reason.clientHeight) {
+                var border = reason.offsetHeight - reason.clientHeight;
+                reason.style.height = (reason.scrollHeight + border) + 'px';
+            }
         }
 
         // ------------------------------------------------------------ status
@@ -698,15 +1015,15 @@
             var mine = {entry_id: context.entry_id, token: token};
             failure = null;
             notStarted = null;
+            disclosure = null;
             proposals = [];
             pendingElsewhere = [];
-            extra = null;
             running = true;
             render();
-            // Said once at the press: the first pass of a session loads the
-            // model and can take many seconds, and the button's new label is
-            // not reliably re-read while focus sits on it.
-            announce('Reading your explanation…');
+            // Said once at the press: a model can take many seconds, and the
+            // button's new label is not reliably re-read while focus sits on
+            // it.
+            announce('Asking your assistant…');
 
             api().proposeRelationsForEntry({
                 entryId: mine.entry_id, token: mine.token
@@ -717,6 +1034,18 @@
                     ready = false;
                     running = false;
                     render();
+                    return;
+                }
+                if (!started.started && started.reason === 'disclosure_needed') {
+                    // Nothing was sent: the bridge waits for Continue.
+                    var hadFocus = root.contains(document.activeElement);
+                    running = false;
+                    disclosure = {provider_name: started.provider_name, under: started.under};
+                    render();
+                    announce(disclosureSentence());
+                    var go = listEl.querySelector(
+                        '[data-testid="entry-form-relations-disclosure-continue"]');
+                    if (go && hadFocus) go.focus();
                     return;
                 }
                 if (!started.started) {
@@ -733,9 +1062,9 @@
                 // no profile open, a malformed request. Not a taxonomy
                 // failure, so it carries no kind.
                 running = false;
-                failure = {error: {kind: 'extraction_failed',
-                                   detail: error && error.message,
-                                   retryable: true}, wedged: false};
+                failure = {error: {kind: 'internal',
+                                   message: error && error.message,
+                                   retryable: true}};
                 render();
                 announceOutcome();
             });
@@ -745,8 +1074,11 @@
             if (!running || !jobId) return Promise.resolve();
             if (attempt > MAX_POLLS) {
                 running = false;
-                failure = {error: {kind: 'extraction_timeout', retryable: true},
-                           wedged: false};
+                failure = {error: {kind: 'timeout', retryable: true,
+                                   message: 'Your assistant took too long to '
+                                       + 'answer, so WIMI stopped waiting. '
+                                       + 'Press Find related topics again in '
+                                       + 'a little while.'}};
                 render();
                 announceOutcome();
                 return Promise.resolve();
@@ -783,7 +1115,7 @@
                     return;
                 }
                 if (report.state === 'failed') {
-                    failure = {error: report.error || {}, wedged: !!report.wedged};
+                    failure = {error: report.error || {}};
                     render();
                     announceOutcome();
                     return;
@@ -791,13 +1123,14 @@
 
                 proposals = report.proposals || [];
                 pendingElsewhere = report.pending_elsewhere || [];
-                var unmatched = (report.unmatched || []).length;
-                var ambiguous = (report.ambiguous || []).length;
-                extra = (unmatched || ambiguous)
-                    ? {unmatched: unmatched, ambiguous: ambiguous} : null;
+                // `report.refused` counts what the bridge refused, by reason
+                // (a foreign id, a self-loop, a rejected pair...). It is
+                // deliberately not drawn: none of it is the student's to act
+                // on, and the prompt already asked for none of it.
+                //
                 // A pair waiting elsewhere WAS found, so "did not find a
                 // relation" would be false while the note says otherwise.
-                if (!proposals.length && !extra && !pendingElsewhere.length) {
+                if (!proposals.length && !pendingElsewhere.length) {
                     notStarted = 'nothing_found';
                 }
                 render();
@@ -814,8 +1147,8 @@
                 running = false;
                 jobId = null;
                 failure = {error: {kind: 'unknown_job',
-                                   detail: error && error.message,
-                                   retryable: true}, wedged: false};
+                                   message: error && error.message,
+                                   retryable: true}};
                 render();
                 announceOutcome();
             });
@@ -830,21 +1163,37 @@
 
         // ------------------------------------------------------- the answers
 
-        function accept(proposal, card, typeValue, reasonValue) {
+        function accept(proposal, card, typeValue, reasonValue, ends) {
             // `typeValue === null` means no select was offered, so the type
             // is not being changed -- not that it is being cleared.
+            // '' is the "No type" option: an explicit choice of untyped.
             var offered = typeValue !== null;
-            var typeId = offered && typeValue
-                ? parseInt(typeValue, 10) : proposal.relation_type_id;
-            var changed = offered && typeId !== proposal.relation_type_id;
+            var proposed = proposal.relation_type_id == null
+                ? null : proposal.relation_type_id;
+            var typeId = offered
+                ? (typeValue === '' ? null : parseInt(typeValue, 10))
+                : proposed;
+            var changed = offered && typeId !== proposed;
             var focusOwed = holdsFocus(card);
             setBusy(card, true);
-            api().acceptRelationProposal({
+            // An end is sent only when the student moved it: an unchanged
+            // proposal confirms exactly as it did before the card could
+            // change its subjects.
+            var request = {
                 relationId: proposal.relation_id,
                 reason: reasonValue,
                 relationTypeId: typeId,
                 changeType: changed
-            }).then(function () {
+            };
+            if (ends && ends.from.id != null
+                    && ends.from.id !== proposal.from_subject_id) {
+                request.fromSubjectId = ends.from.id;
+            }
+            if (ends && ends.to.id != null
+                    && ends.to.id !== proposal.to_subject_id) {
+                request.toSubjectId = ends.to.id;
+            }
+            api().acceptRelationProposal(request).then(function () {
                 drop(proposal.relation_id, focusOwed);
                 notify('success', 'Relation added',
                     'It is on the subject’s Related Topics list now.');
@@ -892,7 +1241,7 @@
 
         function setBusy(card, busy, focusOwed) {
             Array.prototype.forEach.call(
-                card.querySelectorAll('button, select, textarea'),
+                card.querySelectorAll('button, select, textarea, input'),
                 function (control) { control.disabled = busy; });
             // Disabling the pressed button drops its focus; if the answer
             // failed and the card is back, so is the student (#397).
@@ -913,7 +1262,7 @@
             proposals = proposals.filter(function (p) {
                 return p.relation_id !== relationId;
             });
-            if (!proposals.length && !extra && !pendingElsewhere.length) {
+            if (!proposals.length && !pendingElsewhere.length) {
                 notStarted = null;
             }
             render();
@@ -937,9 +1286,9 @@
             clear: function () {
                 proposals = [];
                 pendingElsewhere = [];
-                extra = null;
                 failure = null;
                 notStarted = null;
+                disclosure = null;
                 running = false;
                 jobId = null;
                 // Emptying a live region announces nothing, which is right:

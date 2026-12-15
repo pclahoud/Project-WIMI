@@ -71,21 +71,6 @@ class NotesMixin:
                     (entry_id, note_id, next_order),
                 )
 
-        # Graph dual-write (after SQLite commit)
-        def _graph_write():
-            self._graph_execute(
-                "MERGE (n:Note {sqlite_id: $id})",
-                {"id": note_id}
-            )
-            if linked_subject_ids:
-                for sid in linked_subject_ids:
-                    self._graph_execute(
-                        "MATCH (n:Note {sqlite_id: $nid}), (s:Subject {sqlite_id: $sid}) "
-                        "CREATE (n)-[:NOTE_LINKED_TO]->(s)",
-                        {"nid": note_id, "sid": sid}
-                    )
-        self._dual_write_graph("add_entry_note", _graph_write)
-
         note_row = self.fetchone("SELECT * FROM entry_notes WHERE id = ?", (note_id,))
         return EntryNote.from_db_row(note_row)
 
@@ -122,21 +107,6 @@ class NotesMixin:
                 f"Created free note {note_id}",
                 category=ErrorCategory.DATABASE
             )
-
-        # Graph dual-write (after SQLite commit), the shape add_entry_note uses.
-        def _graph_write():
-            self._graph_execute(
-                "MERGE (n:Note {sqlite_id: $id})",
-                {"id": note_id}
-            )
-            if linked_subject_ids:
-                for sid in linked_subject_ids:
-                    self._graph_execute(
-                        "MATCH (n:Note {sqlite_id: $nid}), (s:Subject {sqlite_id: $sid}) "
-                        "CREATE (n)-[:NOTE_LINKED_TO]->(s)",
-                        {"nid": note_id, "sid": sid}
-                    )
-        self._dual_write_graph("add_free_note", _graph_write)
 
         return self.get_entry_note(note_id)
 
@@ -345,24 +315,6 @@ class NotesMixin:
                 tuple(params)
             )
 
-        # Graph dual-write for linked_subject_ids changes (after SQLite commit)
-        if linked_subject_ids is not None:
-            def _graph_write():
-                # Delete old links
-                self._graph_execute(
-                    "MATCH (n:Note {sqlite_id: $nid})-[r:NOTE_LINKED_TO]->() DELETE r",
-                    {"nid": note_id}
-                )
-                # Create new links
-                if linked_subject_ids:
-                    for sid in linked_subject_ids:
-                        self._graph_execute(
-                            "MATCH (n:Note {sqlite_id: $nid}), (s:Subject {sqlite_id: $sid}) "
-                            "CREATE (n)-[:NOTE_LINKED_TO]->(s)",
-                            {"nid": note_id, "sid": sid}
-                        )
-            self._dual_write_graph("update_entry_note", _graph_write)
-
         note_row = self.fetchone("SELECT * FROM entry_notes WHERE id = ?", (note_id,))
         return EntryNote.from_db_row(note_row)
 
@@ -378,14 +330,6 @@ class NotesMixin:
         """
         with self.transaction():
             self.execute("DELETE FROM entry_notes WHERE id = ?", (note_id,))
-
-        # Graph dual-write (after SQLite commit)
-        def _graph_write():
-            self._graph_execute(
-                "MATCH (n:Note {sqlite_id: $nid}) DETACH DELETE n",
-                {"nid": note_id}
-            )
-        self._dual_write_graph("delete_entry_note", _graph_write)
 
         return True
 

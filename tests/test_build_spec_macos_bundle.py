@@ -108,3 +108,68 @@ def test_test_and_release_bundles_keep_distinct_identifiers():
     assert "'com.wimi.app.test' if TEST_BUILD else 'com.wimi.app'" in src, (
         "the test and release bundles must keep distinct bundle_identifiers"
     )
+
+
+def _spec_bundle_version_function():
+    """The spec's own `_bundle_version`, lifted out by AST and executed."""
+    tree = ast.parse(MACOS_SPEC.read_text(encoding='utf-8'))
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == '_bundle_version':
+            namespace = {'re': __import__('re')}
+            exec(compile(ast.Module(body=[node], type_ignores=[]),
+                         str(MACOS_SPEC), 'exec'), namespace)
+            return namespace['_bundle_version']
+    raise AssertionError("wimi_macos.spec has no _bundle_version()")
+
+
+@pytest.mark.unit
+def test_bundle_version_comes_from_app_version_not_a_literal():
+    """Every macOS release called itself 1.0.0 until 0.5.0-beta.
+
+    CFBundleShortVersionString is what Finder's Get Info shows. It was the
+    literal '1.0.0' in info_plist; it is now BUNDLE(version=...) read from
+    APP_VERSION, and info_plist must not carry the key, because a key there
+    overrides `version`.
+    """
+    kwargs = _call_kwargs('BUNDLE')
+    assert 'CFBundleShortVersionString' not in kwargs['info_plist'], (
+        "info_plist must not set CFBundleShortVersionString: it overrides "
+        "BUNDLE(version=...), which is how the literal 1.0.0 shipped"
+    )
+    version = kwargs.get('version')
+    assert isinstance(version, ast.Name) and version.id == 'BUNDLE_VERSION'
+
+    bundle_version = _spec_bundle_version_function()
+    init = (MACOS_SPEC.parent / 'src' / 'app' / '__init__.py').read_text(
+        encoding='utf-8')
+    app_version = next(line for line in init.splitlines()
+                       if line.startswith('APP_VERSION'))
+    app_version = app_version.split('=', 1)[1].strip().strip('\'"')
+    assert app_version.startswith(bundle_version(init))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("app_version, expected", [
+    ("0.5.0-beta", "0.5.0"),
+    ("0.4.2-beta", "0.4.2"),
+    ("1.2.3", "1.2.3"),
+    ("10.0.12+build7", "10.0.12"),
+])
+def test_bundle_version_is_three_integers(app_version, expected):
+    """Apple documents the key as three period-separated integers."""
+    bundle_version = _spec_bundle_version_function()
+    assert bundle_version(f"APP_VERSION = '{app_version}'\n") == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("app_version", ["unknown", "0.5-beta", "0.5.0beta", ""])
+def test_a_version_without_three_numbers_stops_the_build(app_version):
+    bundle_version = _spec_bundle_version_function()
+    with pytest.raises(SystemExit):
+        bundle_version(f"APP_VERSION = '{app_version}'\n")
+
+
+@pytest.mark.unit
+def test_a_missing_app_version_stops_the_build():
+    with pytest.raises(SystemExit):
+        _spec_bundle_version_function()("nothing here\n")

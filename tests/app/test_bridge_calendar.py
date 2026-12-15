@@ -24,9 +24,10 @@ REPO = Path(__file__).resolve().parents[2]
 SLOTS = [
     'getCalendarRange', 'createPlannedSession', 'getPlannedSession', 'updatePlannedSession',
     'setPlannedSessionStatus', 'deletePlannedSession', 'materialiseOccurrence',
-    'startPlannedSession', 'getSessionReminders', 'dismissSessionReminders',
+    'getPlannedOccurrence', 'startPlannedSession', 'getSessionReminders', 'dismissSessionReminders',
     'getGoalPlanSummary', 'getSessionTemplates', 'createSessionTemplate',
     'updateSessionTemplate', 'archiveSessionTemplate', 'exportCalendarIcs',
+    'planSeriesRemoval', 'endPlannedSeries',
 ]
 
 # Minimal valid arguments per slot, for the user_db=None sweep. The dialog
@@ -40,6 +41,7 @@ SLOT_ARGS = {
     'setPlannedSessionStatus': (1, 'skipped'),
     'deletePlannedSession': (1,),
     'materialiseOccurrence': (1, '2026-10-20'),
+    'getPlannedOccurrence': (1, '2026-10-20'),
     'startPlannedSession': (1, '{"total_questions": 5, "total_incorrect": 1}'),
     'getSessionReminders': (),
     'dismissSessionReminders': (),
@@ -49,6 +51,8 @@ SLOT_ARGS = {
     'updateSessionTemplate': (1, '{"name": "T2"}'),
     'archiveSessionTemplate': (1,),
     'exportCalendarIcs': ('{"dest_path": "/dev/null"}',),
+    'planSeriesRemoval': (1,),
+    'endPlannedSeries': (1,),
 }
 
 
@@ -243,3 +247,152 @@ def test_export_with_nothing_planned_is_a_valid_empty_calendar(bridge, tmp_path)
     text = dest.read_bytes().decode('utf-8')   # read_text would translate the CRLFs
     assert text.startswith('BEGIN:VCALENDAR\r\n') and text.endswith('END:VCALENDAR\r\n')
     assert parse_ics(dest.read_bytes()) == []
+
+
+# ---------------------------------------------------------------- export: #1052
+
+
+@pytest.fixture
+def new_york(monkeypatch):
+    """The OS zone pinned to America/New_York through TZ, which the export's
+    zone reader honours first; today pinned to a winter day."""
+    zoneinfo = pytest.importorskip('zoneinfo')
+    try:
+        zoneinfo.ZoneInfo('America/New_York')
+    except zoneinfo.ZoneInfoNotFoundError:
+        pytest.skip('no tzdata on this machine')
+    monkeypatch.setenv('TZ', 'America/New_York')
+    _pin_today(monkeypatch, date(2026, 11, 17))
+    return zoneinfo.ZoneInfo('America/New_York')
+
+
+def _pin_today(monkeypatch, day):
+    """The bridge module's ``date`` with ``today()`` fixed, so the export's
+    default range is centred on ``day``."""
+    import app.bridge_domains.calendar as cal
+
+    class _Date(date):
+        @classmethod
+        def today(cls):
+            return cls(day.year, day.month, day.day)
+    monkeypatch.setattr(cal, 'date', _Date)
+
+
+def _export(bridge, tmp_path, **params):
+    dest = tmp_path / 'out.ics'
+    _ok(bridge.exportCalendarIcs(json.dumps({'dest_path': str(dest), **params})))
+    return parse_ics(dest.read_bytes())
+
+
+@pytest.mark.unit
+def test_export_reads_wall_clock_times_in_the_os_zone_with_dst(bridge, exam, tmp_path, new_york):
+    """A 09:00 plan in July is 13:00Z and one in January 14:00Z. The bridge
+    passed no zone and the builder used today's fixed offset, so one of the
+    two was an hour off whichever season the export ran in."""
+    for day in ('2027-07-05', '2027-01-05'):
+        _ok(bridge.createPlannedSession(json.dumps({'planned_date': day, 'exam_context_id': exam.id,
+                                                    'planned_start_time': '09:00'})))
+    events = _export(bridge, tmp_path, include_past=False)
+    assert sorted(e['DTSTART'][0] for e in events) == ['20270105T140000Z', '20270705T130000Z']
+
+
+@pytest.mark.unit
+def test_export_of_a_21_00_monday_series_names_the_utc_weekday(bridge, exam, tmp_path, new_york):
+    _ok(bridge.createPlannedSession(json.dumps({'planned_date': '2027-01-04', 'exam_context_id': exam.id,
+                                                'planned_start_time': '21:00',
+                                                'recurrence_rule': 'FREQ=WEEKLY;BYDAY=MO;COUNT=4'})))
+    (ev,) = _export(bridge, tmp_path, include_past=False)
+    assert ev['DTSTART'] == ['20270105T020000Z']
+    assert ev['RRULE'] == ['FREQ=WEEKLY;BYDAY=TU;COUNT=4']
+
+
+@pytest.mark.unit
+def test_export_of_a_series_starting_off_its_byday_begins_at_the_first_occurrence(bridge, exam, tmp_path, new_york):
+    _ok(bridge.createPlannedSession(json.dumps({'planned_date': '2026-11-18', 'exam_context_id': exam.id,
+                                                'recurrence_rule': 'FREQ=WEEKLY;BYDAY=MO;COUNT=2'})))
+    (ev,) = _export(bridge, tmp_path, include_past=False)
+    assert ev['DTSTART'] == ['20261123'] and ev['RRULE'] == ['FREQ=WEEKLY;BYDAY=MO;COUNT=2']
+
+
+@pytest.mark.unit
+def test_export_of_a_timed_series_with_until_writes_a_utc_until(bridge, exam, tmp_path, new_york):
+    _ok(bridge.createPlannedSession(json.dumps({'planned_date': '2027-01-05', 'exam_context_id': exam.id,
+                                                'planned_start_time': '09:30',
+                                                'recurrence_rule': 'FREQ=WEEKLY;BYDAY=TU;UNTIL=20270126'})))
+    (ev,) = _export(bridge, tmp_path, include_past=False)
+    assert ev['RRULE'] == ['FREQ=WEEKLY;BYDAY=TU;UNTIL=20270126T143000Z']
+
+
+@pytest.mark.unit
+def test_export_splits_a_dst_crossing_series_into_events(bridge, exam, tmp_path, new_york):
+    """Decision 11 on #778, which never ran while the zone was a fixed offset."""
+    _ok(bridge.createPlannedSession(json.dumps({'planned_date': '2027-03-02', 'exam_context_id': exam.id,
+                                                'planned_start_time': '09:00',
+                                                'recurrence_rule': 'FREQ=WEEKLY;BYDAY=TU;COUNT=4'})))
+    events = _export(bridge, tmp_path, include_past=False)
+    assert all('RRULE' not in e for e in events)
+    assert [e['DTSTART'][0] for e in events] == ['20270302T140000Z', '20270309T140000Z',
+                                                 '20270316T130000Z', '20270323T130000Z']
+
+
+@pytest.mark.unit
+def test_export_works_on_29_february(bridge, exam, tmp_path, monkeypatch):
+    _pin_today(monkeypatch, date(2028, 2, 29))
+    _ok(bridge.createPlannedSession(json.dumps({'planned_date': '2029-02-28', 'exam_context_id': exam.id})))
+    _ok(bridge.createPlannedSession(json.dumps({'planned_date': '2027-02-28', 'exam_context_id': exam.id})))
+    _ok(bridge.createPlannedSession(json.dumps({'planned_date': '2029-03-01', 'exam_context_id': exam.id})))
+    events = _export(bridge, tmp_path, include_past=False)
+    assert sorted(e['DTSTART'][0] for e in events) == ['20270228', '20290228']
+
+
+# ------------------------------------------- export: #1052 follow-up (floating)
+
+
+@pytest.mark.unit
+def test_export_of_an_open_ended_timed_series_is_one_floating_rule(bridge, exam, tmp_path, new_york):
+    """Owner, 2026-11-17: an open-ended timed weekly series exports as one
+    rule in floating local time that never runs out. Until then (PR #1060)
+    it was enumerated, one event per week, up to the end of the export
+    range. The series starts on a Wednesday its BYDAY omits, has a skipped
+    occurrence, and crosses 14 Mar and 7 Nov 2027."""
+    from datetime import datetime, time
+    from database.domains._calendar_recurrence import expand_weekly, parse_rrule
+    from tests.app.test_ical_export import _rfc_expand
+
+    series = _ok(bridge.createPlannedSession(json.dumps({
+        'planned_date': '2026-12-30', 'exam_context_id': exam.id, 'planned_start_time': '21:00',
+        'planned_duration_minutes': 90, 'recurrence_rule': 'FREQ=WEEKLY;BYDAY=MO'})))
+    occ = _ok(bridge.materialiseOccurrence(series['id'], '2027-03-15'))
+    _ok(bridge.setPlannedSessionStatus(occ['id'], 'skipped'))
+    dest = tmp_path / 'out.ics'
+    _ok(bridge.exportCalendarIcs(json.dumps({'dest_path': str(dest), 'include_past': False})))
+    data = dest.read_bytes()
+    events = parse_ics(data)
+    assert len(events) == 1, [e.get('UID') for e in events]
+    (ev,) = events
+    assert ev['DTSTART'] == ['20270104T210000'], "WIMI's first occurrence, in local wall time"
+    assert ev['DTEND'] == ['20270104T223000']
+    assert ev['RRULE'] == ['FREQ=WEEKLY;BYDAY=MO'], 'BYDAY is the local weekday'
+    assert ev['EXDATE'] == ['20270315T210000']
+    assert b'TZID' not in data and 'DURATION' not in ev
+    assert not any(v.endswith('Z') for name in ('DTSTART', 'DTEND', 'EXDATE') for v in ev[name])
+
+    # A client in New York draws exactly WIMI's occurrences, beyond the
+    # export range (a year from 2026-11-17) and across both DST changes.
+    horizon = date(2028, 12, 31)
+    drawn = [i.replace(tzinfo=new_york) for i in _rfc_expand(ev, horizon=horizon)]
+    rule = parse_rrule('FREQ=WEEKLY;BYDAY=MO')
+    wimi = [datetime.combine(d, time(21, 0), tzinfo=new_york)
+            for d in expand_weekly(date(2026, 12, 30), rule, date(2026, 12, 30), horizon)
+            if d != date(2027, 3, 15)]
+    assert drawn == wimi and len(wimi) > 100
+    assert {i.utcoffset() for i in drawn} == {timedelta(hours=-5), timedelta(hours=-4)}
+
+
+@pytest.mark.unit
+def test_export_of_an_open_ended_untimed_series_keeps_its_date_rule(bridge, exam, tmp_path, new_york):
+    _ok(bridge.createPlannedSession(json.dumps({'planned_date': '2027-01-04', 'exam_context_id': exam.id,
+                                                'recurrence_rule': 'FREQ=WEEKLY;BYDAY=MO'})))
+    (ev,) = _export(bridge, tmp_path, include_past=False)
+    assert ev['DTSTART'] == ['20270104'] and ev['_params']['DTSTART'] == 'VALUE=DATE'
+    assert ev['RRULE'] == ['FREQ=WEEKLY;BYDAY=MO']

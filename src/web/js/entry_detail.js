@@ -5,6 +5,32 @@
  * Displays full entry details with media gallery and related topics.
  */
 
+// Toasts are toast.js's (#417), in toast.css's pill look.
+WimiToast.configure({ look: 'pill' });
+
+// The Related Topics panel's Include correct answers view key (#831), one
+// of PreferencesMixin.INCLUDE_CORRECT_VIEWS.
+const RELATED_TOPICS_VIEW = 'entry_detail.related_topics';
+
+/**
+ * Where each marked field of an entry is drawn on this page, for the short
+ * highlight after an assistant's change (#1193 Wave 11).
+ */
+const ENTRY_DETAIL_FIELD_ELEMENTS = {
+    question_id: '#question-id',
+    is_correct: '#result-badge',
+    perceived_difficulty: '#difficulty-badge',
+    user_answer: '[data-testid="detail-user-answer-card"]',
+    correct_answer: '[data-testid="detail-correct-answer-card"]',
+    time_spent_seconds: '#time-spent',
+    primary_subject_ids: '#subject-path',
+    secondary_subject_ids: '#subject-path',
+    tag_ids: '#tags-container',
+    reflection: '#reflection-content',
+    explanation: '#explanation-content',
+    media: '#attachments-panel'
+};
+
 class EntryDetail {
     constructor() {
         // State
@@ -59,6 +85,10 @@ class EntryDetail {
 
         // Update navigation UI after entry data is loaded
         this.updateNavigationUI();
+
+        // #1153 Wave 2 (images), widened by #1193 Wave 11 (the whole
+        // entry): an assistant's change to this entry shows here.
+        this.listenForAssistantChanges();
 
         console.log('Entry Detail ready');
     }
@@ -270,7 +300,9 @@ class EntryDetail {
             // Load media
             await this.loadMedia();
             
-            // Load related topics
+            // Load related topics, under the panel's own Include correct
+            // answers switch (#831, owner 2026-11-19).
+            await this.mountRelatedTopicsSwitch();
             await this.loadRelatedTopics();
 
             // Load all exam subjects for resolving non-entry subject names in note tabs
@@ -300,6 +332,70 @@ class EntryDetail {
         }
     }
     
+    /**
+     * Redraw when an assistant's change lands (#1193 Wave 11; until then
+     * only images were redrawn, #1153 Wave 2). A change marked on the entry
+     * shown reads the whole entry again; a change to a subject, an error
+     * type or a note reads it again too, since their names are drawn here.
+     * The page holds nothing a student types, so there is nothing to
+     * protect, and an image alone still redraws only the attachments. Its
+     * own watcher rather than `AssistantMark.onApplied`: this page draws no
+     * bubbles and so does not load `assistant_mark.js`.
+     */
+    listenForAssistantChanges() {
+        if (typeof AssistantRedraw === 'undefined') return;
+        this.assistantRedraw = AssistantRedraw.watch({
+            name: 'entry-detail',
+            kinds: ['entry', 'subject', 'subject_alias', 'error_type', 'note'],
+            redraw: (marks) => this.redrawForAssistant(marks)
+        });
+    }
+
+    async redrawForAssistant(marks) {
+        if (!this.entry) return true;
+        const here = (marks || []).filter(m => m.target_kind === 'entry'
+            && Number(m.target_id) === Number(this.entryId));
+        const others = (marks || []).filter(m => m.target_kind !== 'entry');
+        if (!here.length && !others.length) return true;
+        if (here.length && !others.length && here.every(m => m.field === 'media')) {
+            await this.reloadAttachments();
+            AssistantRedraw.highlight([document.getElementById('attachments-panel')]);
+            return true;
+        }
+        await AssistantRedraw.keepFocus(() => this.reloadEntryInPlace());
+        const fields = new Set(here.map(m => m.field));
+        const elements = [];
+        fields.forEach(field => {
+            const selector = ENTRY_DETAIL_FIELD_ELEMENTS[field];
+            const el = selector && document.querySelector(selector);
+            if (el) elements.push(el);
+        });
+        if (here.length && !elements.length) elements.push(document.getElementById('main-content'));
+        if (elements.length) {
+            AssistantRedraw.highlight(elements);
+            AssistantRedraw.announce('The assistant changed this entry. The page shows it now.');
+        }
+        return true;
+    }
+
+    /**
+     * Read the entry and what is drawn from it again and redraw it, without
+     * the first load's loading state or its `entry-detail:ready` event (the
+     * Anki panel loads once).
+     */
+    async reloadEntryInPlace() {
+        const result = await api.getEntryWithContext(this.entryId);
+        if (!result || !result.entry) return;
+        this.entry = result.entry;
+        this.context = { session: result.session, exam: result.exam, source: result.source };
+        if (result.exam?.id) this.examContextId = result.exam.id;
+        await this.loadMedia();
+        await this.loadRelatedTopics();
+        await this.loadAllExamSubjects();
+        this.renderEntry();
+        this.updateExportUI();
+    }
+
     /** Re-read and redraw the attachments, e.g. after an Anki image was saved. */
     async reloadAttachments() {
         await this.loadMedia();
@@ -320,21 +416,50 @@ class EntryDetail {
         }
     }
     
+    /**
+     * The Related Topics panel's Include correct answers switch (#831, owner
+     * 2026-11-19), remembered per view like every other. Mounted once; a
+     * change reloads and redraws the panel only. Without the module the
+     * panel counts mistakes, its default.
+     */
+    async mountRelatedTopicsSwitch() {
+        if (this.relatedSwitchMounted || typeof IncludeCorrectSwitch === 'undefined') return;
+        this.relatedSwitchMounted = true;
+        await IncludeCorrectSwitch.load();
+        const host = document.getElementById('related-topics-header');
+        IncludeCorrectSwitch.mount(host, RELATED_TOPICS_VIEW, async () => {
+            await this.loadRelatedTopics();
+            this.renderRelatedTopics();
+        });
+    }
+
+    relatedTopicsIncludeCorrect() {
+        return typeof IncludeCorrectSwitch !== 'undefined'
+            && IncludeCorrectSwitch.isOn(RELATED_TOPICS_VIEW);
+    }
+
     async loadRelatedTopics() {
         if (!this.entry.primary_subjects || this.entry.primary_subjects.length === 0) {
             this.relatedTopics = [];
             return;
         }
         
+        const seq = (this.relatedSeq = (this.relatedSeq || 0) + 1);
         try {
             // Get related subjects based on the first primary subject
             const primarySubject = this.entry.primary_subjects[0];
-            this.relatedTopics = await api.getRelatedSubjects(
+            const related = await api.getRelatedSubjects(
                 primarySubject.id,
                 this.examContextId,
-                4  // Limit to 4 related topics
+                4,  // Limit to 4 related topics
+                this.relatedTopicsIncludeCorrect()
             );
+            // Only the newest request draws, so a quick double change of
+            // the switch cannot leave the older answer on screen.
+            if (seq !== this.relatedSeq) return;
+            this.relatedTopics = related || [];
         } catch (error) {
+            if (seq !== this.relatedSeq) return;
             console.error('Failed to load related topics:', error);
             this.relatedTopics = [];
         }
@@ -585,6 +710,16 @@ class EntryDetail {
     }
     
     renderAnswers() {
+        // #831 Wave 2: a question answered correctly has no wrong answer,
+        // and its reflection is an optional note rather than a reason.
+        const correct = !!this.entry.is_correct;
+        const badge = document.getElementById('result-badge');
+        if (badge) badge.hidden = !correct;
+        const wrongCard = document.querySelector('[data-testid="detail-user-answer-card"]');
+        if (wrongCard) wrongCard.hidden = correct;
+        const title = document.getElementById('reflection-title');
+        if (title) title.textContent = correct ? 'Notes on this question' : 'Reflection';
+
         // User answer
         this.elements.userAnswer.textContent = 
             this.entry.user_answer || 'No answer recorded';
@@ -613,6 +748,9 @@ class EntryDetail {
     renderAttachments() {
         this.elements.attachmentsGrid.innerHTML = '';
         this.elements.attachmentCount.textContent = this.media.length;
+        // An entry with no images reads as one quiet line (detail.css).
+        const panel = document.getElementById('attachments-panel');
+        if (panel) panel.dataset.empty = this.media.length === 0 ? 'true' : 'false';
         
         if (this.media.length === 0) {
             this.elements.attachmentsGrid.style.display = 'none';
@@ -632,12 +770,17 @@ class EntryDetail {
             if (item.thumbnail_url) {
                 const img = document.createElement('img');
                 img.src = item.thumbnail_url;
-                img.alt = item.user_filename || item.original_filename || 'Attachment';
+                // #1031: the caption is the alt text, else the file name.
+                img.alt = WimiMediaCaption.altText(item, 'Attachment');
                 thumb.appendChild(img);
             } else {
                 const placeholder = document.createElement('span');
                 placeholder.className = 'placeholder-icon';
                 placeholder.textContent = '🖼️';
+                // #1031: an image whose file is missing is still described
+                // by its caption (or name), not by an emoji.
+                placeholder.setAttribute('role', 'img');
+                placeholder.setAttribute('aria-label', WimiMediaCaption.altText(item, 'Attachment'));
                 thumb.appendChild(placeholder);
             }
             
@@ -652,6 +795,20 @@ class EntryDetail {
 
             thumb.addEventListener('click', () => this.openLightbox(index));
 
+            // #1031: the caption sits under the thumbnail, as text. The
+            // thumbnail and its caption share one cell so they stay together
+            // in the grid's flex row.
+            const captionLine = WimiMediaCaption.captionElement(item, {
+                className: 'attachment-caption',
+                testid: `detail-attachment-caption-${index}`,
+            });
+            if (captionLine) {
+                const cell = document.createElement('figure');
+                cell.className = 'attachment-cell';
+                cell.append(thumb, captionLine);
+                this.elements.attachmentsGrid.appendChild(cell);
+                return;
+            }
             this.elements.attachmentsGrid.appendChild(thumb);
         });
     }
@@ -750,9 +907,20 @@ class EntryDetail {
         container.style.display = '';
         for (const tab of tabData) {
             const btn = document.createElement('button');
+            btn.type = 'button';
             btn.className = 'notes-tab';
             btn.dataset.key = tab.key;
-            btn.textContent = `${tab.label} (${tab.count})`;
+            // A subject's full name can run to a sentence. The tab shows one
+            // line and truncates (detail.css); the name stays whole in the
+            // tooltip and in the accessible name, which is the text.
+            const label = document.createElement('span');
+            label.className = 'notes-tab-label';
+            label.textContent = tab.label;
+            const count = document.createElement('span');
+            count.className = 'notes-tab-count';
+            count.textContent = `(${tab.count})`;
+            btn.append(label, ' ', count);
+            btn.title = `${tab.label} (${tab.count})`;
             // Testid: 'detail-notes-tab-general' or 'detail-notes-tab-subject-{subjectId}'
             // tab.key is already either 'general' or 'subject-{id}'
             btn.setAttribute('data-testid', `detail-notes-tab-${tab.key}`);
@@ -769,6 +937,7 @@ class EntryDetail {
         if (tabContainer) {
             tabContainer.querySelectorAll('.notes-tab').forEach(btn => {
                 btn.classList.toggle('active', btn.dataset.key === key);
+                btn.setAttribute('aria-pressed', btn.dataset.key === key ? 'true' : 'false');
             });
         }
 
@@ -1021,8 +1190,13 @@ class EntryDetail {
         if (!item) return;
         
         this.elements.lightboxImage.src = item.full_url || item.thumbnail_url || '';
-        this.elements.lightboxCaption.textContent = 
-            item.user_filename || item.original_filename || `Image ${this.currentMediaIndex + 1}`;
+        // #1031: the caption when there is one, else the file name; the
+        // image's alt follows the same rule.
+        this.elements.lightboxImage.alt =
+            WimiMediaCaption.altText(item, `Image ${this.currentMediaIndex + 1}`);
+        this.elements.lightboxCaption.textContent =
+            WimiMediaCaption.caption(item)
+            || item.user_filename || item.original_filename || `Image ${this.currentMediaIndex + 1}`;
         
         // Update nav visibility
         const showNav = this.media.length > 1;

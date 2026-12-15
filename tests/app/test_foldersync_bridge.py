@@ -122,7 +122,7 @@ def test_linking_then_reading_back_is_the_checkbox_becoming_checked(bridge, fold
 
 @pytest.mark.unit
 def test_unlinking_leaves_the_folder_alone(bridge, folder):
-    """Unticking a checkbox must never be destructive."""
+    """Unchecking a checkbox must never be destructive."""
     _run(bridge, kind="link", folder=str(folder), provider_id="box")
     _run(bridge, kind="push")
     before = sorted(p.name for p in (folder / "WIMI").rglob("*"))

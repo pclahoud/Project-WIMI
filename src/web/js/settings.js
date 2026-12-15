@@ -42,11 +42,7 @@ class SettingsPage {
             show_mistake_patterns: true,
             show_subject_breakdown: true,
             show_time_analytics: true,
-            // #133 -- off means one number plus the Weight Sources card,
-            // which is the full information either way.
-            efficiency_show_confidence_band: false,
             // #60, decided on #380: 0.80 by default, 0.10-0.95 by 0.05.
-            relation_confidence_threshold: 0.8,
             calendar_default_view: 'week',
             calendar_time_slot_minutes: 30,
             show_weekend_in_calendar: true,
@@ -62,6 +58,8 @@ class SettingsPage {
             realtime_update_delay_ms: 1500,
             mcp_server_enabled: false,
             mcp_server_port: 8000,
+            // #984 Wave 1: off by default (decision 9).
+            mcp_write_enabled: false,
             // Question Banks (#509). All three are user-level choices with a
             // control on this page, and they were missing here -- the case the
             // comment below warns about. pane_default_source_id goes back to
@@ -144,11 +142,11 @@ class SettingsPage {
             this.setupHotkeyCapture();
             this.setupUnsavedChangesGuard();
             await this.loadSettings();
+            this.listenForAssistantChanges();
             await this.initExamAnalytics();
             await this.initProfileSection();
             await this.initQuestionBanks();
             await this.initSpeechToText();
-            await this.initRelatedTopics();
             await this.initAddons();
             await this.initFolderSync();
             await this.refreshMcpStatus();
@@ -337,16 +335,6 @@ class SettingsPage {
                 return;
             }
 
-            // ------ Range inputs ------
-            if (el.type === 'range') {
-                el.addEventListener('input', () => {
-                    const value = parseFloat(el.value);
-                    this._showRangeValue(el, value);
-                    this._onFieldChange(field, value);
-                });
-                return;
-            }
-
             // ------ Checkboxes ------
             if (el.type === 'checkbox') {
                 el.addEventListener('change', () => {
@@ -402,30 +390,14 @@ class SettingsPage {
     }
 
     /**
-     * Write a range input's value into its group's `.range-value` and onto
-     * `aria-valuetext`.
-     *
-     * The group class is `.range-group`, the one settings.css styles. This
-     * code used to look for `.range-input-group`, which nothing in the markup
-     * or the stylesheet carries, so no slider on this page had ever shown its
-     * value. `data-display="percent"` renders 0.8 as "80%", and a screen
-     * reader hears the same words as the label shows rather than "0.8".
-     */
-    _showRangeValue(el, value) {
-        const text = el.dataset.display === 'percent'
-            ? Math.round(value * 100) + '%'
-            : String(value);
-        el.setAttribute('aria-valuetext', text);
-        const group = el.closest('.range-group');
-        const display = group ? group.querySelector('.range-value') : null;
-        if (display) display.textContent = text;
-    }
-
-    /**
      * Centralized handler for any field change.
      */
     _onFieldChange(field, value) {
         if (!this.currentPreferences) return;
+
+        // The student changed this setting (#1117 decision 3): the
+        // assistant's bubble on it goes.
+        this._preferenceEdited(field === 'font_size_base_px' ? 'font_size_scale' : field);
 
         // Convert font size px → internal scale value
         if (field === 'font_size_base_px') {
@@ -444,6 +416,149 @@ class SettingsPage {
         if (this.VISUAL_FIELDS.includes(field)) {
             this.applyLivePreview();
         }
+    }
+
+    // =========================================================================
+    // The assistant's bubbles (#1117 Wave 4)
+    // =========================================================================
+    //
+    // A preference an assistant changed (settings.update_preferences) carries
+    // "Entered by the AI assistant" beside its control, and a question bank it
+    // made or changed carries one on its row, until the student changes that
+    // thing. The bubble is built by assistant_mark.js and carries NO
+    // data-field: the page's flat save reads every [data-field], and a bubble
+    // posting a key would be #476's unknown-key failure. Undo is refused while
+    // the page has unsaved changes.
+
+    /** The control a preference's bubble sits beside: its .form-group. */
+    _preferenceAnchor(field) {
+        const name = field === 'font_size_scale' ? 'font_size_base_px' : field;
+        // Matched by reading each control's attribute rather than by a
+        // selector naming it, so this file names no field it does not own.
+        const control = Array.from(document.querySelectorAll('[data-field]'))
+            .find(el => el.getAttribute('data-field') === name);
+        if (!control) return null;
+        return control.closest('.form-group') || control.parentElement;
+    }
+
+    _markOptions(mark, label, onUndone) {
+        return {
+            fieldLabel: label,
+            confirm: AssistantMark.confirmFor(mark),
+            beforeUndo: () => (this.isDirty
+                ? 'Save or cancel your own changes first. Undo puts back only what the assistant changed.'
+                : null),
+            onUndone: onUndone,
+            onRefused: () => {}
+        };
+    }
+
+    async drawPreferenceMarks() {
+        if (typeof AssistantMark === 'undefined') return;
+        const token = (this._prefMarksToken = (this._prefMarksToken || 0) + 1);
+        const marks = await AssistantMark.fetchMarks('preferences', [0]);
+        if (token !== this._prefMarksToken) return;
+        AssistantMark.unmountAll(document, 'settings-pref-mark-');
+        this._prefMarks = AssistantMark.latestByField(marks);
+        Object.entries(this._prefMarks).forEach(([field, mark]) => {
+            const anchor = this._preferenceAnchor(field);
+            if (!anchor) return;
+            const label = anchor.querySelector('label');
+            const opts = this._markOptions(mark,
+                label ? label.textContent.trim() : 'this setting',
+                (result) => this._afterAssistantUndo(result));
+            opts.key = `settings-pref-mark-${field}`;
+            opts.where = 'append';
+            AssistantMark.mount(anchor, mark, opts);
+        });
+    }
+
+    _preferenceEdited(field) {
+        if (typeof AssistantMark === 'undefined' || !this._prefMarks || !this._prefMarks[field]) return;
+        delete this._prefMarks[field];
+        AssistantMark.unmount(`settings-pref-mark-${field}`);
+        AssistantMark.edited('preferences', 0, field);
+    }
+
+    async _afterAssistantUndo(result) {
+        this.showToast((result && result.message) || 'The assistant\'s change was undone.', 'success');
+        await this.loadSettings();
+        this.applyLivePreview();
+        if (window.eventBus) eventBus.emit('settings:changed', this.currentPreferences);
+    }
+
+    /**
+     * An assistant changed a preference or a question bank while this page
+     * is open: show it, unless the student has unsaved changes here, which
+     * are never overwritten.
+     */
+    listenForAssistantChanges() {
+        if (typeof AssistantMark === 'undefined') return;
+        // settings_bank_memory.js says when the student pointed one of a
+        // bank's categories at a subject, or forgot one.
+        window.addEventListener('wimi:bank-categories-edited', (e) => {
+            const bankId = e && e.detail ? Number(e.detail.bankId) : NaN;
+            if (Number.isInteger(bankId)) this._questionBankEdited(bankId, 'category_subjects');
+        });
+        AssistantMark.onApplied(['preferences', 'question_source'], (event, marks) => {
+            if (marks.some(m => m.target_kind === 'question_source')) {
+                this.initQuestionBanks();
+            }
+            if (!marks.some(m => m.target_kind === 'preferences')) return;
+            if (this.isDirty) {
+                this.showToast('The assistant changed a setting. Your unsaved changes are kept; save or cancel them to see its change.', 'info');
+                return;
+            }
+            this.loadSettings().then(() => this.applyLivePreview());
+        });
+    }
+
+    /** The bubbles on the question banks listed (#1117 Wave 4). */
+    async drawQuestionBankMarks() {
+        if (typeof AssistantMark === 'undefined') return;
+        const container = document.getElementById('questionBankList');
+        if (!container) return;
+        const token = (this._bankMarksToken = (this._bankMarksToken || 0) + 1);
+        const marks = await AssistantMark.fetchMarks('question_source',
+            (this._questionBanks || []).map(b => b.id));
+        if (token !== this._bankMarksToken) return;
+        AssistantMark.unmountAll(container, 'settings-qbank-mark-');
+        this._bankMarks = AssistantMark.byTarget(marks);
+        this._bankMarks.forEach((list, bankId) => {
+            const item = container.querySelector(`[data-testid="settings-qbank-item-${bankId}"]`);
+            if (!item) return;
+            const bank = (this._questionBanks || []).find(b => b.id === bankId);
+            const name = bank ? bank.name : 'this bank';
+            const byField = AssistantMark.latestByField(list);
+            const categories = byField.category_subjects;
+            delete byField.category_subjects;
+            const rest = AssistantMark.newest(Object.values(byField));
+            const undone = (result) => {
+                this.showToast((result && result.message) || 'The assistant\'s change was undone.', 'success');
+                this.initQuestionBanks();
+            };
+            if (rest) {
+                const row = item.querySelector('.qbank-row');
+                const opts = this._markOptions(rest, name, undone);
+                opts.key = `settings-qbank-mark-${bankId}`;
+                opts.where = 'after';
+                if (row) AssistantMark.mount(row, rest, opts);
+            }
+            if (categories) {
+                const opts = this._markOptions(categories,
+                    `where ${name}'s categories go`, undone);
+                opts.key = `settings-qbank-mark-${bankId}-categories`;
+                opts.where = 'append';
+                AssistantMark.mount(item, categories, opts);
+            }
+        });
+    }
+
+    /** The student changed `field` of a question bank: its bubble goes. */
+    async _questionBankEdited(bankId, field) {
+        if (typeof AssistantMark === 'undefined') return;
+        await AssistantMark.edited('question_source', bankId, field);
+        await this.drawQuestionBankMarks();
     }
 
     /**
@@ -568,6 +683,9 @@ class SettingsPage {
             this.originalPreferences = JSON.parse(JSON.stringify(prefs));
             this.currentPreferences = JSON.parse(JSON.stringify(prefs));
             this.populateForm(prefs);
+            // #1117 Wave 4: the assistant's bubbles on the preferences it
+            // changed. Not awaited: a slow read must not hold the page.
+            this.drawPreferenceMarks();
             // This clearDirty() is only honest because the page ships `inert`
             // and is not released until init() finishes (#119). populateForm()
             // above overwrites every [data-field] control, so without the gate
@@ -627,13 +745,6 @@ class SettingsPage {
                 const textInput = group.querySelector('input[type="text"]');
                 if (colorInput) colorInput.value = value;
                 if (textInput) textInput.value = value;
-                return;
-            }
-
-            // ------ Range inputs ------
-            if (el.type === 'range') {
-                el.value = value;
-                this._showRangeValue(el, value);
                 return;
             }
 
@@ -916,9 +1027,14 @@ class SettingsPage {
             this.populateForm(updated);
             this.revertLivePreview();
             this.clearDirty();
+            // The student reset every setting Save covers, the assistant's
+            // ones included: their bubbles go (#1117 decision 3).
+            if (typeof AssistantMark !== 'undefined' && this._prefMarks) {
+                Object.keys(this._prefMarks).forEach(field => this._preferenceEdited(field));
+            }
             // Reset writes mcp_server_enabled: false like any other default, so
             // it has to stop the server the way Save would (#707). Before this
-            // the box read unticked while the server kept listening until the
+            // the box read unchecked while the server kept listening until the
             // next launch.
             await this._reconcileMcpServer(storedBefore, updated);
             this.showToast('Everything Save covers is back to its default', 'success');
@@ -1115,7 +1231,11 @@ class SettingsPage {
     static RESERVED_COMBOS = new Set([
         'Ctrl+S', 'Ctrl+C', 'Ctrl+V', 'Ctrl+Z', 'Ctrl+X', 'Ctrl+A', 'Ctrl+P', 'Ctrl+F',
         'Meta+S', 'Meta+C', 'Meta+V', 'Meta+Z', 'Meta+X', 'Meta+A', 'Meta+P', 'Meta+F',
-        'Tab', 'Escape', 'F5', 'F12'
+        'Tab', 'Escape', 'F5', 'F12',
+        // #1030: the entry form moves between entries on these. A binding
+        // saved before they were reserved keeps working: the entry form
+        // yields its chord to a timer hotkey on the same keys.
+        'Alt+PageUp', 'Alt+PageDown'
     ]);
 
     /**
@@ -1170,7 +1290,9 @@ class SettingsPage {
 
                 // Check reserved
                 if (SettingsPage.RESERVED_COMBOS.has(combo)) {
-                    this._showConflictWarning(`"${combo}" is reserved by the application.`);
+                    this._showConflictWarning(combo.startsWith('Alt+Page')
+                        ? `"${combo}" moves between entries on the entry form.`
+                        : `"${combo}" is reserved by the application.`);
                     return;
                 }
 
@@ -1416,11 +1538,20 @@ class SettingsPage {
         }
 
         try {
-            const [paneSources, allSources] = await Promise.all([
+            // The exams too (#989): each bank lists the exams it is on, as
+            // checkboxes. Suspended exams are included, since a bank can be
+            // listed on one, and are labelled so.
+            const [paneSources, allSources, exams] = await Promise.all([
                 api.getPaneSources(),
-                api.getQuestionSources()
+                api.getQuestionSources(),
+                api.getAllExamContexts(false)
             ]);
             this._questionBanks = this._mergeQuestionBanks(paneSources, allSources);
+            this._qbankExams = (exams || []).map(ex => ({
+                id: ex.id,
+                name: ex.exam_name || '',
+                suspended: ex.is_active === false || ex.is_active === 0
+            }));
         } catch (e) {
             console.error('Failed to load question banks:', e);
             this._questionBanks = null;
@@ -1437,14 +1568,16 @@ class SettingsPage {
      *
      * @param {Array<object>} paneSources - From getPaneSources().
      * @param {Array<object>} allSources - From getQuestionSources().
-     * @returns {Array<object>} Rows of {id, name, url, desktopSite}.
+     * @returns {Array<object>} Rows of {id, name, url, desktopSite, examIds}.
      */
     _mergeQuestionBanks(paneSources, allSources) {
+        const examsOf = new Map((allSources || []).map(s => [s.id, (s.exam_ids || []).slice()]));
         const withUrl = (paneSources || []).map(s => ({
             id: s.id,
             name: s.source_name || '',
             url: s.url || '',
-            desktopSite: !!s.desktop_site
+            desktopSite: !!s.desktop_site,
+            examIds: examsOf.get(s.id) || []
         }));
 
         const seen = new Set(withUrl.map(s => s.id));
@@ -1454,7 +1587,8 @@ class SettingsPage {
                 id: s.id,
                 name: s.source_name || '',
                 url: '',
-                desktopSite: false
+                desktopSite: false,
+                examIds: (s.exam_ids || []).slice()
             }))
             .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -1513,8 +1647,17 @@ class SettingsPage {
             return;
         }
 
+        // Banks that share a name but were not merged by m040, because their
+        // addresses or types differ (#989 decision 2). Said on each of them.
+        const nameKey = b => String(b.name || '').trim().toLowerCase();
+        const sharing = new Map();
+        banks.forEach(b => sharing.set(nameKey(b), (sharing.get(nameKey(b)) || 0) + 1));
+
         banks.forEach(bank => {
             const hasUrl = !!bank.url;
+            const item = document.createElement('div');
+            item.className = 'qbank-item';
+            item.setAttribute('data-testid', 'settings-qbank-item-' + bank.id);
             const row = document.createElement('div');
             row.className = 'qbank-row';
             row.dataset.sourceId = String(bank.id);
@@ -1542,18 +1685,248 @@ class SettingsPage {
                       '</label>'
                     : '<span class="qbank-row-nodesktop" aria-hidden="true">&mdash;</span>');
 
-            container.appendChild(row);
+            item.appendChild(row);
+            const footer = document.createElement('div');
+            footer.className = 'qbank-item-footer';
+            footer.appendChild(this._renderQuestionBankExams(bank));
+            // #989 (owner 2026-11-12): a bank is deleted everywhere here, and
+            // only here; session setup only takes it off one exam. Not a
+            // data-field: it acts at once, behind its own confirmation.
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'btn btn-danger btn-sm qbank-row-delete';
+            del.setAttribute('data-testid', 'settings-qbank-delete-' + bank.id);
+            del.textContent = 'Delete';
+            del.setAttribute('aria-label', 'Delete ' + bank.name);
+            del.addEventListener('click', () => this.handleQuestionBankDelete(bank));
+            footer.appendChild(del);
+            item.appendChild(footer);
+            if (sharing.get(nameKey(bank)) > 1) {
+                const note = document.createElement('p');
+                note.className = 'qbank-note';
+                note.setAttribute('data-testid', 'settings-qbank-shared-name-' + bank.id);
+                note.textContent = 'Another bank has this name. They were kept '
+                    + 'separate because their web addresses or types differ.';
+                item.appendChild(note);
+            }
+            // #831 Wave 4: what WIMI remembers about this bank for block
+            // results (settings_bank_memory.js). Behind a typeof check, so a
+            // missing script leaves the rest of the panel working.
+            if (typeof SettingsBankMemory !== 'undefined') {
+                try {
+                    SettingsBankMemory.mount(item, bank);
+                } catch (e) {
+                    console.error('Bank memory failed to draw:', e);
+                }
+            }
+            container.appendChild(item);
 
             const urlInput = row.querySelector('.qbank-row-url');
             if (urlInput) {
                 urlInput.addEventListener('change', () => this.handleQuestionBankUrl(bank, urlInput));
             }
 
-            const toggle = row.querySelector('input[type="checkbox"]');
+            const toggle = row.querySelector('.qbank-row-desktop input[type="checkbox"]');
             if (toggle) {
                 toggle.addEventListener('change', () => this.handleQuestionBankDesktopSite(bank, toggle));
             }
         });
+        this.drawQuestionBankMarks();
+    }
+
+    /**
+     * The exams a bank is listed on, as checkboxes (#989). They save
+     * themselves through setQuestionSourceExams the moment one changes, so
+     * none carries data-field: the list lives in question_source_exams, not
+     * in user_preferences, and the page's flat save would post an unknown key.
+     * Built from nodes, so an exam's name is never markup.
+     */
+    _renderQuestionBankExams(bank) {
+        const box = document.createElement('fieldset');
+        box.className = 'qbank-exams';
+        box.setAttribute('data-testid', 'settings-qbank-exams-' + bank.id);
+        const legend = document.createElement('legend');
+        legend.className = 'qbank-exams-legend';
+        legend.textContent = 'Listed on';
+        box.appendChild(legend);
+
+        const none = document.createElement('span');
+        none.className = 'qbank-exams-none';
+        none.setAttribute('data-testid', 'settings-qbank-none-' + bank.id);
+        none.textContent = 'On no exam';
+
+        const exams = this._qbankExams || [];
+        const boxes = [];
+        exams.forEach(exam => {
+            const label = document.createElement('label');
+            label.className = 'qbank-exam';
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.value = String(exam.id);
+            input.setAttribute('data-testid', 'settings-qbank-exam-' + bank.id + '-' + exam.id);
+            input.checked = (bank.examIds || []).includes(exam.id);
+            const text = document.createElement('span');
+            text.textContent = exam.suspended ? exam.name + ' (suspended)' : exam.name;
+            label.appendChild(input);
+            label.appendChild(text);
+            box.appendChild(label);
+            boxes.push(input);
+        });
+        box.appendChild(none);
+
+        const showNone = () => { none.hidden = boxes.some(b => b.checked); };
+        showNone();
+        boxes.forEach(input => {
+            input.addEventListener('change', () => this.handleQuestionBankExams(bank, boxes, input, showNone));
+        });
+        return box;
+    }
+
+    /**
+     * Delete a bank everywhere, after a dialog naming every exam it is on
+     * (#989, owner 2026-11-12). The delete is the existing soft delete
+     * (is_active = 0), so sessions that used the bank keep their record.
+     */
+    async handleQuestionBankDelete(bank) {
+        const nameOf = new Map((this._qbankExams || []).map(e => [e.id, e.name]));
+        const exams = (bank.examIds || []).map(id => nameOf.get(id)).filter(Boolean);
+        const ok = await this.confirmQuestionBankDelete(bank.name, exams);
+        if (!ok) return;
+        try {
+            await api.deleteQuestionSource(bank.id);
+        } catch (e) {
+            console.error('Failed to delete a question bank:', e);
+            this.showToast('Could not delete ' + bank.name + '. Try again.', 'error');
+            return;
+        }
+        this._questionBanks = (this._questionBanks || []).filter(b => b.id !== bank.id);
+        this.renderQuestionBanks();
+        this._announceQuestionBanksChanged();
+        this.showToast(bank.name + ' deleted', 'success');
+    }
+
+    /**
+     * The delete dialog. Resolves true for Delete. The shared modal pattern
+     * (#318/#319), as confirmFolderSyncWarnings: role, aria-modal and the
+     * name in the markup, modal_dialog.js moves focus in and back. Built from
+     * nodes, so a bank's or an exam's name is never markup. Escape is stopped
+     * here because the page's own Escape discards unsaved settings.
+     */
+    confirmQuestionBankDelete(bankName, examNames) {
+        return new Promise(resolve => {
+            const make = (tag, cls, text) => {
+                const n = document.createElement(tag);
+                if (cls) n.className = cls;
+                if (text !== undefined) n.textContent = text;
+                return n;
+            };
+            const host = make('div', 'qbank-delete-modal');
+            host.setAttribute('data-testid', 'settings-qbank-delete-modal');
+            const backdrop = make('div', 'modal-backdrop');
+            const surface = make('div', 'modal-content');
+            surface.setAttribute('data-modal-surface', '');
+            surface.setAttribute('role', 'dialog');
+            surface.setAttribute('aria-modal', 'true');
+            surface.setAttribute('aria-labelledby', 'qbank-delete-title');
+            surface.setAttribute('aria-describedby', 'qbank-delete-lede');
+
+            const header = make('div', 'modal-header');
+            const title = make('h2', null, 'Delete ' + bankName + '?');
+            title.id = 'qbank-delete-title';
+            header.appendChild(title);
+
+            const body = make('div', 'modal-body');
+            const lede = make('p', null, examNames.length
+                ? 'This deletes the bank from every exam it is listed on:'
+                : 'This bank is on no exam. Deleting it removes it from this list.');
+            lede.id = 'qbank-delete-lede';
+            body.appendChild(lede);
+            if (examNames.length) {
+                const list = make('ul', 'qbank-delete-exams');
+                list.setAttribute('data-testid', 'settings-qbank-delete-exams');
+                examNames.forEach(name => list.appendChild(make('li', null, name)));
+                body.appendChild(list);
+            }
+            body.appendChild(make('p', null,
+                'Sessions you logged with it keep their record of which bank they used.'));
+
+            const footer = make('div', 'modal-footer');
+            const cancel = make('button', 'btn-secondary', 'Cancel');
+            cancel.type = 'button';
+            cancel.setAttribute('data-testid', 'settings-qbank-delete-cancel');
+            const confirm = make('button', 'btn-danger', 'Delete');
+            confirm.type = 'button';
+            confirm.setAttribute('data-testid', 'settings-qbank-delete-confirm');
+            footer.appendChild(cancel);
+            footer.appendChild(confirm);
+
+            surface.appendChild(header);
+            surface.appendChild(body);
+            surface.appendChild(footer);
+            host.appendChild(backdrop);
+            host.appendChild(surface);
+
+            const finish = (answer) => {
+                host.removeEventListener('keydown', onKey);
+                if (host.parentNode) host.parentNode.removeChild(host);
+                resolve(answer);
+            };
+            const onKey = (e) => {
+                if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    finish(false);
+                }
+            };
+            host.addEventListener('keydown', onKey);
+            backdrop.addEventListener('click', () => finish(false));
+            cancel.addEventListener('click', () => finish(false));
+            confirm.addEventListener('click', () => finish(true));
+            document.body.appendChild(host);
+        });
+    }
+
+    /**
+     * Tell the Anki panel on this page that a bank's exams changed, so its
+     * per-exam bank list is read again (settings_anki.js listens).
+     */
+    _announceQuestionBanksChanged() {
+        try {
+            window.dispatchEvent(new CustomEvent('wimi:question-banks-changed'));
+        } catch (e) {
+            console.warn('Could not announce the question bank change:', e);
+        }
+    }
+
+    async handleQuestionBankExams(bank, boxes, changed, showNone) {
+        const wanted = boxes.filter(b => b.checked).map(b => Number(b.value));
+        showNone();
+        try {
+            const saved = await api.setQuestionSourceExams(bank.id, wanted);
+            bank.examIds = (saved && saved.exam_ids) || wanted;
+            this._questionBankEdited(bank.id, 'exam_ids');
+            this._announceQuestionBanksChanged();
+        } catch (e) {
+            console.error('Failed to save the exams for a question bank:', e);
+            changed.checked = !changed.checked;
+            showNone();
+            this.showToast('Could not save the exams for ' + bank.name + '. Try again.', 'error');
+            return;
+        }
+        this.showToast(bank.name + ' saved', 'success');
+        // #831 Wave 4 (owner, comment 14474): a bank just listed on an exam
+        // may copy a results format it already has on another exam.
+        if (changed.checked && typeof BankFormatOffer !== 'undefined') {
+            const exam = (this._qbankExams || []).find(e => e.id === Number(changed.value));
+            const copied = await BankFormatOffer.afterLink(bank.id, Number(changed.value),
+                bank.name, exam ? exam.name : '');
+            if (copied) {
+                this.showToast(copied.copied
+                    ? 'Copied the results format to ' + (exam ? exam.name : 'that exam')
+                    : 'The format was not copied: ' + copied.error,
+                copied.copied ? 'success' : 'error');
+            }
+        }
     }
 
     /**
@@ -1579,6 +1952,7 @@ class SettingsPage {
         const hadUrl = !!bank.url;
         bank.url = url;
         if (!url) bank.desktopSite = false;
+        await this._questionBankEdited(bank.id, 'url');
 
         this.showToast(url ? 'Address saved' : 'Address removed', 'success');
 
@@ -1929,34 +2303,11 @@ class SettingsPage {
      * @param {'success'|'error'|'info'} type - Visual style
      */
     showToast(message, type = 'info') {
-        // Reuse existing toast element or create one
-        let toast = document.querySelector('.settings-toast');
-        if (!toast) {
-            toast = document.createElement('div');
-            toast.className = 'settings-toast';
-            document.body.appendChild(toast);
-        }
-
-        // Clear any pending hide timer
-        if (this._toastTimer) {
-            clearTimeout(this._toastTimer);
-            this._toastTimer = null;
-        }
-
-        // Remove previous type classes and visible state so we can re-trigger
-        toast.classList.remove('visible', 'success', 'error', 'info');
-        toast.textContent = message;
-        toast.classList.add(type);
-
-        // Force reflow before adding visible class so the transition re-fires
-        void toast.offsetWidth;
-        toast.classList.add('visible');
-
-        // Auto-hide after 3 seconds
-        this._toastTimer = setTimeout(() => {
-            toast.classList.remove('visible');
-            this._toastTimer = null;
-        }, 3000);
+        // toast.js's, since #417: one implementation for every page, announced
+        // through a live region that exists before the first toast (this
+        // page's own copy was never announced). The 'settings' look keeps
+        // settings.css's single reused .settings-toast element.
+        WimiToast.show({ type, title: message });
     }
 
     // =========================================================================
@@ -2124,19 +2475,53 @@ class SettingsPage {
         });
     }
 
-    _copyToClipboard(text, btn) {
-        navigator.clipboard.writeText(text).then(() => {
-            const original = btn.textContent;
-            btn.textContent = 'Copied!';
-            btn.classList.add('copied');
-            setTimeout(() => {
-                btn.textContent = original;
-                btn.classList.remove('copied');
-            }, 2000);
-        }).catch(() => {
-            // Fallback for environments where clipboard API isn't available
-            this.showToast('Could not copy to clipboard', 'error');
-        });
+    /**
+     * Copy a block through the Qt bridge, then a scratch textarea (#948).
+     *
+     * This used navigator.clipboard alone. In QtWebEngine that raises a
+     * ClipboardReadWrite permission request, nothing answers one for WIMI's
+     * own pages, and the promise never settles: no "Copied!", no error
+     * toast, an empty clipboard. The bridge is the route the import guide,
+     * entry detail and export dialog already take first. navigator.clipboard
+     * is deliberately not tried, because a hang there would leave the
+     * button with no answer at all.
+     */
+    async _copyToClipboard(text, btn) {
+        let copied = false;
+        if (typeof api !== 'undefined' && api.copyToClipboard) {
+            try {
+                await api.copyToClipboard(text);
+                copied = true;
+            } catch (e) {
+                // Bridge unavailable; fall through.
+            }
+        }
+        if (!copied) {
+            const scratch = document.createElement('textarea');
+            scratch.value = text;
+            scratch.setAttribute('readonly', 'readonly');
+            scratch.style.position = 'fixed';
+            scratch.style.opacity = '0';
+            document.body.appendChild(scratch);
+            try {
+                scratch.select();
+                copied = document.execCommand('copy');
+            } catch (e) {
+                copied = false;
+            }
+            scratch.remove();
+        }
+        if (!copied) {
+            this.showToast('Could not copy to clipboard. Select the text and press Ctrl+C.', 'error');
+            return;
+        }
+        const original = btn.textContent;
+        btn.textContent = 'Copied!';
+        btn.classList.add('copied');
+        setTimeout(() => {
+            btn.textContent = original;
+            btn.classList.remove('copied');
+        }, 2000);
     }
     // =========================================================================
     // Folder Sync (#123)
@@ -2414,7 +2799,7 @@ class SettingsPage {
         }
     }
 
-    /** Ticking the box links; unticking unlinks. That is all the state there is. */
+    /** Checking the box links; unchecking unlinks. That is all the state there is. */
     async toggleFolderSync(wanted) {
         if (!wanted) {
             try {
@@ -2428,7 +2813,7 @@ class SettingsPage {
         }
         const linked = await this.chooseFolderSyncFolder();
         if (!linked) {
-            // Cancelled or refused: the box must not stay ticked claiming a
+            // Cancelled or refused: the box must not stay checked claiming a
             // link that does not exist.
             await this.renderFolderSyncLink();
         }
@@ -3457,7 +3842,7 @@ class SettingsPage {
                 // reading the payload and never by a catch.
                 const error = report.error || {};
                 if (error.kind === 'download_cancelled') {
-                    this.showToast('Download cancelled. Nothing was kept.', 'info');
+                    this.showToast('Download canceled. Nothing was kept.', 'info');
                 } else {
                     this._setSttDownloadError(
                         this._sttDownloadFailureText(error), error.retryable);
@@ -3650,428 +4035,23 @@ class SettingsPage {
         }
         await this.refreshSpeechToText();
     }
-
-    // =====================================================================
-    // Related Topics: the availability line and the model download (#60)
-    // =====================================================================
-    //
-    // Owner's decision (#5179, #5183): a machine that cannot extract gets
-    // **one line in Settings and silence everywhere else**. This is that
-    // line. Five states, three of them actionable with three different
-    // actions, which is why they cannot share a sentence -- telling somebody
-    // their computer cannot run this, when what they have is the smaller
-    // download, is false.
-    //
-    // The dial below is NOT hidden or disabled in the states where nothing
-    // can run. `relation_confidence_threshold` is `user_preferences`, so it
-    // travels in a `.wimi` (m028): a student on the default build is setting
-    // it for the machine that took the larger download. Hiding it there
-    // would make a travelling preference unsettable on whichever machine
-    // happens to be in front of them.
-
-    /** Poll interval for a running download. Matches the speech panel's. */
-    get RELATIONS_POLL_MS() { return 400; }
-
-    async initRelatedTopics() {
-        // Feature-detect as the speech and question-bank sections do, so the
-        // page still works against a build whose api layer predates this.
-        // The nav item goes with it -- a panel that cannot report anything
-        // should not be reachable.
-        if (typeof api.getRelationExtractionStatus !== 'function') {
-            const navItem = document.querySelector(
-                '.settings-nav-item[data-panel="related_topics"]');
-            if (navItem) navItem.style.display = 'none';
-            return;
-        }
-
-        this._relationsDownloadJobId = null;
-        this._relationsStatus = null;
-
-        this.bindClick('relationsDownloadBtn', () => this.startRelationsDownload());
-        this.bindClick('relationsCancelDownloadBtn', () => this.cancelRelationsDownload());
-        this.bindClick('relationsDiscardBtn', () => this.discardRelationsDownload());
-
-        await this.refreshRelatedTopics();
-    }
-
-    /** Re-read the status and repaint the line and the buttons from it. */
-    async refreshRelatedTopics() {
-        let status = null;
-        let failure = '';
-        try {
-            status = await api.getRelationExtractionStatus();
-        } catch (e) {
-            failure = e && e.message ? e.message : String(e);
-        }
-        this._relationsStatus = status;
-        this.renderRelationsStatus(status, failure);
-
-        // A download that was already running when this page opened. The
-        // bridge outlives the page, so Settings reopened mid-transfer takes
-        // the job back over instead of watching a frozen bar -- which is why
-        // the status payload carries the job id at all.
-        if (status && status.download && status.download.state === 'running'
-                && !this._relationsDownloadJobId) {
-            this._relationsDownloadJobId = status.download.job_id;
-            this._setRelationsDownloadRunning(true);
-            this._renderRelationsProgress(status.download);
-            this._followRelationsDownload();
-        }
-    }
-
-    /**
-     * Paint the one line, and decide which buttons are honest.
-     *
-     * Every branch sets the dot, the sentence and the buttons together. A
-     * branch that set the text and left a stale button visible is the
-     * failure this shape exists to prevent.
-     */
-    renderRelationsStatus(status, failure) {
-        const dot = document.getElementById('relationsStatusDot');
-        const text = document.getElementById('relationsStatusText');
-        const download = document.getElementById('relationsDownloadBtn');
-        const discard = document.getElementById('relationsDiscardBtn');
-        if (!dot || !text) return;
-
-        const show = (el, visible) => { if (el) el.style.display = visible ? '' : 'none'; };
-        const setDot = kind => { dot.className = 'feature-status-dot ' + kind; };
-
-        if (!status) {
-            setDot('problem');
-            text.textContent = 'WIMI could not check whether relation '
-                + 'suggestions are available' + (failure ? ': ' + failure : '.');
-            show(download, false);
-            show(discard, false);
-            return;
-        }
-
-        const model = status.model || {};
-        const running = !!(status.download && status.download.state === 'running');
-        // Partial files on disk with nothing fetching them: the only state
-        // in which starting over means anything.
-        const partial = !running && !model.installed
-            && Number(model.bytes_still_needed) > 0
-            && Number(model.bytes_still_needed) < Number(model.total_bytes);
-
-        switch (status.state) {
-            case 'ready':
-                setDot('ready');
-                text.textContent = 'Ready. The model is installed on this '
-                    + 'computer and runs here, so nothing you write is uploaded.';
-                show(download, false);
-                break;
-
-            case 'model_not_downloaded':
-                // Not a failure: the first-use resting state, one press from
-                // resolved, which is why the dot is `action` rather than
-                // `problem`. The size is stated because 845 MB is a decision.
-                //
-                // "download" means the model here and in every other sentence
-                // in this panel (#402). It used to mean the model and then,
-                // four words later, the WIMI package -- so the nearest
-                // antecedent of "the download" was the model download, and the
-                // sentence read "the model is not included in the model
-                // download". The button beside it says "Download the model",
-                // which is now the right antecedent rather than a misleading
-                // one.
-                setDot('action');
-                text.textContent = 'WIMI needs to download the model once ('
-                    + this._relationsMegabytes(model.total_bytes) + ' MB). It is '
-                    + 'not bundled with WIMI, so the app stays small '
-                    + 'for people who do not use this.'
-                    + (partial ? ' Part of it is already here, so the download '
-                        + 'carries on from where it stopped.' : '');
-                show(download, !running);
-                break;
-
-            case 'not_in_this_build':
-                // Actionable, but by nothing in this build: the action is to
-                // fetch the other artifact. So no button, because none here
-                // could perform it (#174), and the sentence names it instead.
-                //
-                // The artifact is "this version of WIMI" and the other one is
-                // "the full version" (#402). Calling either a "download" put
-                // the word on a third referent in a panel that already uses it
-                // for the model fetch.
-                setDot('action');
-                text.textContent = 'This version of WIMI does not include '
-                    + 'relation suggestions. The full version does, and is '
-                    + 'identical in every other way.';
-                show(download, false);
-                break;
-
-            case 'dev_runtime_missing':
-                setDot('action');
-                text.textContent = 'The relation-extraction packages are not '
-                    + 'installed in this checkout'
-                    + this._relationsMissingList(status.missing)
-                    + '. Install requirements-relations.txt from the CPU index.';
-                show(download, false);
-                break;
-
-            case 'runtime_broken':
-                // The student took the full version and did not get what it
-                // promised. A packaging fault should say so rather than
-                // impersonating "not in this build", and there is no retry:
-                // looking again finds the same thing missing.
-                //
-                // It changes with the two states above rather than being left
-                // on the old vocabulary (#402, owner's decision: all five
-                // states), because one state still calling the artifact "the
-                // download" leaves the ambiguity reachable. "this version"
-                // repeats the sanctioned name instead of introducing a fourth
-                // one for the same thing.
-                setDot('problem');
-                text.textContent = 'This version of WIMI should include '
-                    + 'relation suggestions, but part of it is missing'
-                    + this._relationsMissingList(status.missing)
-                    + '. That is a fault in this version rather than '
-                    + 'something you can fix here.';
-                show(download, false);
-                break;
-
-            default:
-                setDot('unknown');
-                text.textContent = 'Relation suggestions are in a state WIMI '
-                    + 'does not recognise (' + status.state + ').';
-                show(download, false);
-        }
-
-        show(discard, partial);
-    }
-
-    _relationsMissingList(missing) {
-        const names = (missing || []).filter(Boolean);
-        return names.length ? ' (' + names.join(', ') + ')' : '';
-    }
-
-    _relationsMegabytes(bytes) {
-        return (Number(bytes || 0) / 1000000).toFixed(0);
-    }
-
-    /**
-     * Fetch the model, showing progress and offering a cancel.
-     *
-     * start/poll/cancel by hand, as the speech panel does and for the same
-     * reasons: the job id is live before the first poll, the bar is drawn
-     * from the pin table's own total straight away rather than starting
-     * blank, and a start that was refused reads differently from a poll that
-     * stopped answering.
-     *
-     * No size to choose, unlike speech: the pin table names one revision of
-     * one model, and which files it holds is not a user decision.
-     */
-    async startRelationsDownload() {
-        if (this._relationsDownloadJobId) return;
-        this._setRelationsDownloadError('');
-
-        let started;
-        try {
-            started = await api.startRelationModelDownload();
-        } catch (e) {
-            // The bridge refusing outright -- no app-data directory. Not a
-            // taxonomy failure, so it carries no kind.
-            this._setRelationsDownloadError('Could not start the download: ' + e.message);
-            return;
-        }
-
-        this._relationsDownloadJobId = started.job_id;
-        this._setRelationsDownloadRunning(true);
-        this._renderRelationsProgress({
-            bytes: Number(started.total_bytes) - Number(started.bytes_still_needed),
-            total: started.total_bytes,
-            file_index: 0,
-            file_count: started.file_count
-        });
-        await this._followRelationsDownload();
-    }
-
-    /**
-     * Poll a running download to its end.
-     *
-     * Split out from the start so that a page reopened mid-transfer can pick
-     * up a job it did not begin.
-     */
-    async _followRelationsDownload() {
-        for (;;) {
-            let report;
-            try {
-                report = await api.pollRelationModelDownload(this._relationsDownloadJobId);
-            } catch (e) {
-                this._setRelationsDownloadRunning(false);
-                this._setRelationsDownloadError('Lost track of the download: ' + e.message);
-                await this.refreshRelatedTopics();
-                return;
-            }
-
-            if (report.state === 'running') {
-                this._renderRelationsProgress(report);
-                await new Promise(r => setTimeout(r, this.RELATIONS_POLL_MS));
-                continue;
-            }
-
-            this._setRelationsDownloadRunning(false);
-
-            if (report.state === 'done') {
-                this.showToast('The relations model is downloaded. '
-                    + 'Suggestions can run on this computer now.', 'success');
-            } else {
-                // A NAMED failure resolves with state 'failed' and an error
-                // object; it does not reject. So this branch is reached by
-                // reading the payload and never by a catch.
-                const error = report.error || {};
-                if (error.kind === 'download_cancelled') {
-                    // Deliberately unlike speech, which deletes its partial
-                    // file: 845 MB across eight files makes a cancel far more
-                    // often "not now" than "never", so what was fetched is
-                    // kept and the next press carries on from there.
-                    this.showToast('Download stopped. What was fetched is '
-                        + 'kept, so starting again carries on from there.', 'info');
-                } else {
-                    this._setRelationsDownloadError(
-                        this._relationsFailureText(error), error.retryable);
-                }
-            }
-
-            await this.refreshRelatedTopics();
-            return;
-        }
-    }
-
-    async cancelRelationsDownload() {
-        const jobId = this._relationsDownloadJobId;
-        if (!jobId) return;
-        try {
-            await api.cancelRelationModelDownload(jobId);
-        } catch (e) {
-            this._setRelationsDownloadError('Could not stop the download: ' + e.message);
-            return;
-        }
-        // Nothing is torn down here: the job reaches 'failed' with
-        // download_cancelled a moment later and the poll loop ends on it.
-    }
-
-    /**
-     * Throw away the partial files.
-     *
-     * Confirmed, because it costs the student those bytes again. Installed
-     * files are never touched -- deleting those is uninstalling, which would
-     * be a different button.
-     */
-    async discardRelationsDownload() {
-        if (this._relationsDownloadJobId) return;
-        const model = (this._relationsStatus || {}).model || {};
-        const done = Number(model.total_bytes) - Number(model.bytes_still_needed);
-        if (!confirm('Throw away the ' + this._relationsMegabytes(done)
-                + ' MB already downloaded and start again?\n\nOnly worth doing '
-                + 'if the download keeps failing in the same place.')) return;
-
-        try {
-            const result = await api.discardRelationModelDownload();
-            if (result.running) {
-                this.showToast('A download is running, so nothing was thrown '
-                    + 'away. Stop it first.', 'info');
-            } else {
-                this.showToast(result.discarded.length
-                    ? 'Part-downloaded files removed. The next download starts '
-                        + 'from the beginning.'
-                    : 'There was nothing part-downloaded to remove.', 'success');
-            }
-        } catch (e) {
-            this.showToast('Could not remove the partial files: ' + e.message, 'error');
-        }
-        await this.refreshRelatedTopics();
-    }
-
-    _relationsFailureText(error) {
-        const detail = error.detail ? ' (' + error.detail + ')' : '';
-        if (error.kind === 'model_corrupt') {
-            return 'A downloaded file does not match what it should be'
-                + detail + '. Use "Start the download again", then download '
-                + 'it once more.';
-        }
-        return 'The download did not finish' + detail + '.';
-    }
-
-    /**
-     * Draw the bar, and say which file of how many.
-     *
-     * `total` is never null here, unlike the speech panel's: both numbers
-     * come from the pin table rather than from a `Content-Length`, so there
-     * is always a percentage to show. `bytes` starts at what is already on
-     * disk, so a resumed transfer does not crawl from 0% through ground it
-     * has already covered.
-     */
-    _renderRelationsProgress(report) {
-        const wrap = document.getElementById('relationsDownloadProgress');
-        const bar = document.getElementById('relationsDownloadBar');
-        const text = document.getElementById('relationsDownloadText');
-        if (!wrap || !bar || !text) return;
-
-        const bytes = Number(report.bytes || 0);
-        const total = Number(report.total || 0);
-        wrap.style.display = '';
-
-        const pct = total ? Math.max(0, Math.min(100, (bytes / total) * 100)) : 0;
-        bar.style.width = pct.toFixed(1) + '%';
-
-        const amount = this._relationsMegabytes(bytes) + ' of '
-            + this._relationsMegabytes(total) + ' MB';
-        const where = report.file_count
-            ? ' -- file ' + report.file_index + ' of ' + report.file_count
-                + (report.file ? ' (' + report.file + ')' : '')
-            : '';
-        text.textContent = amount + ' (' + Math.round(pct) + '%)' + where;
-
-        // The same position for assistive tech (#401), written where the
-        // width is so the two cannot disagree. valuetext carries megabytes
-        // because a bare percentage of an 845 MB download says little. Not
-        // announced on its own -- a progressbar is read when visited, which
-        // is the throttling #401 asks for.
-        const track = document.getElementById('relationsDownloadTrack');
-        if (track) {
-            track.setAttribute('aria-valuenow', String(Math.round(pct)));
-            track.setAttribute('aria-valuetext',
-                amount + ', ' + Math.round(pct) + ' percent');
-        }
-    }
-
-    _setRelationsDownloadRunning(running) {
-        if (!running) this._relationsDownloadJobId = null;
-        const cancel = document.getElementById('relationsCancelDownloadBtn');
-        if (cancel) cancel.style.display = running ? '' : 'none';
-        const download = document.getElementById('relationsDownloadBtn');
-        if (download && running) download.style.display = 'none';
-        const discard = document.getElementById('relationsDiscardBtn');
-        if (discard && running) discard.style.display = 'none';
-        const progress = document.getElementById('relationsDownloadProgress');
-        if (progress && !running) progress.style.display = 'none';
-    }
-
-    /**
-     * Show or clear the download problem line.
-     *
-     * `retryable` comes straight off the taxonomy -- it is the answer to "is
-     * a retry honest here", and re-deriving it from the kind is how a page
-     * ends up directing a press that cannot work (#174).
-     *
-     * TEXT ONLY, never `display` (#401). The line is `role="alert"`, and a
-     * live region shown in the same moment its text arrives is not reliably
-     * announced -- it has to be in the tree first. Empty, it takes no space.
-     * Clearing it is also what lets a second identical failure be announced
-     * again: `startRelationsDownload` clears it before every attempt.
-     */
-    _setRelationsDownloadError(message, retryable) {
-        const el = document.getElementById('relationsDownloadError');
-        if (!el) return;
-        el.textContent = !message ? ''
-            : retryable ? message + ' You can try again.' : message;
-    }
-
 }
 
 // =========================================================================
 // Instantiate
 // =========================================================================
 
+// Toasts are toast.js's (#417); this page keeps its single .settings-toast.
+WimiToast.configure({ look: 'settings' });
+
 const settingsPage = new SettingsPage();
+
+// #984 Wave 5: what ai_screen.js asks before an assistant may move WIMI
+// away from here. isDirty is the flag the beforeunload guard reads.
+if (typeof AiScreen !== 'undefined') {
+    AiScreen.register({
+        route: 'settings',
+        isReady: () => settingsPage.isPageReady === true,
+        isDirty: () => !!settingsPage.isDirty
+    });
+}

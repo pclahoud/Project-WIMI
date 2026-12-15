@@ -1,0 +1,111 @@
+/*
+ * The steps of a long job in the assistant panel (#1193 Wave 9). The list
+ * assistant_progress.js draws above the message box. Each step's state is
+ * in words and in its mark; the colour only repeats them. Theme tokens
+ * only; no :empty (#134) and no capitals (#733).
+ */
+
+.assistant-progress {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    margin: 0 var(--space-md);
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--color-primary);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    font-size: var(--font-size-xs);
+}
+
+/* `hidden` loses to the class rule's display (the calendar dialogs, #778). */
+.assistant-progress[hidden],
+.assistant-progress-list[hidden] {
+    display: none;
+}
+
+.assistant-progress-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-xs) var(--space-sm);
+}
+
+.assistant-progress-title {
+    flex: 1 1 auto;
+    margin: 0;
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
+}
+
+.assistant-progress-count {
+    color: var(--text-secondary);
+}
+
+/* 24px target, the WCAG 2.2 AA size the chips keep (2026-10-03). */
+.assistant-progress-toggle {
+    min-height: 24px;
+    font-size: var(--font-size-xs);
+}
+
+.assistant-progress-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: 9rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.assistant-progress-list:focus-visible,
+.assistant-progress-toggle:focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+}
+
+.assistant-progress-step {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-xs);
+    color: var(--text-primary);
+}
+
+.assistant-progress-mark {
+    flex: 0 0 1em;
+    text-align: center;
+    color: var(--text-secondary);
+}
+
+.assistant-progress-state {
+    flex: 0 0 auto;
+    padding: 0 var(--space-xs);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-full);
+    color: var(--text-secondary);
+}
+
+.assistant-progress-text {
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+}
+
+.assistant-progress-step[data-state="started"] .assistant-progress-text {
+    font-weight: var(--font-weight-semibold);
+}
+
+.assistant-progress-step[data-state="started"] .assistant-progress-state,
+.assistant-progress-step[data-state="started"] .assistant-progress-mark {
+    border-color: var(--color-primary);
+    color: var(--color-primary-text);
+}
+
+.assistant-progress-step[data-state="done"] .assistant-progress-text {
+    color: var(--text-secondary);
+}
+
+.assistant-progress-step[data-state="done"] .assistant-progress-mark {
+    color: var(--color-success-text);
+}

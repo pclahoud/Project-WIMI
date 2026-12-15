@@ -2,7 +2,7 @@
 points resolve to it (#778 Wave 4, decisions 8 and 12).
 
 Saving Month as the default view in Settings makes the calendar open in
-month view; unticking weekends hides the Saturday and Sunday columns. The
+month view; unchecking weekends hides the Saturday and Sunday columns. The
 dashboard's exam-section link and the session-setup header link both carry
 the student to the calendar route.
 """

@@ -29,7 +29,7 @@ from typing import Any, Optional
 from PyQt6.QtCore import pyqtSlot
 
 from app.bridge_test_instrumentation import instrumented_slot
-from app.ical_export import IcsEvent, build_ics
+from app.ical_export import IcsEvent, build_ics, local_zone
 from database.domains._calendar_recurrence import expand_weekly, parse_rrule
 from database.exceptions import PlannedSessionError, ValidationError
 
@@ -46,6 +46,15 @@ _TEMPLATE_INPUT_KEYS = {
     'exam_context_id', 'question_source_id', 'default_start_time',
     'default_duration_minutes', 'default_questions', 'notes', 'name',
 }
+
+
+def _shift_years(day: date, years: int) -> date:
+    """``day`` moved by whole years; 29 February lands on 28 February in a
+    year that has none, where ``date.replace`` raised (#1052)."""
+    try:
+        return day.replace(year=day.year + years)
+    except ValueError:
+        return day.replace(year=day.year + years, day=28)
 
 
 def _params(params_json: str, what: str) -> dict:
@@ -160,25 +169,74 @@ class CalendarBridgeMixin:
             return self.user_db.materialise_occurrence(series_id, occurrence_date)
         return self._calendar_call('materialiseOccurrence', run)
 
+    @pyqtSlot(int, result=str)
+    @instrumented_slot
+    def planSeriesRemoval(self, series_id: int) -> str:
+        """What *End the series here* would do to a weekly series, without
+        doing it: ``plan_series_removal``'s answer, so the Remove dialog can
+        name the day it ends after and the occurrences it keeps (#1003)."""
+        def run():
+            return self.user_db.plan_series_removal(series_id)
+        return self._calendar_call('planSeriesRemoval', run)
+
+    @pyqtSlot(int, result=str)
+    @instrumented_slot
+    def endPlannedSeries(self, series_id: int) -> str:
+        """*End the series here* (#1003, owner 2026-11-17): the series ends
+        the day before its next unstarted date and its started occurrences
+        keep their rows; a series with nothing started is deleted. The same
+        apply as an accepted assistant removal. *Delete it entirely* is
+        ``deletePlannedSession`` on the series."""
+        def run():
+            return self.user_db.end_planned_series(series_id)
+        return self._calendar_call('endPlannedSeries', run)
+
+    @pyqtSlot(int, str, result=str)
+    @instrumented_slot
+    def getPlannedOccurrence(self, series_id: int, occurrence_date: str) -> str:
+        """One occurrence of a series, read without writing (#1058): its own
+        row if it has one, else the generated occurrence with ``id`` null.
+        Session setup pre-fills from this, and ``startPlannedSession`` with
+        the series id and ``occurrence_date`` materialises it only when the
+        session is really created, so backing out leaves no row."""
+        def run():
+            return self.user_db.get_planned_occurrence(series_id, occurrence_date)
+        return self._calendar_call('getPlannedOccurrence', run)
+
     @pyqtSlot(int, str, result=str)
     @instrumented_slot
     def startPlannedSession(self, planned_id: int, payload_json: str) -> str:
-        """payload: {total_questions, total_incorrect, date_encountered?,
-        session_name?, exam_context_id?, occurrence_date?}. Returns both the
-        plan and the new review session so the page can navigate."""
+        """payload: {total_questions?, total_incorrect?, date_encountered?,
+        session_name?, exam_context_id?, occurrence_date?,
+        question_source_id?, session_duration_minutes?, session_kind?}.
+        Returns both the
+        plan and the new review session so the page can navigate.
+
+        ``question_source_id`` and ``session_duration_minutes`` are the
+        form's choices (#1045): present (``null`` included) they are used,
+        absent the plan's own values are. The slot's signature is unchanged;
+        the new keys ride in the payload."""
         def run():
             p = _params(payload_json, 'start payload')
+            # #831 Wave 2: Session setup sends no totals, which starts a new
+            # (logged) session. Totals, when sent, are still whole numbers.
             for key in ('total_questions', 'total_incorrect'):
+                if p.get(key) is None:
+                    continue
                 if not isinstance(p.get(key), int) or isinstance(p.get(key), bool):
                     raise ValueError(f'{key} must be a whole number')
+            chosen = {k: p[k] for k in ('question_source_id', 'session_duration_minutes') if k in p}
+            # #998: the kind chosen on Session setup; absent is unspecified.
+            chosen['session_kind'] = p.get('session_kind')
             out = self.user_db.start_planned_session(
                 planned_id,
-                total_questions=p['total_questions'],
-                total_incorrect=p['total_incorrect'],
+                total_questions=p.get('total_questions'),
+                total_incorrect=p.get('total_incorrect'),
                 date_encountered=p.get('date_encountered'),
                 session_name=p.get('session_name'),
                 exam_context_id=p.get('exam_context_id'),
                 occurrence_date=p.get('occurrence_date'),
+                **chosen,
             )
             return {'planned': out['planned'], 'review_session': _session_payload(out['review_session'])}
         return self._calendar_call('startPlannedSession', run)
@@ -343,8 +401,15 @@ class CalendarBridgeMixin:
                 continue
             rule = parse_rrule(srow['recurrence_rule'])
             series_start = date.fromisoformat(srow['planned_date'])
-            occurrences = expand_weekly(series_start, rule, series_start, end)
-            events.append(plan_event(srow, rrule=srow['recurrence_rule'], occurrences=occurrences,
+            # A bounded series is expanded whole, because its RRULE reaches
+            # past the export range and the builder must see every instance
+            # it produces (#1052). An open-ended one is exported as one
+            # floating local-time rule that never runs out (owner,
+            # 2026-11-17), so the builder reads only its first date; the
+            # range bounds the expansion that finds it.
+            bounded = rule.until is not None or rule.count is not None
+            occurrences = expand_weekly(series_start, rule, series_start, date.max if bounded else end)
+            events.append(plan_event(srow, rrule=rule.to_rrule(series_start), occurrences=occurrences,
                                      exd=sorted(exdates.get(sid, []))))
         if include_past:
             for s in rng['sessions']:
@@ -373,11 +438,12 @@ class CalendarBridgeMixin:
             if not dest or not isinstance(dest, str):
                 raise ValueError('dest_path is required')
             today = date.today()
-            start = date.fromisoformat(p['start']) if p.get('start') else today.replace(year=today.year - 1)
-            end = date.fromisoformat(p['end']) if p.get('end') else today.replace(year=today.year + 1)
+            start = date.fromisoformat(p['start']) if p.get('start') else _shift_years(today, -1)
+            end = date.fromisoformat(p['end']) if p.get('end') else _shift_years(today, 1)
             events = self._calendar_ics_events(start, end, exam_context_id=p.get('exam_context_id'),
                                                include_past=bool(p.get('include_past', True)))
-            data = build_ics(events, now=datetime.now(timezone.utc))
+            # The OS zone with its DST rules, never today's offset (#1052).
+            data = build_ics(events, now=datetime.now(timezone.utc), zone=local_zone())
             with open(dest, 'wb') as fh:
                 fh.write(data)
             return {'file_path': dest, 'event_count': len(events)}

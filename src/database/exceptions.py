@@ -272,3 +272,41 @@ class AnkiDataError(DatabaseError):
     """An Anki template, match or setting was refused, with a sentence (#784).
     Raised instead of letting an IntegrityError out."""
     pass
+
+
+class ProfileSchemaMismatchError(DatabaseError):
+    """A read-only open found a profile whose schema this WIMI does not match.
+
+    Raised by ``UserDatabase(..., read_only=True)`` (#984 Wave 0), which
+    never runs migrations: a profile ``behind`` the binary is opened by WIMI
+    itself first, which migrates it; one ``ahead`` was written by a newer
+    WIMI. ``missing`` and ``unknown`` are the migration versions this binary
+    has and the file lacks, and the reverse.
+    """
+
+    def __init__(self, missing, unknown):
+        self.missing = sorted(missing)
+        self.unknown = sorted(unknown)
+        if self.missing:
+            self.state = 'behind'
+            message = (
+                "This profile has not been opened by this version of WIMI yet. "
+                "Open WIMI with this profile once, then try again."
+            )
+        else:
+            self.state = 'ahead'
+            message = (
+                "This profile was last opened by a newer version of WIMI. "
+                "Update WIMI, then try again."
+            )
+        super().__init__(message)
+
+
+class ProposalError(DatabaseError):
+    """An assistant proposal could not be filed, accepted, rejected or undone
+    (#984 Wave 1). The message is a sentence for the student and names the
+    proposal; ``proposal_ids`` are the ones it is about."""
+
+    def __init__(self, message, proposal_ids=()):
+        self.proposal_ids = list(proposal_ids)
+        super().__init__(message)

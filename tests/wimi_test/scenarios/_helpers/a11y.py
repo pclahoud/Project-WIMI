@@ -169,6 +169,8 @@ _KEYS: dict[str, tuple[int, str | None]] = {
     " ": (32, " "),
     "F2": (113, None),
     "Escape": (27, None),
+    # Deletes the selection in a text field (#1007 Wave 4b: blanking a reason).
+    "Backspace": (8, None),
     "ArrowLeft": (37, None),
     "ArrowUp": (38, None),
     "ArrowRight": (39, None),

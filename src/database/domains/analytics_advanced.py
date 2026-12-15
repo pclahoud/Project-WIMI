@@ -8,29 +8,22 @@ from app_logging import ErrorCategory
 
 
 # ---------------------------------------------------------------------------
-# Weight provenance and the efficiency score (settled in #133)
+# The weight card says where the mistakes sit; it scores nothing (#146)
 #
-# ``weight_source`` describes the **measuring stick**, never the student.
-# It does NOT appear in the efficiency score's arithmetic, in either
-# direction. Stage 9 shipped a ``_WEIGHT_SOURCE_CONFIDENCE`` table that
-# multiplied the *penalty*, so a weight WIMI could not vouch for produced
-# a smaller penalty and therefore a **higher** score — the docstrings
-# called that "pessimistic". It was deleted in #133 along with the
-# companion ``range_confidence`` term, which had the identical direction
-# problem. Do not reintroduce either; see the ``CLAUDE.md`` section
-# "Weight confidence is not part of the efficiency score (settled in
-# #133)" before touching ``_calculate_efficiency_score``.
+# The card carried a 0-100 "efficiency score" and a rating band until
+# 2026-11-17. It could not report a bad result (every realistic distribution
+# on a 15-row blueprint rated Excellent), was hidden from 2026-10-05, and was
+# retired by the owner's option (d): ``_weight_statement`` and
+# ``domains/_weight_statement.py`` say something concrete instead. Do not
+# bring a scalar back without reopening #146.
 #
-# Provenance is still surfaced — it is simply *shown* rather than folded
-# into a point estimate: the per-row markers, the "Weight Sources"
-# breakdown card (``_build_source_distribution``) and, when the student
-# turns it on, the uncertainty band (``_build_efficiency_band``).
+# History worth keeping, from #133: ``weight_source`` describes the
+# **measuring stick**, never the student. Stage 9 multiplied the score's
+# penalty by a confidence keyed on it, so an unvouched weight scored
+# *higher*. Provenance is shown (the per-row markers, the "Weight Sources"
+# card from ``_build_source_distribution``) and never priced into a figure
+# about the student; the statement reads only counts and published bands.
 # ---------------------------------------------------------------------------
-
-#: Sources whose weights came from a published exam blueprint. Everything
-#: else was typed, anchored or computed by somebody, and is what the
-#: uncertainty band widens on.
-_VERIFIED_WEIGHT_SOURCES = frozenset({'official'})
 
 
 # ---------------------------------------------------------------------------
@@ -38,8 +31,9 @@ _VERIFIED_WEIGHT_SOURCES = frozenset({'official'})
 #
 # ``docs/planning/DIFFICULTY_TIME_CARD_PLAN.md`` is the spec. Rated 4-5 is
 # hard, 1-2 easy, and 3 is a middle band in no quadrant. Fast and slow split
-# at the median time of every timed mistake on the exam, and only once there
-# are ``DT_MIN_TIMED`` of them.
+# at the median time of every timed mistake on the exam (every timed entry
+# with *Include correct answers*, #831), and only once there are
+# ``DT_MIN_TIMED`` of them.
 # ---------------------------------------------------------------------------
 
 DT_HARD = (4, 5)
@@ -165,6 +159,10 @@ def dt_entry_browser_params(payload: Dict[str, Any],
     * ``not_placed`` is ``missing=difficulty,time``: no rating OR no time.
     * The picker travels as ``tags`` (+ ``tag_mode=all`` when it matters)
       or ``untagged=1``.
+    * The card's *Include correct answers* switch travels as ``is_correct``
+      (#831 Wave 2): ``0`` (mistakes) when off, ``all`` when on. Always
+      sent, so the browser's remembered Result filter cannot change what a
+      link lands on.
 
     Raises:
         ValueError: an unknown bucket, or a quadrant while the card has no
@@ -174,6 +172,7 @@ def dt_entry_browser_params(payload: Dict[str, Any],
         raise ValueError(f"unknown bucket {bucket!r}")
     scope = payload['scope']
     params: Dict[str, str] = {'exam': str(scope['exam_context_id'])}
+    params['is_correct'] = 'all' if scope.get('include_correct') else '0'
     if scope.get('subject_id') is not None:
         params['counted_subject'] = str(scope['subject_id'])
         if scope.get('primary_parent_id') is not None:
@@ -218,7 +217,8 @@ class AdvancedAnalyticsMixin:
         self,
         subject_id: int,
         exam_context_id: Optional[int] = None,
-        primary_parent_id: Optional[int] = None
+        primary_parent_id: Optional[int] = None,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Get comprehensive analytics for a specific subject.
@@ -241,6 +241,10 @@ class AdvancedAnalyticsMixin:
                 ``WEIGHT_ALLOCATION_IMPLEMENTATION_PLAN.md`` /
                 ``HIERARCHICAL_WEIGHT_ALLOCATION_REWORK.md``; wires the
                 multi-parent context selector on the subject deep-dive page.
+            include_correct: Count questions logged as answered correctly
+                too (#831): the page's one *Include correct answers*
+                switch. False, the default, counts mistakes only, in every
+                figure and list on the payload.
 
         Returns:
             Dictionary with subject analytics:
@@ -441,6 +445,9 @@ class AdvancedAnalyticsMixin:
 
         agg_where_clause = " AND ".join(agg_where_conditions)
         direct_where_clause = " AND ".join(direct_where_conditions)
+        # #831: spliced into every statement below that reads an entry, so
+        # each says its policy. One switch for the whole page.
+        correct_and = self.correct_and(include_correct)
 
         # Direct queries need the parent_context_descendants CTE when
         # the lenient filter is active. The descendants CTE itself is
@@ -470,7 +477,7 @@ class AdvancedAnalyticsMixin:
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-            WHERE {agg_where_clause} AND esm.mapping_type = 'primary'
+            WHERE {agg_where_clause}{correct_and} AND esm.mapping_type = 'primary'
         """
         total_result = self.fetchone(total_query, tuple(agg_params))
         total_mistakes = total_result['total'] or 0
@@ -482,17 +489,17 @@ class AdvancedAnalyticsMixin:
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-            WHERE {direct_where_clause} AND esm.mapping_type = 'primary'
+            WHERE {direct_where_clause}{correct_and} AND esm.mapping_type = 'primary'
         """
         direct_result = self.fetchone(direct_query, tuple(direct_full_params))
         direct_mistakes = direct_result['total'] or 0
 
         # Get overall total for percentage
-        overall_total_query = """
+        overall_total_query = f"""
             SELECT COUNT(DISTINCT qe.id) as total
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
-            WHERE rs.user_id = ?
+            WHERE rs.user_id = ?{correct_and}
         """
         overall_params = [self.user_id]
         if exam_context_id:
@@ -509,7 +516,7 @@ class AdvancedAnalyticsMixin:
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-            WHERE {agg_where_clause} AND esm.mapping_type = 'primary'
+            WHERE {agg_where_clause}{correct_and} AND esm.mapping_type = 'primary'
         """
         stats = self.fetchone(stats_query, tuple(agg_params))
 
@@ -524,7 +531,7 @@ class AdvancedAnalyticsMixin:
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-            WHERE {agg_where_clause} AND esm.mapping_type = 'primary'
+            WHERE {agg_where_clause}{correct_and} AND esm.mapping_type = 'primary'
                 AND rs.date_encountered >= ?
         """
         this_week = self.fetchone(this_week_query, tuple(agg_params + [week_start.isoformat()]))['count'] or 0
@@ -535,7 +542,7 @@ class AdvancedAnalyticsMixin:
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-            WHERE {agg_where_clause} AND esm.mapping_type = 'primary'
+            WHERE {agg_where_clause}{correct_and} AND esm.mapping_type = 'primary'
                 AND rs.date_encountered >= ?
                 AND rs.date_encountered < ?
         """
@@ -562,7 +569,7 @@ class AdvancedAnalyticsMixin:
                 FROM question_entries qe
                 JOIN review_sessions rs ON qe.review_session_id = rs.id
                 JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-                WHERE {agg_where_clause} AND esm.mapping_type = 'primary'
+                WHERE {agg_where_clause}{correct_and} AND esm.mapping_type = 'primary'
                     AND rs.date_encountered >= ?
                     AND rs.date_encountered < ?
             """
@@ -651,7 +658,7 @@ class AdvancedAnalyticsMixin:
                 FROM question_entries qe
                 JOIN review_sessions rs ON qe.review_session_id = rs.id
                 JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-                WHERE rs.user_id = ?
+                WHERE rs.user_id = ?{correct_and}
                     AND {child_predicate}
                     AND esm.mapping_type = 'primary'
             """
@@ -691,7 +698,7 @@ class AdvancedAnalyticsMixin:
             JOIN question_entries qe ON et.question_entry_id = qe.id
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-            WHERE {agg_where_clause} AND esm.mapping_type = 'primary'
+            WHERE {agg_where_clause}{correct_and} AND esm.mapping_type = 'primary'
             GROUP BY t.id, t.tag_name, t.color_hex, t.description
             ORDER BY count DESC
             LIMIT 5
@@ -715,7 +722,7 @@ class AdvancedAnalyticsMixin:
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
             JOIN subject_nodes sn ON esm.subject_node_id = sn.id
-            WHERE {agg_where_clause} AND esm.mapping_type = 'primary'
+            WHERE {agg_where_clause}{correct_and} AND esm.mapping_type = 'primary'
             ORDER BY rs.date_encountered DESC
             LIMIT 5
         """
@@ -763,7 +770,7 @@ class AdvancedAnalyticsMixin:
                 FROM question_entries qe
                 JOIN review_sessions rs ON qe.review_session_id = rs.id
                 JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-                WHERE rs.user_id = ?
+                WHERE rs.user_id = ?{correct_and}
                   AND esm.subject_node_id = ?
                   AND esm.primary_parent_id IS NOT NULL
                   AND esm.primary_parent_id NOT IN (SELECT id FROM parent_context_descendants)
@@ -905,7 +912,8 @@ class AdvancedAnalyticsMixin:
     # =============================================================================
 
     def _deep_dive_counted_entries_sql(
-        self, subject_id: int, primary_parent_id: Optional[int] = None
+        self, subject_id: int, primary_parent_id: Optional[int] = None,
+        include_correct: bool = False,
     ) -> 'tuple[str, list]':
         """The entries behind :meth:`get_subject_deep_dive`'s ``total_mistakes``.
 
@@ -922,7 +930,8 @@ class AdvancedAnalyticsMixin:
         ``test_difficulty_time_quadrants.py``'s parity tests compare this
         population with the page's own ``total_mistakes``, with and without
         a parent context. If the page's scope changes, change this with it,
-        or those tests fail.
+        or those tests fail. That includes ``include_correct`` (#831): the
+        page's one switch, mistakes only by default.
         """
         descend = """
                     SELECT id FROM subject_nodes WHERE id = ? AND status = 'active'
@@ -963,7 +972,8 @@ class AdvancedAnalyticsMixin:
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
-            WHERE rs.user_id = ? AND {scope} AND esm.mapping_type = 'primary'
+            WHERE rs.user_id = ?{self.correct_and(include_correct)}
+              AND {scope} AND esm.mapping_type = 'primary'
         """
         params.append(self.user_id)
         return sql, params
@@ -976,6 +986,7 @@ class AdvancedAnalyticsMixin:
         tag_ids: Optional[List[int]] = None,
         untagged: bool = False,
         match: str = 'any',
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """Every mistake in scope, placed by its rating and its time spent.
 
@@ -988,12 +999,22 @@ class AdvancedAnalyticsMixin:
           ``total_mistakes`` (see :meth:`_deep_dive_counted_entries_sql`).
         * **Timed** means ``time_spent_seconds > 0``: a 0 can be stored and is
           shown blank everywhere. **Rated** means an integer 1-5.
-        * **The median** is over every timed mistake of the *exam*, whatever
-          the rating, the subject or the picker, so *fast* means the same on
-          both pages. Fast is ``t < m``, slow ``t >= m``, so the median
-          entry is slow. Under ``DT_MIN_TIMED`` timed mistakes there is no
-          split: the four quadrants are ``None`` and ``unsplit`` holds the
-          rated 1/2/4/5 timed mistakes instead.
+        * **The median** is over every timed entry of the *exam* in the
+          switch's population, whatever the rating, the subject or the
+          picker: timed mistakes only without ``include_correct``, every
+          timed entry, correct answers included, with it. So the median
+          moves with the *Include correct answers* switch (#831, owner
+          2026-11-19, reversing 2026-11-17's "fast means the same on both
+          pages"). The entry browser computes no median: a quadrant's link
+          carries this one as ``time_max`` / ``time_min`` beside
+          ``is_correct``, so it lands on the card's count either way.
+        * **Correct answers** (#831) are in scope only with
+          ``include_correct``, the dashboard card's (or the deep dive's)
+          *Include correct answers* switch. Fast is ``t < m``, slow
+          ``t >= m``, so the median entry is slow. Under ``DT_MIN_TIMED``
+          timed entries in the population there is no split: the four
+          quadrants are ``None`` and ``unsplit`` holds the rated 1/2/4/5
+          timed entries instead.
         * **Buckets** are exclusive and exhaustive: the four quadrants (or
           ``unsplit``), ``middle`` (rated 3 and timed) and ``not_placed`` (no
           rating, or not timed). ``placed`` counts the quadrants (or
@@ -1049,7 +1070,7 @@ class AdvancedAnalyticsMixin:
         # Read once: the median needs every one of them, whatever the scope.
         rows = self.fetchall("""
             SELECT qe.id, qe.perceived_difficulty AS d,
-                   qe.time_spent_seconds AS t, qe.is_draft,
+                   qe.time_spent_seconds AS t, qe.is_draft, qe.is_correct,
                    qe.question_id, rs.session_name
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
@@ -1057,6 +1078,10 @@ class AdvancedAnalyticsMixin:
             ORDER BY qe.id
         """, (self.user_id, exam_context_id))
 
+        # The median is over the switch's population, exam-wide: mistakes
+        # when off, every entry when on (#831, owner 2026-11-19).
+        if not include_correct:
+            rows = [r for r in rows if not r['is_correct']]
         timed_times = sorted(
             r['t'] for r in rows if _dt_is_timed(r['t']))
         timed_count = len(timed_times)
@@ -1070,7 +1095,7 @@ class AdvancedAnalyticsMixin:
             counting = 'every_mistake'
         else:
             sql, params = self._deep_dive_counted_entries_sql(
-                subject_id, primary_parent_id)
+                subject_id, primary_parent_id, include_correct=include_correct)
             sql += " AND rs.exam_context_id = ?"
             params.append(exam_context_id)
             counted = {r['id'] for r in self.fetchall(sql, tuple(params))}
@@ -1139,6 +1164,8 @@ class AdvancedAnalyticsMixin:
                 't': r['t'],
                 'bucket': _dt_bucket(r['d'], r['t'], median_value),
                 'is_draft': bool(r['is_draft']),
+                # Drawn hollow on the scatter while the switch is on (#831).
+                'is_correct': bool(r['is_correct']),
                 'session_name': r['session_name'],
                 'question_id': r['question_id'],
                 'subjects': subjects_by_entry[r['id']],
@@ -1222,6 +1249,9 @@ class AdvancedAnalyticsMixin:
                 'subject_id': subject_id,
                 'primary_parent_id': primary_parent_id,
                 'counting': counting,
+                # The card's Include correct answers switch, so a link
+                # lands on what the card counted (#831 Wave 2).
+                'include_correct': bool(include_correct),
             },
             'total': total,
             'placed': (sum(buckets[name]['count'] for name in _DT_QUADRANTS)
@@ -1527,7 +1557,8 @@ class AdvancedAnalyticsMixin:
     def get_source_comparison(
         self,
         exam_context_id: Optional[int] = None,
-        months: int = 6
+        months: int = 6,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Get source comparison data with performance trends.
@@ -1535,6 +1566,9 @@ class AdvancedAnalyticsMixin:
         Args:
             exam_context_id: Optional exam context filter
             months: Number of months to analyze
+            include_correct: Count questions logged as answered correctly
+                too (#831), in the counts and each source's top subject.
+                False, the default, counts mistakes only.
 
         Returns:
             Dictionary with source stats and trends
@@ -1547,7 +1581,7 @@ class AdvancedAnalyticsMixin:
         start_date = end_date - timedelta(days=months * 30)
 
         # Get entries by source
-        query = """
+        query = f"""
             SELECT
                 qs.id as source_id,
                 qs.source_name,
@@ -1557,7 +1591,7 @@ class AdvancedAnalyticsMixin:
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             LEFT JOIN question_sources qs ON rs.question_source_id = qs.id
-            WHERE rs.user_id = ?
+            WHERE rs.user_id = ?{self.correct_and(include_correct)}
                 AND DATE(qe.created_at) >= ?
         """
         # No ``is_draft`` predicate: drafts count here, per the owner's
@@ -1617,7 +1651,8 @@ class AdvancedAnalyticsMixin:
             trend = self._calculate_source_trend(source_id, monthly_data)
 
             # Get top subject for this source
-            top_subject = self._get_top_subject_for_source(source_id, exam_context_id)
+            top_subject = self._get_top_subject_for_source(
+                source_id, exam_context_id, include_correct=include_correct)
 
             source_list.append({
                 'source_id': source_id,
@@ -1674,7 +1709,8 @@ class AdvancedAnalyticsMixin:
     def _get_top_subject_for_source(
         self,
         source_id: int,
-        exam_context_id: Optional[int] = None
+        exam_context_id: Optional[int] = None,
+        include_correct: bool = False,
     ) -> Optional[str]:
         """
         Get the most common subject for mistakes from a source.
@@ -1684,13 +1720,13 @@ class AdvancedAnalyticsMixin:
         filter here would have let a source's headline subject disagree
         with its own entry count on the same card.
         """
-        query = """
+        query = f"""
             SELECT sn.name, COUNT(*) as count
             FROM question_entries qe
             JOIN review_sessions rs ON qe.review_session_id = rs.id
             JOIN entry_subject_mappings esm ON qe.id = esm.question_entry_id
             JOIN subject_nodes sn ON esm.subject_node_id = sn.id
-            WHERE rs.user_id = ?
+            WHERE rs.user_id = ?{self.correct_and(include_correct)}
                 AND esm.mapping_type = 'primary'
         """
         params = [self.user_id]
@@ -1820,9 +1856,22 @@ class AdvancedAnalyticsMixin:
         exam_context_id: int,
         dimension_id: Optional[int] = None,
         level_type: Optional[str] = None,
+        session_kind: Optional[str] = None,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Compare mistake distribution against exam weight distribution.
+
+        ``include_correct`` (#831) counts questions logged as answered
+        correctly too, in every count, the rollup, the denominator and the
+        statement; False, the default, counts mistakes only. Like the kind
+        filter it sits in the JOIN, so every weighted subject keeps its row.
+
+        ``session_kind`` (#998) counts only entries from sessions of that
+        kind ('practice', 'practice_exam', 'unspecified'); None or 'all'
+        filters nothing. Every weighted subject still gets its row: the
+        filter sits in the JOIN, not the WHERE, for the reason #12's note in
+        the query gives.
 
         This analysis helps identify if study time is aligned with exam priorities.
 
@@ -1859,22 +1908,24 @@ class AdvancedAnalyticsMixin:
                     'reduce_focus': [...],
                     'low_priority': [...]
                 },
-                'efficiency_score': float,
-                'efficiency_rating': str,
-                'efficiency_band': {
-                    'low': float, 'high': float, 'half_width': float,
-                    'unverified_weight_pct': float,
-                    'unverified_share': float,
-                },
+                'weight_statement': {'kind': str, 'sentences': [str], ...},
+                'points_lost': {'rows': [...], 'unranked': [...],
+                                'unknowns': [...], 'prior': {...},
+                                'basis': {...}, ...},
                 'total_mistakes': int,
                 'weighted_subjects': int,
                 'weight_source_distribution': {...}
             }
 
-        ``efficiency_band`` is always present (#133). The student's
-        ``efficiency_show_confidence_band`` preference decides whether the
-        dashboard *renders* it; the score itself is the same number either
-        way, because provenance is not part of its arithmetic.
+        ``weight_statement`` is what the card says about where the mistakes
+        sit (#146, option d); see ``_weight_statement``. There is no score
+        and no rating: both were retired on 2026-11-17.
+
+        ``points_lost`` is the card's *Points lost* view (#831 Wave 3); see
+        ``_points_lost``. It reads new (logged) sessions only and counts
+        right and wrong answers alike, so ``include_correct`` does not reach
+        it; ``session_kind`` does. The pickers choose its rows exactly as
+        they choose ``subjects``, and change no figure in it.
         """
         if not exam_context_id:
             raise ValueError("exam_context_id is required for weight analysis")
@@ -1921,12 +1972,13 @@ class AdvancedAnalyticsMixin:
             -- mistakes, so one question became a mistake in two
             -- subjects -- the same data reading differently depending on
             -- which chart you looked at, with the inflated
-            -- total_mistakes feeding mistake_pct and the efficiency
-            -- score.
+            -- total_mistakes feeding mistake_pct and the card's
+            -- figures.
             LEFT JOIN entry_subject_mappings esm
                 ON sn.id = esm.subject_node_id
                 AND esm.mapping_type = 'primary'
             LEFT JOIN question_entries qe ON esm.question_entry_id = qe.id
+                {kind_join}{correct_join}
             LEFT JOIN review_sessions rs ON qe.review_session_id = rs.id
             -- No ``is_draft`` predicate (issue #12). Note where the old
             -- one sat: in the WHERE, after a LEFT JOIN. A subject whose
@@ -1950,7 +2002,16 @@ class AdvancedAnalyticsMixin:
             ORDER BY exam_weight DESC
         """
 
-        scope, params = '', [exam_name, self.user_id]
+        # #998: an entry from another kind of session joins as no entry, so
+        # the subject keeps its row with that entry uncounted.
+        kind_sql, kind_params = self.session_kind_condition(session_kind, alias='ks')
+        kind_join = (f'AND qe.review_session_id IN (SELECT ks.id FROM review_sessions ks'
+                     f' WHERE {kind_sql})') if kind_sql else ''
+        query = query.replace('{kind_join}', kind_join)
+        # #831: in the JOIN too (form J), so a correct entry joins as no
+        # entry and its subject keeps a row at zero.
+        query = query.replace('{correct_join}', self.correct_and(include_correct))
+        scope, params = '', [*kind_params, exam_name, self.user_id]
         if dimension_id is not None:
             scope += ' AND sn.dimension_id = ?'
             params.append(dimension_id)
@@ -1977,18 +2038,16 @@ class AdvancedAnalyticsMixin:
                     'reduce_focus': [],
                     'low_priority': []
                 },
-                'efficiency_score': 0,
-                'efficiency_rating': 'No Data',
-                # #133: keep the band key present in the empty state for
-                # the same reason the distribution is — the renderer
-                # should not have to null-check a whole branch.
-                'efficiency_band': {
-                    'low': 0.0,
-                    'high': 0.0,
-                    'half_width': 0.0,
-                    'unverified_weight_pct': 0.0,
-                    'unverified_share': 0.0,
-                },
+                # #146: present in the empty state too, so a reader never
+                # has to null-check it. With no weighted row it says so.
+                'weight_statement': self._weight_statement(
+                    exam_name, exam_context_id, [], 0, 1,
+                    session_kind=session_kind, include_correct=include_correct),
+                # #831 Wave 3: present in the empty state too.
+                'points_lost': self._points_lost(
+                    exam_name, exam_context_id, [], {},
+                    dimension_id=dimension_id, level_type=level_type,
+                    session_kind=session_kind),
                 'total_mistakes': 0,
                 'weighted_subjects': 0,
                 # Stage 9: keep the shape stable so the dashboard's
@@ -2015,8 +2074,8 @@ class AdvancedAnalyticsMixin:
         # #64 makes a weight a share of the whole exam AT ANY DEPTH, so a
         # parent's 20-25% includes its children and its mistakes must too.
         #
-        # Same mechanism as Top Subject (get_subject_analytics), not a second
-        # rollup: _aggregate_hierarchy_counts over subject_edges with the
+        # The mechanism Top Subject (get_subject_analytics) used until #973,
+        # not a second rollup: _aggregate_hierarchy_counts over subject_edges with the
         # §5.4 context buckets, so an entry pinned to one parent reaches that
         # parent only. Rows OVERLAP and no longer sum to 100% -- the
         # non-additivity #6 settled for the sunburst arcs, and true here for
@@ -2026,7 +2085,9 @@ class AdvancedAnalyticsMixin:
         # card's figure), not the sum over the weighted rows that survived
         # the WHERE: that made the left-hand percentage a share of SOME
         # mistakes while the right-hand one was a share of the whole exam.
-        rolled = self._quadrant_rollup(exam_name, exam_context_id)
+        rolled = self._quadrant_rollup(exam_name, exam_context_id,
+                                       session_kind=session_kind,
+                                       include_correct=include_correct)
         total_mistakes = rolled['total_entries']
         min_mistakes = self.get_exam_analytics_config(exam_context_id).get(
             'min_mistakes_to_flag', self.MIN_MISTAKES_TO_FLAG_DEFAULT)
@@ -2091,13 +2152,11 @@ class AdvancedAnalyticsMixin:
             'low_priority': [s for s in subjects if s['quadrant'] == 'low-priority']
         }
 
-        # Calculate efficiency score
-        efficiency_score = self._calculate_efficiency_score(subjects)
-        efficiency_rating = self._get_efficiency_rating(efficiency_score)
-        # #133 — always computed, rendered only when the student asks.
-        efficiency_band = self._build_efficiency_band(
-            subjects, efficiency_score
-        )
+        # #146 (option d): a statement about where the mistakes sit, in
+        # place of the retired score.
+        weight_statement = self._weight_statement(
+            exam_name, exam_context_id, subjects, total_mistakes, min_mistakes,
+            session_kind=session_kind, include_correct=include_correct)
 
         # Stage 9 — bundle the weight_source distribution so dashboards
         # rendering the "Confidence breakdown" card don't need a
@@ -2108,28 +2167,42 @@ class AdvancedAnalyticsMixin:
             subjects
         )
 
+        # #831 Wave 3: the Points lost view, over the same listed rows.
+        points_lost = self._points_lost(
+            exam_name, exam_context_id, results,
+            {s['subject_id']: s['weight_source'] for s in subjects},
+            dimension_id=dimension_id, level_type=level_type,
+            session_kind=session_kind)
+
         return {
             'subjects': subjects,
             'quadrant_analysis': quadrant_analysis,
-            'efficiency_score': round(efficiency_score, 1),
-            'efficiency_rating': efficiency_rating,
-            'efficiency_band': efficiency_band,
+            'weight_statement': weight_statement,
+            'points_lost': points_lost,
             'total_mistakes': total_mistakes,
             'weighted_subjects': len(subjects),
             'weight_source_distribution': weight_source_distribution,
             'min_mistakes_to_flag': min_mistakes,
         }
 
-    def _quadrant_rollup(self, exam_name: str, exam_context_id: int) -> Dict[str, Any]:
+    def _quadrant_rollup(self, exam_name: str, exam_context_id: int,
+                         session_kind: Optional[str] = None,
+                         include_correct: bool = False) -> Dict[str, Any]:
         """Each active subject's mistakes including its descendants (#468).
 
         Returns ``{'totals': {subject_id: count}, 'total_entries': int}``.
         ``totals`` comes from :meth:`_aggregate_hierarchy_counts` with the
-        §5.4 buckets, exactly as Top Subject computes its own; every active
+        §5.4 buckets, as Top Subject did until #973 moved it to distinct
+        entries per branch (this one still sums per child); every active
         subject of the exam is passed, so a parent with no entries of its own
         still receives its children's. ``total_entries`` is every entry in
-        the exam for this user.
+        the exam for this user. Mistakes only unless ``include_correct``
+        (#831), on all three counts alike.
         """
+        # #998: the Session kind filter, on all three counts alike.
+        kind_sql, kind_params = self.session_kind_condition(session_kind)
+        kind_and = f'AND {kind_sql}' if kind_sql else ''
+        correct_and = self.correct_and(include_correct)
         nodes = self.fetchall(
             "SELECT id FROM subject_nodes WHERE exam_context = ? AND status = 'active'",
             (exam_name,))
@@ -2145,9 +2218,10 @@ class AdvancedAnalyticsMixin:
             WHERE sn.exam_context = ? AND sn.status = 'active'
               AND rs.user_id = ?
               AND esm.mapping_type = 'primary'
+              {kind}{correct_and}
             GROUP BY esm.subject_node_id, esm.primary_parent_id
-            """,
-            (exam_name, self.user_id))
+            """.replace('{kind}', kind_and).replace('{correct_and}', correct_and),
+            (exam_name, self.user_id, *kind_params))
         buckets: Dict[int, Dict[Any, int]] = {}
         direct: Dict[int, int] = {}
         for b in bucket_rows:
@@ -2164,9 +2238,10 @@ class AdvancedAnalyticsMixin:
             WHERE sn.exam_context = ? AND sn.status = 'active'
               AND rs.user_id = ?
               AND esm.mapping_type = 'primary'
+              {kind}{correct_and}
             GROUP BY esm.subject_node_id
-            """,
-                (exam_name, self.user_id)):
+            """.replace('{kind}', kind_and).replace('{correct_and}', correct_and),
+                (exam_name, self.user_id, *kind_params)):
             direct[r['sid']] = r['n']
         totals = self._aggregate_hierarchy_counts(
             [{'id': n['id'], 'direct_count': direct.get(n['id'], 0)} for n in nodes],
@@ -2179,8 +2254,9 @@ class AdvancedAnalyticsMixin:
             FROM question_entries qe
             JOIN review_sessions rs ON rs.id = qe.review_session_id
             WHERE rs.exam_context_id = ? AND rs.user_id = ?
-            """,
-            (exam_context_id, self.user_id))['n'] or 0
+              {kind}{correct_and}
+            """.replace('{kind}', kind_and).replace('{correct_and}', correct_and),
+            (exam_context_id, self.user_id, *kind_params))['n'] or 0
         return {'totals': totals, 'total_entries': total}
 
     def _categorize_subject_quadrant(
@@ -2244,161 +2320,240 @@ class AdvancedAnalyticsMixin:
         else:
             return 'low-priority'
 
-    def _calculate_efficiency_score(
+    def _weight_statement(
         self,
-        subjects: List[Dict[str, Any]]
-    ) -> float:
-        """
-        Calculate study efficiency score (0-100).
-
-        Formula: ``100 - Σ(deviation × weight_factor)``
-
-        **No confidence term, in either direction (settled in #133).**
-        Two of them used to sit in this product — ``source_confidence``,
-        keyed on ``weight_source``, and ``range_confidence``, keyed on how
-        wide the published range is — and both multiplied a *penalty*, so
-        a weight WIMI was less sure about produced a **smaller** penalty
-        and a **higher** score. The ``min()`` of the two, written to make
-        "the less certain signal dominate", systematically picked whichever
-        factor inflated the score most.
-
-        Both describe the measuring stick; the score is a statement about
-        the student. Folding data quality into it yields a number meaning
-        "your alignment, adjusted by how good our data is", which nobody
-        can act on. Inverting the multiplier was considered and rejected:
-        that lowers a student's score because their blueprint lacked
-        provenance metadata, which blames a data problem on the person.
-
-        Uncertainty is *shown* instead of priced in — the "Weight Sources"
-        breakdown card, and the optional band from
-        ``_build_efficiency_band`` when the student turns
-        ``efficiency_show_confidence_band`` on. See the ``CLAUDE.md``
-        section "Weight confidence is not part of the efficiency score
-        (settled in #133)".
-
-        Args:
-            subjects: Rows carrying ``mistake_percentage`` and either
-                ``exam_weight`` alone or the ``exam_weight_low`` /
-                ``exam_weight_high`` pair. ``weight_source``, if present,
-                is ignored here by design.
-
-        Returns:
-            A score in ``[0, 100]``; ``0`` for an empty list.
-        """
-        if not subjects:
-            return 0
-
-        total_penalty = 0
-        for subject in subjects:
-            total_penalty += self._subject_penalty(subject)
-
-        score = max(0, 100 - total_penalty)
-        return score
-
-    @staticmethod
-    def _subject_deviation(subject: Dict[str, Any]) -> float:
-        """Distance between a subject's mistake share and its exam weight.
-
-        Inside the published range, the deviation is measured from the
-        midpoint; outside it, from the nearest bound. A range is a claim
-        about where the truth lies, so landing anywhere inside it is not
-        a miss.
-        """
-        mistake_pct = subject['mistake_percentage']
-        weight_low = subject.get('exam_weight_low', subject['exam_weight'])
-        weight_high = subject.get('exam_weight_high', subject['exam_weight'])
-        midpoint = (weight_low + weight_high) / 2.0
-
-        if weight_low <= mistake_pct <= weight_high:
-            return abs(mistake_pct - midpoint)
-        if mistake_pct < weight_low:
-            return weight_low - mistake_pct
-        return mistake_pct - weight_high
-
-    @staticmethod
-    def _subject_weight_factor(subject: Dict[str, Any]) -> float:
-        """A subject's share of the exam, as a 0-1 multiplier."""
-        weight_low = subject.get('exam_weight_low', subject['exam_weight'])
-        weight_high = subject.get('exam_weight_high', subject['exam_weight'])
-        return ((weight_low + weight_high) / 2.0) / 100
-
-    def _subject_penalty(self, subject: Dict[str, Any]) -> float:
-        """One subject's contribution to the efficiency penalty."""
-        return (
-            self._subject_deviation(subject)
-            * self._subject_weight_factor(subject)
-        )
-
-    def _build_efficiency_band(
-        self,
+        exam_name: str,
+        exam_context_id: int,
         subjects: List[Dict[str, Any]],
-        score: float,
+        total_mistakes: int,
+        min_mistakes: int,
+        session_kind: Optional[str] = None,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
-        """Uncertainty band around the efficiency score (#133).
+        """The weight card's statement for these rows (#146, option d).
 
-        The score itself never moves — this is a *rendering* the student
-        opts into with ``efficiency_show_confidence_band``, and the
-        payload always carries it so "off" is a presentation choice
-        rather than a degraded mode.
+        Prepares the rows :func:`build_weight_statement` needs and calls it.
+        Two things are done here because they need the database:
 
-        The width comes from the weights, **not** from the deviations. A
-        student perfectly aligned against fifteen weights somebody typed
-        by hand has the least trustworthy 100 on offer, so a band that
-        collapsed at perfect alignment would be telling the wrong story.
-        Taking the honest worst case — an unverified weight could be off
-        by as much as its own magnitude — and propagating it through
-        ``penalty = deviation × midpoint/100`` gives
-
-            half_width = Σ over unverified subjects of midpoint² / 100
-
-        which is zero when every weight came from a blueprint, grows with
-        the unverified share of the exam, and *narrows* as the blueprint
-        gets more granular (fifteen 7% buckets say far more per bucket
-        than three 33% ones). "Unverified" means any ``weight_source``
-        outside ``_VERIFIED_WEIGHT_SOURCES`` — typed, anchored, derived
-        or simply unrecorded.
-
-        Returns:
-            ``{'low', 'high', 'half_width', 'unverified_weight_pct',
-            'unverified_share'}``. ``low``/``high`` are clamped to
-            ``[0, 100]``; a subject list with no unverified weight yields
-            a zero-width band sitting on the score.
+        * **No row is an ancestor of another.** Without a level chosen the
+          card lists weighted subjects at every depth, and a parent's figure
+          already includes its children's (#468), so naming both would count
+          the child's mistakes and its weight twice. A row is kept only when
+          no other row is above it in ``subject_edges``.
+        * **Each row carries the entries it holds, by id**, so the statement
+          counts mistakes distinct. The reach is the rollup's own rule
+          (``_aggregate_hierarchy_counts`` with §5.4 buckets): an entry
+          reaches the subject it is tagged on, then the parent it is pinned
+          to (every parent when it is not pinned), then everything above.
+          Primary tags only (#13); drafts count (#12).
+        * **The entries are the card's.** The Session kind filter (#998)
+          and the *Include correct answers* switch (#831, mistakes only by
+          default) apply here as to ``total_mistakes``, which is the
+          statement's denominator; a statement counting entries the
+          denominator leaves out could name a share above 100%.
         """
-        total_mass = 0.0
-        unverified_mass = 0.0
-        half_width = 0.0
-        for subject in subjects:
-            midpoint = self._subject_weight_factor(subject) * 100
-            total_mass += midpoint
-            if subject.get('weight_source') in _VERIFIED_WEIGHT_SOURCES:
-                continue
-            unverified_mass += midpoint
-            half_width += midpoint * midpoint / 100
+        from database.domains._weight_statement import build_weight_statement
 
-        half_width = min(half_width, 100.0)
-        return {
-            'low': round(max(0.0, score - half_width), 1),
-            'high': round(min(100.0, score + half_width), 1),
-            'half_width': round(half_width, 1),
-            'unverified_weight_pct': round(unverified_mass, 1),
-            'unverified_share': (
-                round(unverified_mass / total_mass, 3) if total_mass else 0.0
-            ),
-        }
+        nodes = self.fetchall(
+            "SELECT id FROM subject_nodes WHERE exam_context = ? AND status = 'active'",
+            (exam_name,))
+        active = {n['id'] for n in nodes}
+        parents: Dict[int, List[int]] = {}
+        if active:
+            for e in self.fetchall(
+                """
+                SELECT se.parent_id, se.child_id
+                FROM subject_edges se
+                JOIN subject_nodes c ON c.id = se.child_id
+                WHERE c.exam_context = ? AND c.status = 'active'
+                """,
+                    (exam_name,)):
+                if e['parent_id'] in active:
+                    parents.setdefault(e['child_id'], []).append(e['parent_id'])
 
-    def _get_efficiency_rating(
+        above: Dict[int, set] = {}
+
+        def ancestors(node_id: int) -> set:
+            if node_id in above:
+                return above[node_id]
+            above[node_id] = set()  # a cycle stops here rather than looping
+            out: set = set()
+            for p in parents.get(node_id, ()):
+                out.add(p)
+                out |= ancestors(p)
+            above[node_id] = out
+            return out
+
+        row_ids = {s['subject_id'] for s in subjects}
+        kept = [s for s in subjects if not (ancestors(s['subject_id']) & row_ids)]
+        kept_ids = {s['subject_id'] for s in kept}
+
+        held: Dict[int, set] = {sid: set() for sid in kept_ids}
+        kind_sql, kind_params = self.session_kind_condition(session_kind)
+        kind_and = f'AND {kind_sql}' if kind_sql else ''
+        for m in self.fetchall(
+            """
+            SELECT esm.question_entry_id AS eid,
+                   esm.subject_node_id AS sid,
+                   esm.primary_parent_id AS ppid
+            FROM entry_subject_mappings esm
+            JOIN question_entries qe ON qe.id = esm.question_entry_id
+            JOIN review_sessions rs ON rs.id = qe.review_session_id
+            JOIN subject_nodes sn ON sn.id = esm.subject_node_id
+            WHERE sn.exam_context = ? AND sn.status = 'active'
+              AND rs.user_id = ? AND rs.exam_context_id = ?
+              AND esm.mapping_type = 'primary'
+              {kind}{correct_and}
+            """.replace('{kind}', kind_and).replace(
+                '{correct_and}', self.correct_and(include_correct)),
+                (exam_name, self.user_id, exam_context_id, *kind_params)):
+            sid = m['sid']
+            reach = {sid}
+            starts = ([m['ppid']] if m['ppid'] is not None
+                      else parents.get(sid, []))
+            for p in starts:
+                if p in active:
+                    reach.add(p)
+                    reach |= ancestors(p)
+            for target in reach & kept_ids:
+                held[target].add(m['eid'])
+
+        rows = [{
+            'subject_id': s['subject_id'],
+            'name': s['subject_name'],
+            'low': s['exam_weight_low'],
+            'high': s['exam_weight_high'],
+            'entry_ids': held[s['subject_id']],
+        } for s in kept]
+        return build_weight_statement(rows, total_mistakes, min_mistakes)
+
+    def _points_lost(
         self,
-        score: float
-    ) -> str:
-        """Convert efficiency score to a rating."""
-        if score >= 85:
-            return 'Excellent'
-        elif score >= 70:
-            return 'Good'
-        elif score >= 50:
-            return 'Fair'
-        else:
-            return 'Needs Improvement'
+        exam_name: str,
+        exam_context_id: int,
+        weighted_rows: List[Dict[str, Any]],
+        weight_sources: Dict[int, str],
+        *,
+        dimension_id: Optional[int] = None,
+        level_type: Optional[str] = None,
+        session_kind: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """The weight card's *Points lost* view (#831 Wave 3).
+
+        Counts what :func:`build_points_lost` needs and calls it.
+
+        * **New sessions only** (owner, #831 comment 14263 decision 5): the
+          entries are those of ``logged`` sessions of this user and exam,
+          right and wrong, with at least one active primary subject. A
+          ``typed`` session holds mistakes only, so reading it would pull
+          every subject practiced before #831 toward 0%.
+        * **Distinct, through the #973 walk** (``_primary_entry_branches``):
+          a subject's n and k are the entries in its branch, so an entry on
+          two topics of one system counts once at the system. Primary tags
+          only (#13), drafts count (#12), §5.4 pins hold. The by-mistakes
+          rollup sums per child, so its count and ``n - k`` here can differ
+          for one subject; the two views read different pools.
+        * **The prior is exam-wide** over those entries, whatever the
+          Dimension and Level pickers list, so a subject's p_hat is the same
+          under any picker. The Session kind filter (#998) applies to the
+          entries, the prior and the basis alike.
+        * ``weighted_rows`` are the rows the card lists (the weight query's,
+          already scoped by the pickers). ``unranked`` holds the practiced
+          subjects in the same scope with no published weight and no listed
+          row above them: below a listed row, their answers already count.
+        * ``unknowns`` is :func:`biggest_unknowns` of the listed rows: the
+          heaviest subjects not yet practiced or with few questions, by
+          weight band (owner, #831, after comment 14378).
+        * ``basis`` is what the card's basis line says: how many questions,
+          from how many sessions, since when; and ``logged_sessions_on_exam``
+          (any kind) decides which view the card opens on.
+        """
+        from database.domains._points_lost import build_points_lost
+
+        walk = self._primary_entry_branches(
+            exam_context_id, first_axis_only=False, session_kind=session_kind,
+            include_correct=True, logged_only=True)
+        entries = walk['entries']
+        branch = walk['branch']
+        attempts_n = len(entries)
+        correct_n = sum(1 for e in entries.values() if e['correct'])
+
+        def counts(sid):
+            ids = branch.get(sid, ())
+            return len(ids), sum(1 for e in ids if entries[e]['correct'])
+
+        rows = []
+        for r in weighted_rows:
+            n, k = counts(r['subject_id'])
+            rows.append({
+                'subject_id': r['subject_id'], 'name': r['subject_name'],
+                'low': r['exam_weight_low'], 'high': r['exam_weight_high'],
+                'attempts': n, 'correct': k,
+            })
+
+        # Practiced subjects in scope with no published weight.
+        listed = {r['subject_id'] for r in weighted_rows}
+        parents = walk['parents']
+        above: Dict[int, set] = {}
+
+        def ancestors(node_id: int) -> set:
+            if node_id in above:
+                return above[node_id]
+            above[node_id] = set()  # a cycle stops here rather than looping
+            out: set = set()
+            for p in parents.get(node_id, ()):
+                out.add(p)
+                out |= ancestors(p)
+            above[node_id] = out
+            return out
+
+        scope, params = '', [exam_name]
+        if dimension_id is not None:
+            scope += ' AND dimension_id = ?'
+            params.append(dimension_id)
+        if level_type:
+            scope += ' AND level_type = ?'
+            params.append(level_type)
+        for u in self.fetchall(
+                "SELECT id, name FROM subject_nodes WHERE exam_context = ?"
+                " AND status = 'active' AND exam_weight_low IS NULL"
+                " AND exam_weight_high IS NULL" + scope, tuple(params)):
+            if not branch.get(u['id']) or ancestors(u['id']) & listed:
+                continue
+            n, k = counts(u['id'])
+            rows.append({'subject_id': u['id'], 'name': u['name'],
+                         'low': None, 'high': None, 'attempts': n, 'correct': k})
+
+        result = build_points_lost(rows, correct_n, attempts_n)
+        for r in (*result['rows'], *result['unknowns']):
+            r['weight_source'] = weight_sources.get(r['subject_id'])
+
+        kind_sql, kind_params = self.session_kind_condition(session_kind)
+        kind_and = f' AND {kind_sql}' if kind_sql else ''
+        basis_row = self.fetchone(f"""
+            SELECT COUNT(DISTINCT rs.id) AS sessions,
+                   MIN(rs.date_encountered) AS since
+            FROM entry_subject_mappings esm
+            JOIN question_entries qe ON qe.id = esm.question_entry_id
+            JOIN review_sessions rs ON rs.id = qe.review_session_id
+            JOIN subject_nodes sn ON sn.id = esm.subject_node_id
+            WHERE rs.user_id = ? AND rs.exam_context_id = ?
+              AND rs.totals_source = 'logged'
+              AND esm.mapping_type = 'primary' AND sn.status = 'active'{kind_and}
+        """, (self.user_id, exam_context_id, *kind_params))
+        any_logged = self.fetchone(
+            "SELECT COUNT(*) AS n FROM review_sessions"
+            " WHERE user_id = ? AND exam_context_id = ? AND totals_source = 'logged'",
+            (self.user_id, exam_context_id))
+        result['basis'] = {
+            'questions': attempts_n,
+            'correct': correct_n,
+            'sessions': (basis_row or {}).get('sessions') or 0,
+            'since': (basis_row or {}).get('since'),
+            'logged_only': True,
+            'logged_sessions_on_exam': (any_logged or {}).get('n') or 0,
+        }
+        return result
 
     # =============================================================================
     # STAGE 9: WEIGHT-SOURCE-AWARE ANALYTICS HELPERS
@@ -2560,28 +2715,3 @@ class AdvancedAnalyticsMixin:
             subjects.append({'subject_id': sid, 'weight_source': ws})
 
         return self._build_source_distribution(subjects)
-
-    def get_study_efficiency_trends(
-        self,
-        exam_context_id: int,
-        weeks: int = 8
-    ) -> Dict[str, Any]:
-        """
-        Get efficiency score trends over time.
-
-        Args:
-            exam_context_id: Exam context ID
-            weeks: Number of weeks to analyze
-
-        Returns:
-            Efficiency trends data
-        """
-        current_analysis = self.get_subject_exam_weight_analysis(exam_context_id)
-
-        return {
-            'weekly_scores': [],
-            'current_score': current_analysis['efficiency_score'],
-            'previous_score': 0,
-            'change': 0,
-            'trend': 'stable'
-        }

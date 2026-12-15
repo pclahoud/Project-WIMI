@@ -63,9 +63,19 @@ def qt_sees_a_microphone() -> bool:
         from PyQt6.QtMultimedia import QMediaDevices
     except Exception:
         return False
+    global _APP
     if QCoreApplication.instance() is None:
-        QCoreApplication([])
+        # Keep a reference. An unbound ``QCoreApplication([])`` is freed at
+        # once, so the query below ran with no application: Qt 6.9 answered
+        # anyway, Qt 6.11 / Linux answers "no devices" (skipping every
+        # live-audio scenario) and then segfaults when pytest exits, turning
+        # a green regression run into exit 139 (#993).
+        _APP = QCoreApplication([])
     return bool(QMediaDevices.audioInputs())
+
+
+#: The application ``qt_sees_a_microphone`` created, held for the process.
+_APP = None
 
 
 @dataclass(frozen=True)

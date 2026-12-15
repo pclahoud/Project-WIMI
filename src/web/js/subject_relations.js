@@ -6,9 +6,11 @@
  * implements, because each of them is a thing a later edit would
  * plausibly "fix" in the wrong direction:
  *
- * - **Decision 1: no graph.** A list. D3 is already loaded on this page
- *   and it will be tempting; every surviving system in the research
- *   hides its graph. Resist it.
+ * - **Decision 1: no graph. REVERSED FOR THIS PAGE by #1007 decision 6
+ *   (owner, 2026-11-15).** The deep dive now draws a graph of the
+ *   subject's parents, children and confirmed relations (subject_map.js)
+ *   in this card, above this list. The list stays, as the graph's text
+ *   equivalent, and is still the only place refuted relations appear.
  * - **Decision 2: the reason is mandatory.** Save stays disabled until
  *   a subject is chosen *and* the sentence is non-blank. There is no
  *   "add now, explain later".
@@ -21,9 +23,16 @@
  *   client-side filter on `context_parent_ids`.
  * - **Decision 6: relations may cross dimensions**, and the other end's
  *   dimension is labelled when it differs.
- * - **Decision 11: degrade to absent.** With zero relations nothing but
- *   a single quiet "Link a related topic" action is rendered — no card,
- *   no heading, no empty state. Zero is the normal state for months.
+ * - **Editing (#1007 Wave 4b, owner 2026-11-15).** A row's Edit opens
+ *   one dialog that changes the reason and the type and nothing else;
+ *   the graph's relation lines open the same dialog. Direction and
+ *   endpoints are Remove and link again.
+ * - **Decision 11: degrade to absent, NARROWED by #1007 Wave 4 to "no
+ *   neighbours".** A subject with no parent, no child and no relation
+ *   renders nothing but a single quiet "Link a related topic" action — no
+ *   card, no heading, no empty state. One with a parent or a child gets
+ *   the card for its graph, still with no list when there are no
+ *   relations.
  * - **Relation types (owner, 2026-10-03; m026).** A relation is written
  *   with one of the exam's types, read from both ends: the backend sends
  *   `relation_label` already chosen for this page (forward, reverse, or
@@ -50,8 +59,12 @@ class SubjectRelationsPanel {
      * @param {number|null} options.examContextId - carried into the
      *     links so navigating to a related subject keeps the exam.
      */
-    constructor({ mount, subjectId, examContextId }) {
+    constructor({ mount, subjectId, examContextId, subjectMap = null }) {
         this.mount = mount;
+        // #1007 Wave 4: the graph view (subject_map.js), drawn in this
+        // card above the list. The panel owns the card, so it decides when
+        // the graph has somewhere to go.
+        this.subjectMap = subjectMap;
         this.subjectId = subjectId;
         this.examContextId = examContextId || null;
         this.subjectName = '';
@@ -61,6 +74,8 @@ class SubjectRelationsPanel {
         this._searchTimer = null;
         // The exam's active relation types, fetched when the modal opens.
         this.relationTypes = [];
+        // #1117 Wave 4: relation id -> the assistant's newest mark on it.
+        this.marks = new Map();
     }
 
     // ---------------------------------------------------------------- data
@@ -84,6 +99,8 @@ class SubjectRelationsPanel {
         if (!this.mount || !window.api || !api.getSubjectRelations) {
             return;
         }
+        const mapLoad = this.subjectMap
+            ? this.subjectMap.load(this.activeParentId) : Promise.resolve();
         try {
             this.payload = await api.getSubjectRelations({
                 subjectId: this.subjectId,
@@ -93,7 +110,41 @@ class SubjectRelationsPanel {
             console.warn('Could not load subject relations:', err);
             this.payload = null;
         }
+        await Promise.all([mapLoad, this._loadMarks()]);
         this.render();
+    }
+
+    /**
+     * The assistant's marks on the relations listed (#1117 Wave 4), read
+     * with the list. A failed read draws no bubble.
+     */
+    async _loadMarks() {
+        this.marks = new Map();
+        if (typeof AssistantMark === 'undefined') return;
+        const ids = ((this.payload && this.payload.relations) || []).map(r => r.relation_id);
+        const marks = await AssistantMark.fetchMarks('relation', ids);
+        AssistantMark.byTarget(marks).forEach((list, id) => {
+            this.marks.set(id, AssistantMark.newest(list));
+        });
+        // The graph marks the same relations' lines (subject_map.js).
+        if (this.subjectMap) this.subjectMap.markedRelations = new Set(this.marks.keys());
+    }
+
+    /**
+     * The bubble under an assistant's relation: "Entered by the AI
+     * assistant", with Undo while the relation is as it made it.
+     */
+    _mountMark(item, relation) {
+        const mark = this.marks.get(relation.relation_id);
+        if (!mark || typeof AssistantMark === 'undefined') return;
+        AssistantMark.mount(item, mark, {
+            key: `relation-mark-${relation.relation_id}`,
+            where: 'append',
+            fieldLabel: `the relation with ${relation.other_subject_name}`,
+            confirm: AssistantMark.confirmFor(mark),
+            onUndone: () => { this.load(); },
+            onRefused: () => {}
+        });
     }
 
     // ---------------------------------------------------------------- render
@@ -103,7 +154,13 @@ class SubjectRelationsPanel {
         const relations = (this.payload && this.payload.relations) || [];
         this.mount.innerHTML = '';
 
-        if (relations.length === 0) {
+        // #1007 Wave 4 narrows decision 11 to "no neighbours": a subject
+        // with a parent or a child has a graph to show even with no
+        // relations, so it gets the card. Only a subject with nothing at
+        // all around it degrades to the one quiet action.
+        // test_relation_panel_absent_when_empty.py pins both halves.
+        const drawMap = !!(this.subjectMap && this.subjectMap.hasNeighbours());
+        if (relations.length === 0 && !drawMap) {
             // Decision 11. No card, no heading, no empty state — one
             // unobtrusive action and otherwise nothing. Asserting the
             // *absence* of the panel is a regression test in
@@ -125,8 +182,15 @@ class SubjectRelationsPanel {
         title.className = 'card-title';
         title.textContent = 'Related Topics';
         header.appendChild(title);
-        header.appendChild(this._buildAddButton(false));
+        header.appendChild(this._buildAddButton(false, relations.length === 0));
         card.appendChild(header);
+
+        let mapMount = null;
+        if (drawMap) {
+            mapMount = document.createElement('div');
+            mapMount.className = 'relations-map-mount';
+            card.appendChild(mapMount);
+        }
 
         // Decision 1 of #382: the save that landed was a CONFIRMATION of a
         // suggestion the student never saw, so the panel says so. Cleared as
@@ -157,22 +221,30 @@ class SubjectRelationsPanel {
             card.appendChild(note);
         }
 
-        const list = document.createElement('div');
-        list.className = 'relations-list';
-        list.setAttribute('data-testid', 'deep-dive-relations-list');
-        relations.forEach(relation => list.appendChild(this._buildRow(relation)));
-        card.appendChild(list);
+        if (relations.length > 0) {
+            const list = document.createElement('div');
+            list.className = 'relations-list';
+            list.setAttribute('data-testid', 'deep-dive-relations-list');
+            relations.forEach(relation => {
+                const row = this._buildRow(relation);
+                list.appendChild(row);
+                this._mountMark(row, relation);
+            });
+            card.appendChild(list);
+        }
 
         section.appendChild(card);
         this.mount.appendChild(section);
+        // Drawn once the card is in the document, so it has a width.
+        if (mapMount) this.subjectMap.attach(mapMount);
     }
 
-    _buildAddButton(bare) {
+    _buildAddButton(bare, first = bare) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'relations-add' + (bare ? ' relations-add--bare' : '');
         button.setAttribute('data-testid', 'deep-dive-relations-add');
-        button.textContent = bare
+        button.textContent = first
             ? '+ Link a related topic'
             : '+ Link another topic';
         button.addEventListener('click', () => this.openModal());
@@ -228,6 +300,7 @@ class SubjectRelationsPanel {
         strength.textContent = relation.strength_label;
         head.appendChild(strength);
 
+        head.appendChild(this._buildEditButton(relation));
         head.appendChild(this._buildRemoveButton(relation));
         item.appendChild(head);
 
@@ -306,6 +379,280 @@ class SubjectRelationsPanel {
         return button;
     }
 
+    /**
+     * Edit on a row (#1007 Wave 4b). Opens the one edit dialog, which the
+     * graph's relation lines open too.
+     */
+    _buildEditButton(relation) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'relation-edit';
+        button.setAttribute(
+            'data-testid', `deep-dive-relation-edit-${relation.relation_id}`);
+        button.textContent = 'Edit';
+        button.title = 'Change the reason or the type of this relation';
+        button.addEventListener('click', () => this.openEditModal(relation.relation_id));
+        return button;
+    }
+
+    // ----------------------------------------------------------- edit modal
+
+    /**
+     * The relation edit dialog (#1007 Wave 4b, owner's decision on comment
+     * 13665). The reason and the type change; the two subjects and the
+     * direction do not, because a relation with a different end or the
+     * other way round is a different relation, which is Remove and link
+     * again. Strength is not part of this edit either.
+     *
+     * One dialog for both ways in: the Edit button on a row, and a click on
+     * a relation line in the graph (`subject_map.js`). Both pass the
+     * relation's id, which is looked up in the payload this panel already
+     * holds, so the dialog cannot show a relation the list does not.
+     *
+     * @param {number} relationId
+     * @param {HTMLElement} [opener] - where focus goes back to on close.
+     *     Defaults to the element that had focus when it opened.
+     * @returns {Promise<boolean>} whether a dialog opened.
+     */
+    async openEditModal(relationId, opener) {
+        const relations = (this.payload && this.payload.relations) || [];
+        const relation = relations.find(r => r.relation_id === relationId);
+        if (!relation) return false;
+
+        this.closeModal();
+        this._editOpener = opener || document.activeElement;
+        this.relationTypes = [];
+        if (window.api && api.getRelationTypes) {
+            try {
+                this.relationTypes = await api.getRelationTypes({
+                    subjectId: this.subjectId
+                }) || [];
+            } catch (err) {
+                // Reason-only editing still works with no type list.
+                console.warn('Could not load relation types:', err);
+            }
+        }
+
+        const modal = document.createElement('div');
+        modal.className = 'relation-modal';
+        modal.setAttribute('data-testid', 'relation-edit-modal');
+        modal.innerHTML = this._editModalMarkup();
+        document.body.appendChild(modal);
+        this.modal = modal;
+        this._editing = relation;
+
+        const $ = sel => modal.querySelector(`[data-testid="${sel}"]`);
+
+        // Student text goes in as text, never as markup.
+        const lede = $('relation-edit-lede');
+        const strong = name => {
+            const b = document.createElement('strong');
+            b.textContent = name;
+            return b;
+        };
+        lede.append(
+            'Between ', strong(this.subjectName || 'this topic'), ' and ',
+            strong(relation.other_subject_name), '. To change either topic, or '
+            + 'which way the relation points, remove it and link the topics '
+            + 'again.');
+
+        const select = $('relation-edit-type');
+        this._editTypeOptions(relation).forEach(opt => {
+            const option = document.createElement('option');
+            option.value = opt.value;
+            option.textContent = opt.text;
+            if (opt.current) option.selected = true;
+            select.appendChild(option);
+        });
+        select.disabled = select.options.length < 2;
+
+        const reason = $('relation-edit-reason');
+        reason.value = relation.reason || '';
+
+        const close = () => this.closeModal();
+        modal.querySelector('.modal-backdrop').addEventListener('click', close);
+        $('relation-edit-close').addEventListener('click', close);
+        $('relation-edit-cancel').addEventListener('click', close);
+        modal.addEventListener('keydown', e => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                close();
+            }
+        });
+        reason.addEventListener('input', () => this._refreshEditSaveState());
+        $('relation-edit-save').addEventListener('click', () => this._saveEdit());
+
+        this._refreshEditSaveState();
+        reason.focus();
+        return true;
+    }
+
+    _editModalMarkup() {
+        // No interpolation: every piece of student text is set with
+        // textContent after this is parsed.
+        return `
+            <div class="modal-backdrop"></div>
+            <div class="modal-content" data-modal-surface role="dialog"
+                 aria-modal="true" aria-labelledby="relation-edit-modal-title">
+                <div class="modal-header">
+                    <h2 id="relation-edit-modal-title">Edit relation</h2>
+                    <button type="button" class="modal-close"
+                            data-testid="relation-edit-close"
+                            aria-label="Close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="relation-modal-lede" data-testid="relation-edit-lede"></p>
+
+                    <div class="relation-field">
+                        <label for="relationEditType">Relation</label>
+                        <select id="relationEditType" data-testid="relation-edit-type"></select>
+                    </div>
+
+                    <div class="relation-field">
+                        <label for="relationEditReason">
+                            Why are they related?
+                            <span class="relation-required">required</span>
+                        </label>
+                        <textarea id="relationEditReason"
+                                  data-testid="relation-edit-reason"></textarea>
+                        <p class="relation-hint">
+                            A relation without a reason is just a bookmark, so
+                            this field is required.
+                        </p>
+                    </div>
+
+                    <p class="relation-error" data-testid="relation-edit-error"
+                       role="alert" hidden></p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary"
+                            data-testid="relation-edit-cancel">Cancel</button>
+                    <button type="button" class="btn-primary"
+                            data-testid="relation-edit-save">Save changes</button>
+                </div>
+            </div>
+        `;
+    }
+
+    /**
+     * The Relation select for an edit, read from this page's subject.
+     *
+     * Values are `<typeId>|<direction>` as in the create modal; an untyped
+     * relation's value has an empty type id. What is offered keeps the
+     * direction: an outgoing relation is offered forward labels, an
+     * incoming one reverse labels, and both are offered every symmetric
+     * type. A **symmetric** relation has no direction to keep, so it is
+     * offered both readings of every one-way type: choosing one gives it a
+     * direction rather than changing one. The current type is always
+     * offered, selected, even when it is retired or the relation is
+     * untyped, so a reason-only edit leaves the type alone.
+     */
+    _editTypeOptions(relation) {
+        const name = this.subjectName || 'This topic';
+        const other = relation.other_subject_name;
+        const say = label => `${name} ${label} ${other}`;
+        const options = [];
+        const seen = new Set();
+        const push = (typeId, direction, text, current = false) => {
+            const value = `${typeId === null ? '' : typeId}|${direction}`;
+            if (seen.has(value)) return;
+            seen.add(value);
+            options.push({ value, text, current });
+        };
+
+        // The current reading first, so it is selected and easy to find.
+        if (relation.relation_type_id === null || relation.relation_type_id === undefined) {
+            push(null, relation.direction === 'incoming' ? 'incoming' : 'outgoing',
+                 say(relation.direction === 'incoming' ? 'is caused by' : 'leads to')
+                 + ' (no type)', true);
+        } else {
+            const label = relation.relation_label || relation.relation_type_label;
+            push(relation.relation_type_id, relation.direction,
+                 say(label) + (relation.relation_type_retired ? ' (retired)' : ''),
+                 true);
+        }
+
+        this.relationTypes.forEach(type => {
+            if (type.is_symmetric) {
+                push(type.id, 'symmetric', say(type.label));
+                return;
+            }
+            if (relation.direction !== 'incoming') {
+                push(type.id, 'outgoing', say(type.label));
+            }
+            if (relation.direction !== 'outgoing') {
+                push(type.id, 'incoming', say(type.reverse_label));
+            }
+        });
+        return options;
+    }
+
+    _refreshEditSaveState() {
+        if (!this.modal || !this._editing) return;
+        const reason = this.modal.querySelector(
+            '[data-testid="relation-edit-reason"]').value.trim();
+        this.modal.querySelector('[data-testid="relation-edit-save"]')
+            .disabled = reason.length === 0;
+    }
+
+    async _saveEdit() {
+        if (!this.modal || !this._editing) return;
+        const modal = this.modal;
+        const relation = this._editing;
+        const $ = sel => modal.querySelector(`[data-testid="${sel}"]`);
+        const error = $('relation-edit-error');
+        const save = $('relation-edit-save');
+        const reason = $('relation-edit-reason').value.trim();
+        if (!reason) {
+            error.textContent =
+                'Write a line on how the two topics are related. That '
+                + 'sentence is the whole point of recording this.';
+            error.hidden = false;
+            return;
+        }
+
+        const [rawType, direction] = ($('relation-edit-type').value || '|').split('|');
+        const typeId = rawType ? parseInt(rawType, 10) : null;
+        const currentType = relation.relation_type_id === undefined
+            ? null : relation.relation_type_id;
+        const params = { relationId: relation.relation_id, reason };
+        if (typeId !== currentType) {
+            params.relationTypeId = typeId;
+            if (direction === 'outgoing') {
+                params.readFromSubjectId = this.subjectId;
+            } else if (direction === 'incoming') {
+                params.readFromSubjectId = relation.other_subject_id;
+            }
+        }
+
+        save.disabled = true;
+        error.hidden = true;
+        try {
+            await api.updateSubjectRelation(params);
+        } catch (err) {
+            error.textContent = (err && err.message) || String(err);
+            error.hidden = false;
+            save.disabled = false;
+            return;
+        }
+        // The student wrote this relation's reason or type themselves
+        // (#1117 decision 3): the assistant's bubble on it goes.
+        if (typeof AssistantMark !== 'undefined') {
+            await AssistantMark.edited('relation', relation.relation_id, null);
+        }
+        const opener = this._editOpener;
+        const openerId = opener && opener.getAttribute
+            ? opener.getAttribute('data-testid') : null;
+        this.closeModal();
+        await this.load();
+        // The reload redrew the row (and the graph redraws its lines), so
+        // the opener focused on close is gone: find its replacement.
+        if (opener && !opener.isConnected && openerId) {
+            const again = document.querySelector(`[data-testid="${openerId}"]`);
+            if (again) again.focus();
+        }
+    }
+
     // ---------------------------------------------------------------- modal
 
     async openModal() {
@@ -366,6 +713,16 @@ class SubjectRelationsPanel {
             this.modal.parentNode.removeChild(this.modal);
         }
         this.modal = null;
+        if (this._editing) {
+            this._editing = null;
+            const opener = this._editOpener;
+            this._editOpener = null;
+            // Back to whatever opened the edit, if it is still on the page.
+            // An opener a save's reload replaces is found again there.
+            if (opener && opener.isConnected && typeof opener.focus === 'function') {
+                opener.focus();
+            }
+        }
         if (this._searchTimer) {
             clearTimeout(this._searchTimer);
             this._searchTimer = null;

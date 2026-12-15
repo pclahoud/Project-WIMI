@@ -43,7 +43,10 @@ def test_a_click_and_enter_both_open_the_pairs_entries(
 ) -> None:
     exam_id, _, ids = seed_two_axis_exam(wimi_session.user.db, ['Cardio'], ['Diagnosis'], per_pair=2)
     expected = {'exam': [str(exam_id)], 'subjects': [f"{ids['Cardio']},{ids['Diagnosis']}"],
-                'subject_mode': ['and'], 'include_children': ['true']}
+                'subject_mode': ['and'], 'include_children': ['true'],
+                # #831 Wave 2: the cell's card counts mistakes, so the link
+                # says so and the browser's remembered Result cannot move it.
+                'is_correct': ['0']}
 
     _open_analytics(wimi_page, exam_id)
     wimi_page.locator(css=ROW).click()

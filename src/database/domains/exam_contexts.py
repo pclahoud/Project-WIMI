@@ -56,11 +56,17 @@ KNOWN_EXAM_LENGTHS: Dict[str, Dict[str, Any]] = {
 # exam's list by cascade and never a type: deleting types here is what took
 # them off OTHER exams' entries through ``entry_tags``' cascade (#887).
 # ``question_tags`` stays listed, as a legacy table.
+#
+# ``question_sources`` left this list with m040 (#989) on the same reasoning:
+# a bank is one row per profile, and the exams it is listed on are its
+# ``question_source_exams`` rows, keyed by ``exam_contexts.id`` with ON DELETE
+# CASCADE. ``question_sources.exam_context`` is legacy and read by nothing, so a
+# rename moves nothing and a permanent delete removes the exam's links and
+# never a bank.
 EXAM_NAME_KEYED_TABLES = (
     "subject_nodes",
     "subject_aliases",
     "question_tags",
-    "question_sources",
     "question_analyses",
     "question_topic_assignments",
 )
@@ -143,6 +149,19 @@ class ExamContextMixin:
         # Default hierarchy levels
         if hierarchy_levels is None:
             hierarchy_levels = ["System", "Subsystem", "Topic", "Subtopic", "Child"]
+        # #449: the wizard's level names are typed by the student now, so the
+        # list is checked the way a rename is: no blank name, none too long
+        # for ``subject_nodes.level_type``, no two levels sharing a name.
+        if not isinstance(hierarchy_levels, list) or not hierarchy_levels:
+            raise ValidationError("An exam needs at least one level.")
+        cleaned_levels: List[str] = []
+        for position, level_name in enumerate(hierarchy_levels, start=1):
+            cleaned = self._clean_level_name(level_name, position)
+            taken = self._level_name_taken(cleaned, cleaned_levels)
+            if taken:
+                raise ValidationError(taken)
+            cleaned_levels.append(cleaned)
+        hierarchy_levels = cleaned_levels
 
         try:
             with self.transaction():
@@ -329,7 +348,7 @@ class ExamContextMixin:
         if color_hex is not None:
             value = color_hex.strip().lower()
             if not re.fullmatch(r"#[0-9a-f]{6}", value):
-                raise ValidationError(f"An exam colour is written #rrggbb, not {color_hex!r}")
+                raise ValidationError(f"An exam color is written #rrggbb, not {color_hex!r}")
             updates.append("color_hex = ?")
             params.append(value)
         elif clear_color:
@@ -439,6 +458,10 @@ class ExamContextMixin:
         ``exam_error_types``, goes by cascade; every ``tags`` row and every
         other exam's ``entry_tags`` row stays (#887).
 
+        Question banks are not the exam's to delete either (#989). The exam's
+        links in ``question_source_exams`` go by cascade; the bank stays in the
+        library, on no exam if this was its only one.
+
         Args:
             exam_context_id: ID of the exam context to permanently delete
 
@@ -472,7 +495,7 @@ class ExamContextMixin:
 
             # #873: the rows that would block the cascade, or outlive it,
             # go first. See _delete_rows_filed_under_exam_name.
-            sources = self._delete_rows_filed_under_exam_name(
+            self._delete_rows_filed_under_exam_name(
                 config.exam_name, exam_context_id)
 
             # Delete the exam context row - CASCADE handles related tables
@@ -480,11 +503,6 @@ class ExamContextMixin:
                 "DELETE FROM exam_contexts WHERE id = ?",
                 (exam_context_id,)
             )
-
-            # Sources last: review_sessions references question_sources with
-            # NO ACTION, so they can only go once the cascade above has
-            # removed this exam's sessions.
-            self._release_sources_filed_under_exam_name(sources)
 
             if self.error_logger:
                 self.error_logger.info(
@@ -497,13 +515,12 @@ class ExamContextMixin:
 
     def _delete_rows_filed_under_exam_name(
         self, exam_name: str, exam_context_id: int,
-    ) -> List[int]:
+    ) -> None:
         """Remove what a permanent delete must take that no cascade reaches (#873).
 
         Runs inside :meth:`hard_delete_exam_context`'s transaction, BEFORE the
-        ``exam_contexts`` row goes. Returns the ids of the question sources
-        filed under the name, which can only be handled after the cascade
-        (see :meth:`_release_sources_filed_under_exam_name`).
+        ``exam_contexts`` row goes. Question banks are not touched (#989):
+        their links to this exam cascade with it.
 
         * ``subject_relation_rejections`` references ``subject_nodes`` with
           NO ACTION, so its rows would refuse the subject delete.
@@ -546,38 +563,6 @@ class ExamContextMixin:
                       "subject_nodes"):
             self.execute(f"DELETE FROM {table} WHERE exam_context = ?",
                          (exam_name,))
-
-        return [r["id"] for r in self.fetchall(
-            "SELECT id FROM question_sources WHERE exam_context = ?",
-            (exam_name,))]
-
-    def _release_sources_filed_under_exam_name(self, source_ids: List[int]) -> None:
-        """Delete this exam's question sources, or unfile any still in use (#873).
-
-        A source filed under the exam is offered only to that exam, so after
-        the cascade normally nothing references it and it is deleted. One
-        that is still referenced, by another exam's session, a session
-        template or a plan, is not deleted. That would fail on
-        ``review_sessions``' NO ACTION, or quietly null a template's choice.
-        It is unfiled instead (``exam_context = NULL``), so no later exam of
-        this name inherits it.
-        """
-        for source_id in source_ids:
-            in_use = self.fetchone(
-                "SELECT 1 WHERE EXISTS (SELECT 1 FROM review_sessions"
-                " WHERE question_source_id = ?)"
-                " OR EXISTS (SELECT 1 FROM session_templates"
-                " WHERE question_source_id = ?)"
-                " OR EXISTS (SELECT 1 FROM planned_sessions"
-                " WHERE question_source_id = ?)",
-                (source_id, source_id, source_id))
-            if in_use:
-                self.execute(
-                    "UPDATE question_sources SET exam_context = NULL WHERE id = ?",
-                    (source_id,))
-            else:
-                self.execute("DELETE FROM question_sources WHERE id = ?",
-                             (source_id,))
 
     def get_exam_analytics_config(self, exam_context_id: int) -> dict:
         """
@@ -631,40 +616,13 @@ class ExamContextMixin:
     # error message for cross-column rules.
     # ====================================================================
 
-    def update_exam_length(
-        self,
-        exam_context_id: int,
-        kind: str,
-        min: Optional[int],
-        max: Optional[int],
-        typical: Optional[int],
-        note: Optional[str] = None,
-    ) -> 'ExamContextConfig':
-        """Update the exam-length triple for an exam context.
-
-        Validates the kind/value invariants from ``HIERARCHICAL_WEIGHT_
-        ALLOCATION_REWORK.md`` §3.2 before writing:
-
-        - ``kind='fixed'``  ⇒ ``min == max == typical`` and all three populated
-        - ``kind='range'``  ⇒ ``min <= typical <= max``  and all three populated
-        - ``kind='unknown'``⇒ all three NULL (note may be retained or cleared)
-
-        Args:
-            exam_context_id: Target exam context ID.
-            kind: One of ``'fixed' | 'range' | 'unknown'``.
-            min: Lower bound integer (inclusive). Required for fixed/range.
-            max: Upper bound integer (inclusive). Required for fixed/range.
-            typical: Planning baseline integer. Required for fixed/range.
-            note: Optional free-form copy (e.g. ``"+13 CCS cases"``).
-
-        Returns:
-            The refreshed :class:`ExamContextConfig` after the write.
-
-        Raises:
-            BaseDatabaseError: Validation failure or unknown exam context.
-        """
-        from ..models import ExamContextConfig
-
+    @staticmethod
+    def normalise_exam_length(kind: Any, min: Optional[int], max: Optional[int],
+                              typical: Optional[int],
+                              note: Optional[str] = None) -> Dict[str, Any]:
+        """The kind/value invariants :meth:`update_exam_length` enforces, as a
+        public check returning what it would store (#984 T3.4): ``{kind,
+        min, max, typical, note}``. Raises ``BaseDatabaseError``."""
         valid_kinds = ('fixed', 'range', 'unknown')
         if kind not in valid_kinds:
             raise BaseDatabaseError(
@@ -708,6 +666,44 @@ class ExamContextMixin:
                 )
             stored_min, stored_max, stored_typical = int(min), int(max), int(typical)
 
+        return {'kind': kind, 'min': stored_min, 'max': stored_max,
+                'typical': stored_typical, 'note': note}
+
+    def update_exam_length(
+        self,
+        exam_context_id: int,
+        kind: str,
+        min: Optional[int],
+        max: Optional[int],
+        typical: Optional[int],
+        note: Optional[str] = None,
+    ) -> 'ExamContextConfig':
+        """Update the exam-length triple for an exam context.
+
+        Validates the kind/value invariants from ``HIERARCHICAL_WEIGHT_
+        ALLOCATION_REWORK.md`` §3.2 before writing:
+
+        - ``kind='fixed'``  ⇒ ``min == max == typical`` and all three populated
+        - ``kind='range'``  ⇒ ``min <= typical <= max``  and all three populated
+        - ``kind='unknown'``⇒ all three NULL (note may be retained or cleared)
+
+        Args:
+            exam_context_id: Target exam context ID.
+            kind: One of ``'fixed' | 'range' | 'unknown'``.
+            min: Lower bound integer (inclusive). Required for fixed/range.
+            max: Upper bound integer (inclusive). Required for fixed/range.
+            typical: Planning baseline integer. Required for fixed/range.
+            note: Optional free-form copy (e.g. ``"+13 CCS cases"``).
+
+        Returns:
+            The refreshed :class:`ExamContextConfig` after the write.
+
+        Raises:
+            BaseDatabaseError: Validation failure or unknown exam context.
+        """
+        length = self.normalise_exam_length(kind, min, max, typical, note)
+        stored_min, stored_max, stored_typical = length['min'], length['max'], length['typical']
+
         # Existence check — surface a clean error rather than letting the
         # UPDATE silently affect zero rows.
         existing = self.fetchone(
@@ -736,6 +732,154 @@ class ExamContextMixin:
 
         return self.get_exam_context_config(exam_context_id)
 
+    #: Colour of an exam, as the wizard and Settings write it.
+    _EXAM_COLOUR = re.compile(r"#[0-9a-f]{6}")
+
+    def validate_exam_whole(
+        self,
+        exam_name: Any,
+        *,
+        exam_description: Optional[str] = None,
+        exam_date: Any = None,
+        color_hex: Optional[str] = None,
+        length: Optional[Dict[str, Any]] = None,
+        dimensions: Optional[List[Dict[str, Any]]] = None,
+        hierarchy_levels: Optional[List[str]] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Every check :meth:`create_exam_whole` makes before it writes, as
+        one public read returning the normalised values (#984 T3.4).
+
+        Refuses, each with a sentence (``ValidationError``): a blank name; a
+        name another exam holds, suspended ones included, or one rows are
+        still filed under with no exam holding it (#718's two refusals); a
+        date not written YYYY-MM-DD; a colour not ``#rrggbb``; a length that
+        breaks :meth:`normalise_exam_length`; a blank or repeated level or
+        axis name.
+        """
+        from ..exceptions import ValidationError
+
+        name = exam_name.strip() if isinstance(exam_name, str) else ''
+        if not name:
+            raise ValidationError("An exam needs a name")
+        if len(name) > 200:
+            raise ValidationError("An exam's name is at most 200 characters")
+        taken = self.fetchone(
+            "SELECT is_active FROM exam_contexts WHERE user_id = ? AND exam_name = ?",
+            (self.user_id, name))
+        if taken is not None:
+            where = "" if taken["is_active"] else " (it is suspended)"
+            raise ValidationError(
+                f"Another exam is already called \"{name}\"{where}. Choose a different name.")
+        for table in EXAM_NAME_KEYED_TABLES:
+            if self.fetchone(f"SELECT 1 FROM {table} WHERE exam_context = ? LIMIT 1",
+                             (name,)) is not None:
+                raise ValidationError(
+                    f"\"{name}\" still has data from an exam that was permanently "
+                    f"deleted, so a new exam with that name would take that data "
+                    f"over. Choose a different name.")
+        day = None
+        if exam_date not in (None, ''):
+            if isinstance(exam_date, date):
+                day = exam_date
+            else:
+                try:
+                    day = date.fromisoformat(str(exam_date))
+                except ValueError:
+                    raise ValidationError(
+                        f"An exam date is written YYYY-MM-DD, not {exam_date!r}") from None
+        colour = None
+        if color_hex not in (None, ''):
+            colour = str(color_hex).strip().lower()
+            if not self._EXAM_COLOUR.fullmatch(colour):
+                raise ValidationError(f"An exam color is written #rrggbb, not {color_hex!r}")
+        checked_length = None
+        if length is not None:
+            if not isinstance(length, dict):
+                raise ValidationError("An exam's length is {kind, min, max, typical, note}")
+            for label in ('min', 'max', 'typical'):
+                value = length.get(label)
+                if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                    raise ValidationError(f"The exam's length {label} must be a whole number")
+            try:
+                checked_length = self.normalise_exam_length(
+                    length.get('kind') or 'unknown', length.get('min'),
+                    length.get('max'), length.get('typical'), length.get('note'))
+            except BaseDatabaseError as e:
+                raise ValidationError(str(e)) from None
+        levels = None
+        if hierarchy_levels is not None:
+            if not isinstance(hierarchy_levels, list) or not hierarchy_levels:
+                raise ValidationError("An exam needs at least one level.")
+            levels = []
+            for position, level_name in enumerate(hierarchy_levels, start=1):
+                cleaned = self._clean_level_name(level_name, position)
+                clash = self._level_name_taken(cleaned, levels)
+                if clash:
+                    raise ValidationError(clash)
+                levels.append(cleaned)
+        axes = []
+        for position, axis in enumerate(dimensions or [], start=1):
+            if not isinstance(axis, dict):
+                raise ValidationError(f"Dimension {position} must be an object with a name")
+            axis_name = axis.get('name').strip() if isinstance(axis.get('name'), str) else ''
+            if not axis_name:
+                raise ValidationError(f"Dimension {position} needs a name")
+            if axis_name.casefold() in {a['name'].casefold() for a in axes}:
+                raise ValidationError(f"Two dimensions cannot both be called \"{axis_name}\"")
+            axes.append({
+                'name': axis_name,
+                'description': (axis.get('description') or None),
+                'is_required': bool(axis.get('is_required', True)),
+                'allow_multiple': bool(axis.get('allow_multiple', False)),
+            })
+        return {
+            'exam_name': name,
+            'exam_description': exam_description or None,
+            'exam_date': day.isoformat() if day else None,
+            'color_hex': colour,
+            'length': checked_length,
+            'dimensions': axes,
+            'hierarchy_levels': levels,
+            'notes': notes or None,
+        }
+
+    def create_exam_whole(self, exam_name: Any, **fields: Any) -> Dict[str, Any]:
+        """Create an exam with its colour, length and dimensions in ONE
+        transaction (#984 T3.4), so it is made whole or not at all.
+
+        The exam wizard still creates an exam in several bridge calls and
+        swallows a length or dimension failure with ``console.warn``; it is
+        not rewired here. This is what an assistant's accepted proposal
+        calls. Each part goes through the existing public method:
+        :meth:`create_exam_context`, :meth:`update_exam_context_settings`
+        for the colour, :meth:`update_exam_length` and
+        :meth:`create_dimension`. A new exam has no subjects, so the
+        first-axis question (#605) does not arise.
+
+        Returns ``{"exam": ExamContextConfig, "dimension_ids": [...]}``.
+        """
+        v = self.validate_exam_whole(exam_name, **fields)
+        with self.transaction():
+            exam = self.create_exam_context(
+                v['exam_name'], exam_description=v['exam_description'],
+                exam_date=date.fromisoformat(v['exam_date']) if v['exam_date'] else None,
+                hierarchy_levels=v['hierarchy_levels'], notes=v['notes'])
+            if v['color_hex']:
+                self.update_exam_context_settings(exam.id, color_hex=v['color_hex'])
+            if v['length'] is not None:
+                ln = v['length']
+                self.update_exam_length(exam.id, ln['kind'], ln['min'], ln['max'],
+                                        ln['typical'], ln['note'])
+            ids = []
+            for order, axis in enumerate(v['dimensions'], start=1):
+                ids.append(self.create_dimension(
+                    exam_id=exam.id, name=axis['name'], display_order=order,
+                    is_required=axis['is_required'],
+                    allow_multiple=axis['allow_multiple'],
+                    description=axis['description']))
+        return {'exam': self.get_exam_context_config(exam.id), 'dimension_ids': ids}
+
     def save_exam_edit(
         self,
         exam_context_id: int,
@@ -744,6 +888,9 @@ class ExamContextMixin:
         dimensions: Optional[List[Dict[str, Any]]] = None,
         existing_subjects: Optional[Dict[str, Any]] = None,
         first_axis: bool = False,
+        levels: Optional[List[Dict[str, Any]]] = None,
+        banks: Optional[List[Dict[str, Any]]] = None,
+        remove_levels: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """Save the exam wizard's edit mode as ONE transaction (#874).
 
@@ -777,6 +924,27 @@ class ExamContextMixin:
                 into ``dimensions`` in final order. An unlisted subject takes
                 the first axis. The move runs in this transaction, so a refused
                 move saves nothing, the new axes included.
+            levels: the exam's level list as the Subject Hierarchy step
+                leaves it (#449), ``[{id (None for a new level), name}]`` in
+                order, for :meth:`sync_hierarchy_levels`: a renamed level
+                carries the exam's subjects at that level with it, and a new
+                level goes on the end. None leaves the levels alone. A level
+                being removed is left out of it.
+            remove_levels: saved levels the student removed in the Subject
+                Hierarchy step (#1159, owner 2026-12-02: "Yes, same
+                question"), ``[{id, move_to_id}]``. ``move_to_id`` is another
+                saved level, not one being removed, and is required while
+                subjects (archived ones included) are at the level. Each is
+                :meth:`remove_hierarchy_level`, run BEFORE ``levels`` is
+                synced, so the subjects move to the target's current name
+                and a rename of that target in the same save carries them on.
+                The exam's only level can't be removed. The student's own
+                action: no marks, no undo.
+            banks: the exam's question banks as the wizard leaves them (#831,
+                owner 2026-11-20), for :meth:`set_exam_question_sources`:
+                ordered ``{id}`` or ``{name, url}`` items, each optionally
+                with ``copy_format_from``. A bank dropped from the list is
+                taken off this exam only. None leaves the banks alone.
             first_axis: True when the page believes the exam had no axis when
                 it was opened. It is implied by ``existing_subjects``. Either
                 one refuses the save if the exam has an active axis now: the
@@ -785,7 +953,7 @@ class ExamContextMixin:
 
         Returns:
             ``{"exam": ExamContextConfig, "dimension_ids": [...],
-            "moved_existing": {...} | None}``: the axes' ids in their final
+            "moved_existing": {...} | None, "levels": {renamed, added} | None}``: the axes' ids in their final
             order, new ones included, and ``{action, moved, by_axis}`` when the
             first-axis prompt was answered.
         """
@@ -816,6 +984,9 @@ class ExamContextMixin:
 
         dimension_ids: List[int] = []
         moved_existing: Optional[Dict[str, Any]] = None
+        levels_result: Optional[Dict[str, Any]] = None
+        removed_result: Optional[List[Dict[str, Any]]] = None
+        banks_result: Optional[Dict[str, Any]] = None
         with self.transaction():
             if first_axis or existing_subjects is not None:
                 held = self.fetchone(
@@ -828,6 +999,14 @@ class ExamContextMixin:
                         " was opened. Reload.")
             part("The exam's details",
                  lambda: self.update_exam_context_settings(exam_context_id, **settings))
+            if remove_levels:
+                removed_result = part(
+                    "The exam's levels",
+                    lambda: self._remove_wizard_levels(exam_context_id, remove_levels))
+            if levels is not None:
+                levels_result = part(
+                    "The exam's level names",
+                    lambda: self.sync_hierarchy_levels(exam_context_id, levels))
             if length is not None:
                 part("The exam's length", lambda: self.update_exam_length(
                     exam_context_id, length.get("kind") or "unknown",
@@ -836,6 +1015,10 @@ class ExamContextMixin:
             if dimensions is not None:
                 dimension_ids = self._sync_exam_dimensions(
                     exam_context_id, dimensions, part)
+            if banks is not None:
+                banks_result = part(
+                    "The exam's question banks",
+                    lambda: self.set_exam_question_sources(exam_context_id, banks))
             if action == "aside":
                 moved_existing = {"action": "aside", "moved": 0, "by_axis": []}
             elif action == "move":
@@ -855,7 +1038,55 @@ class ExamContextMixin:
 
         return {"exam": self.get_exam_context_config(exam_context_id),
                 "dimension_ids": dimension_ids,
-                "moved_existing": moved_existing}
+                "moved_existing": moved_existing,
+                "levels": levels_result,
+                "removed_levels": removed_result,
+                "banks": banks_result}
+
+    def _remove_wizard_levels(self, exam_context_id: int,
+                              removals: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The wizard's removed saved levels, each with its subjects' new level (#1159)."""
+        from ..exceptions import ValidationError
+
+        if not isinstance(removals, list):
+            raise ValidationError("The removed levels could not be read.")
+        current = {lvl.id: lvl for lvl in self.get_hierarchy_levels(exam_context_id)}
+        ids: List[int] = []
+        targets: List[Optional[int]] = []
+        for item in removals:
+            if not isinstance(item, dict):
+                raise ValidationError("The removed levels could not be read.")
+            try:
+                level_id = int(item.get("id"))
+                target = item.get("move_to_id")
+                target = None if target in (None, "") else int(target)
+            except (TypeError, ValueError):
+                raise ValidationError("The removed levels could not be read.")
+            if level_id not in current or (target is not None and target not in current):
+                raise ValidationError(
+                    "The exam's levels changed since this was opened. Reload"
+                    " the wizard and try again.")
+            ids.append(level_id)
+            targets.append(target)
+        if len(set(ids)) != len(ids):
+            raise ValidationError("A level is removed twice.")
+        if len(ids) >= len(current):
+            raise ValidationError(
+                "An exam needs at least one level, so they can't all be removed.")
+        removed = []
+        for level_id, target in zip(ids, targets):
+            if target in ids:
+                raise ValidationError(
+                    f'The subjects at "{current[level_id].level_name}" can\'t'
+                    f' move to "{current[target].level_name}", which is being'
+                    f' removed too. Choose a level the exam keeps.')
+            result = self.remove_hierarchy_level(
+                level_id,
+                current[target].level_name if target is not None else None)
+            removed.append({"name": result["level"]["name"],
+                            "move_to": result["move_to"],
+                            "moved": len(result["moved_ids"])})
+        return removed
 
     def _sync_exam_dimensions(self, exam_id: int, wanted: List[Dict[str, Any]],
                               part) -> List[int]:

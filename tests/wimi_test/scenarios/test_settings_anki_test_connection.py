@@ -58,6 +58,23 @@ def test_test_connection_reaches_anki_and_names_a_dead_port(
         assert not is_error(wimi_page, STATUS)
         assert 'version' in anki.actions(), anki.actions()
         assert not wimi_page.eval_js("document.getElementById('anki-test-connection').disabled")
+        # #1203 comment 16706: the minimum is a capability, said in words.
+        assert 'It can reschedule cards' in text_of(wimi_page, STATUS)
+        assert 'API version' not in text_of(wimi_page, STATUS)
+
+        # ---- Act + Assert: an add-on without API v1 is told how to update,
+        # still as a connection, not an error
+        anki.v1 = False
+        wimi_page.eval_js(f"document.getElementById('{STATUS}').textContent = ''")
+        _press_test(wimi_page)
+        assert poll_true(wimi_page, f"document.getElementById('{STATUS}')"
+                                    ".textContent.includes('cannot reschedule')"), \
+            text_of(wimi_page, STATUS)
+        status = text_of(wimi_page, STATUS)
+        assert status.startswith('Connected.')
+        assert 'AnkiConnect 26.10.11 or newer' in status
+        assert 'Tools, Add-ons' in status and 'Check for Updates' in status
+        assert not is_error(wimi_page, STATUS)
 
     # ---- Act + Assert: nothing listening is a sentence, in the error style
     dead = closed_port()

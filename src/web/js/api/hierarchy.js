@@ -17,6 +17,32 @@
     };
 
     /**
+     * The level a new child of `parentId` should be at (#1159): one step
+     * below the parent's stored level in the exam's list, skipping a level
+     * only another axis uses. Resolves to `{level_type}`, null when the
+     * parent has no stored level.
+     */
+    api.suggestChildLevel = async function(parentId) {
+        return api._callBridge('suggestChildLevel', parentId);
+    };
+
+    /**
+     * Tidy levels (#1159 Wave 3): what adding the exam's unlisted level
+     * names and re-levelling its repeated subjects would do. `order` is
+     * null for WIMI's own placement, or the student's arrangement.
+     */
+    api.previewLevelReconcile = async function(examContextId, order) {
+        return api._callBridge('previewLevelReconcile', examContextId,
+            order ? JSON.stringify(order) : '');
+    };
+
+    /** Apply Tidy levels: `{order, relevel: [subject ids], digest}`. */
+    api.applyLevelReconcile = async function(examContextId, request) {
+        return api._callBridge('applyLevelReconcile', examContextId,
+            JSON.stringify(request || {}));
+    };
+
+    /**
      * What deleting this subject would do, without doing it. Safe to call
      * when the confirmation modal opens (issue #15, decision 5).
      */
@@ -120,6 +146,23 @@
         return api._callBridge(
             'importSubjectHierarchyWithChoice', examContextId, hierarchyJson,
             JSON.stringify(choice === undefined ? null : choice)
+        );
+    };
+
+    /**
+     * Import a file together with every answer its preview asked for
+     * (#1159 Wave 2): the first-axis answer and the level conflicts. The
+     * answers travel as their own argument, never inside the file.
+     *
+     * @param {number} examContextId Exam to import into.
+     * @param {string} hierarchyJson The file, verbatim.
+     * @param {Object} answers `{existing_subjects: <first-axis choice or
+     *   null>, level_conflicts: {subjectId: 'keep' | 'file'}}`.
+     */
+    api.importSubjectHierarchyWithAnswers = async function(examContextId, hierarchyJson, answers) {
+        return api._callBridge(
+            'importSubjectHierarchyWithAnswers', examContextId, hierarchyJson,
+            JSON.stringify(answers || {})
         );
     };
 

@@ -47,9 +47,20 @@ from _helpers.w114_form_ready import poll
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
-TIP = ("The same four groups, for mistakes whose main subject is this one or a "
-       "subject beneath it. Fast and slow use your median for the whole exam, so "
-       "they mean the same here as on the dashboard.")
+#: The owner's wording, word for word (#831 comment 14474, 2026-11-20).
+TIP_PAIRS = [
+    ("Which questions are counted?",
+     "Your mistakes on this subject and the subjects beneath it, plus the questions "
+     "you got right while Include correct answers is on."),
+    ("What are fast and slow measured against?",
+     "Your median time per question across the whole exam, not just this subject. "
+     "So slow means slower than you usually are on this exam."),
+    ("Do fast and slow mean the same here as on the dashboard?",
+     "Yes, when both pages have Include correct answers set the same way. If only "
+     "one of them includes correct answers, the two medians differ, so a question "
+     "can be fast on one page and slow on the other."),
+]
+TIP = " ".join(f"{q} {a}" for q, a in TIP_PAIRS)
 
 CARD = '[data-testid="deep-dive-difficulty-time"]'
 SELECTOR = '[data-testid="multi-parent-selector-control"]'
@@ -94,6 +105,12 @@ TIP_OPEN = """(() => {
         inside: r.left >= 0 && r.right <= window.innerWidth,
         label: icon.getAttribute('aria-label'),
         text: tip.textContent,
+        pairs: [...tip.querySelectorAll('.card-info-tip-pair')].map(p => ({
+            q: p.querySelector('strong').textContent,
+            a: p.textContent.slice(p.querySelector('strong').textContent.length).trim(),
+            bold: Number(getComputedStyle(p.querySelector('strong')).fontWeight) >= 600})),
+        fits: r.top >= 0 && r.bottom <= window.innerHeight,
+        viewport: [window.innerWidth, window.innerHeight],
     });
 })()"""
 
@@ -189,7 +206,20 @@ def test_the_card_counts_the_pages_mistakes_and_moves_with_the_context(
     # The tip, word for word, opened by keyboard focus.
     tip = json.loads(wimi_page.eval_js(TIP_OPEN))
     assert not tip.get("missing"), "the deep dive's card has no tip"
-    assert tip["text"] == TIP and tip["label"] == TIP, tip
+    assert tip["label"] == TIP, tip
+    assert [(p["q"], p["a"]) for p in tip["pairs"]] == TIP_PAIRS, tip
+    assert all(p["bold"] for p in tip["pairs"]), tip
+    assert tip["fits"], f"the tip runs off the window: {tip}"
+    # And at the project's reference viewport, machine B's clamped 1130x689.
+    wimi_page.tab._tab.Emulation.setDeviceMetricsOverride(
+        width=1130, height=689, deviceScaleFactor=0, mobile=False)
+    try:
+        small = json.loads(wimi_page.eval_js(TIP_OPEN))
+        assert small["viewport"] == [1130, 689], small
+        assert small["shown"] and small["inside"] and small["fits"], (
+            f"the tip does not fit at 1130x689: {small}")
+    finally:
+        wimi_page.tab._tab.Emulation.clearDeviceMetricsOverride()
     assert tip["focused"] and tip["shown"] and tip["positioned"] and tip["inside"], (
         f"the tip did not open as a positioned tooltip on focus: {tip}")
 

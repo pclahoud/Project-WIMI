@@ -71,6 +71,8 @@
         if (err && err.kind === 'action_failed') {
             return 'Anki refused: ' + failure(err);
         }
+        // #951: WIMI's own refusal, made before Anki was asked.
+        if (err && err.kind === 'local') return 'WIMI could not ask Anki: ' + failure(err);
         return 'Could not reach Anki: ' + failure(err);
     }
 
@@ -152,6 +154,27 @@
         });
     }
 
+    // #1203 comment 16706: WIMI's minimum AnkiConnect is a capability, not a
+    // number. The add-on reports no release (its "version" is the API
+    // version, 6 on every current release), so the bridge says whether it
+    // offers the API v1 methods rescheduling needs. Nothing else is refused
+    // on an older add-on.
+    const UPDATE_HOW = 'To update it, in Anki choose Tools, Add-ons, select AnkiConnect, '
+        + 'press Check for Updates, then restart Anki.';
+
+    function rescheduleSentence(result) {
+        const can = result ? result.can_reschedule : null;
+        if (can === true) {
+            return ' It can reschedule cards when the assistant changes deck options.';
+        }
+        if (can === false) {
+            return ' This AnkiConnect cannot reschedule cards when the assistant changes '
+                + 'deck options: that needs AnkiConnect 26.10.11 or newer. ' + UPDATE_HOW
+                + ' Everything else works as it is.';
+        }
+        return '';
+    }
+
     async function testConnection() {
         const n = validInt($('anki-port').value, PORT_MIN, PORT_MAX);
         if (n === null) {
@@ -164,7 +187,7 @@
         try {
             const result = await api.pingAnki(n);
             say('anki-connection-status',
-                'Connected. AnkiConnect answered on port ' + n + ' (API version ' + result.version + ').');
+                'Connected. AnkiConnect answered on port ' + n + '.' + rescheduleSentence(result));
         } catch (err) {
             say('anki-connection-status', ankiProblem(err, n), true);
         } finally {
@@ -192,7 +215,7 @@
         }
         let sources, templates;
         try {
-            sources = await api.getQuestionSources(exam.exam_name);
+            sources = await api.getQuestionSourcesForExam(exam.id);  // #989
             templates = await api.getAnkiTemplates(exam.id);
         } catch (err) {
             list.appendChild(el('p', {className: 'anki-settings-message is-error'},
@@ -201,7 +224,7 @@
         }
         if (!sources.length) {
             list.appendChild(el('p', {className: 'field-description'},
-                'This exam has no question banks yet. Add one in Settings, Question Banks.'));
+                'No question bank is listed on this exam yet. Check this exam beside a bank under Question Banks.'));
         }
         sources.forEach(function (source) {
             list.appendChild(bankBlock(exam, source,
@@ -360,6 +383,11 @@
             select.appendChild(el('option', {value: String(exam.id)}, exam.exam_name));
         });
         select.addEventListener('change', renderTemplates);
+        // Settings -> Question Banks changed which exams a bank is on, or
+        // deleted one (#989): read this exam's banks again.
+        window.addEventListener('wimi:question-banks-changed', () => {
+            renderTemplates().catch(err => console.warn('Anki templates could not be re-read:', err));
+        });
         $('anki-test-connection').addEventListener('click', testConnection);
         $('anki-sync-exam').addEventListener('click', syncExam);
         await renderTemplates();

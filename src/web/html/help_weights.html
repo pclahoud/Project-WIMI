@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -79,7 +80,7 @@ are directly comparable — which is what makes "what is my heaviest untouched
 topic" a question with an answer across branches rather than only within one.
 
 Weights can also be a band rather than a single number, because published
-blueprints usually give one. In the tree editor, ticking **Use weight range**
+blueprints usually give one. In the tree editor, checking **Use weight range**
 gives you a **Low** and a **High** field, and a band typed as 11–15% is shown
 back to you as 11–15% rather than collapsed to its midpoint — in the tree, in
 an import preview, and on the analytics dashboard.
@@ -100,7 +101,7 @@ the rule above has a visible exception, and the screen does say which.
 
 Add a subject by hand underneath a subject that already carries an official
 weight and the weight panel opens in **Relative** mode: the badge at the top of
-the panel reads **Relative**, the field is labelled **Relative Weight**, what
+the panel reads **Relative**, the field is labeled **Relative Weight**, what
 you type is that subject's share *of its parent*, and the panel works the exam
 percentage out for you on the line below as **Effective Weight** — your share
 applied to the middle of the parent's band, so 50% under a 10–20% parent reads
@@ -139,7 +140,7 @@ copied straight off the blueprint, and **both numbers are right**.
 
 What happened is that your hierarchy is yours and the weights are the exam's.
 The blueprint did not say nutrition is part of multisystem; you did, and that
-is a perfectly good way to organise revision. Neither claim contradicts the
+is a perfectly good way to organize your studying. Neither claim contradicts the
 other, because a weight was never a statement about the tree.
 
 So:
@@ -180,7 +181,7 @@ by design.
 WIMI's response is to say so and change nothing:
 
 - **It imports exactly what the document says.** No rescaling, ever. If it
-  normalised your numbers to 100%, the figures stored in WIMI would no longer
+  normalized your numbers to 100%, the figures stored in WIMI would no longer
   match the source you copied them from, and you would have no way of noticing.
 - **It reports the total.** The toolbar above the tree reads **Root Total**,
   the lows and the highs of your top-level subjects added up separately —
@@ -202,7 +203,7 @@ round number just past the largest band, never to the sum of the bands, so the
 bars are magnitudes you can line up against each other rather than slices of a
 whole. An earlier version drew them as a ring, which had to assert that they
 were parts of one pie — and so drew a 7.0% subject as 11.5% of the circle
-while labelling it 7.0%. Bands are not slices.
+while labeling it 7.0%. Bands are not slices.
 
 ## An empty weight is 0%, however you got there
 
@@ -267,7 +268,7 @@ Within that, it shares out whatever is left of the 100% under that parent:
 page: tree-editor
 anchor: tree-weight-anchor
 text: The box shows whether this value is anchored now, and Apply leaves it
-  the way the box says. Anchored, Rebalance siblings never moves it; unticked,
+  the way the box says. Anchored, Rebalance siblings never moves it; unchecked,
   it joins the share a rebalance may divide. Applying a value never changes
   any other sibling.
 -->
@@ -275,10 +276,10 @@ text: The box shows whether this value is anchored now, and Apply leaves it
 Anchoring is how you say "leave this one alone". The panel carries the control
 that says so beside a Relative weight: **Anchor this value (don't auto-adjust on
 rebalance)**. It shows whether the value is anchored *now*, and **Apply
-Changes** leaves the value the way the box says — ticked, anchored; unticked,
+Changes** leaves the value the way the box says — checked, anchored; unchecked,
 in the pool a rebalance may move. A share you typed and applied with the box
-ticked is anchored. A share that Rebalance siblings wrote is not, so on such a
-subject the box starts unticked, and applying a new number without ticking it
+checked is anchored. A share that Rebalance siblings wrote is not, so on such a
+subject the box starts unchecked, and applying a new number without checking it
 leaves that number unanchored too.
 
 **And it says when it cannot help rather than doing nothing quietly.** It works
@@ -286,6 +287,15 @@ on a subject's *siblings*, so it is not available on a top-level subject — the
 is no parent to rebalance under, and WIMI tells you so. If every sibling is
 anchored it reports that nothing was rebalanced, which is the correct outcome
 and not a failure.
+
+### What the panel previews
+
+While you change a value, the **Sibling Weight Distribution** list under it
+moves only the subject you are editing, and its badge reads *Not applied: only
+this subject changes*. That is exactly what Apply Changes writes. The list's
+total is compared with 100% only when every sibling carries a Relative weight,
+a share of the same parent; siblings carrying exam weights get no total, for the
+reason the top of this chapter gives.
 
 ## Zero is a weight
 
@@ -306,19 +316,20 @@ under each:
 
 - **User Defined** — you set this weight value.
 - **User Estimate** — your best guess based on study.
-- **Official (Locked)** — from the official exam blueprint.
+- **Official** — from the official exam blueprint. It records where the number
+  came from and does not lock it.
 
 Pick the one that is true of where the number came from. Whether that weight is
 protected from a later rebalance is a separate property — the **Anchor this
 value** control in the weight panel, described above — so check there rather
 than inferring it from the name of a source.
 
-### The coloured badge in the weight panel
+### The colored badge in the weight panel
 
 <!-- tour
 page: tree-editor
 anchor: tree-weight-confidence
-text: This colour says where the weight came from, not how you are doing.
+text: This color says where the weight came from, not how you are doing.
   Green is official, yellow derived from official, and orange everything
   else, including every imported weight. No count, chart or analysis in WIMI
   treats the three differently.
@@ -326,7 +337,7 @@ text: This colour says where the weight came from, not how you are doing.
 
 The weight editor shows the same fact back to you as a label — *Official Exam
 Weight*, *Derived from Official*, *User Estimate*, *User Defined* — beside a
-small coloured confidence badge: green for an official weight, yellow for one
+small colored confidence badge: green for an official weight, yellow for one
 derived from an official one, orange for everything else. That includes every
 weight that arrived by import: an import records the numbers your file gives
 and not where the file says they came from, so a blueprint you imported shows
@@ -334,7 +345,7 @@ and not where the file says they came from, so a blueprint you imported shows
 dashboard counts them up in a **Weight Sources** card below the weight
 analysis.
 
-**All of that is provenance, and none of it is a judgement.** It describes the
+**All of that is provenance, and none of it is a judgment.** It describes the
 measuring stick, not you:
 
 - It never changes any number WIMI calculates about your studying. An orange
@@ -351,7 +362,7 @@ WIMI knew least about made the score go *up*. That arithmetic is gone, and it
 is not coming back in either direction, because a figure describing the quality
 of your source data has no business moving a figure describing you.
 
-What does change behaviour is the anchor, which is a different property on a
+What does change behavior is the anchor, which is a different property on a
 different control: **Rebalance siblings** leaves an anchored weight exactly
 where you put it and shares the remainder among the rest.
 
@@ -405,12 +416,15 @@ maximum, and the wizard will not go on unless the minimum is no larger than
 the typical and the typical no larger than the maximum. Only the typical is
 used after that: every question count in the tree is a share of **Typical
 items**, and because the real exam's length is not fixed, the count is left
-unrounded and labelled — `~26.4 q's (planning estimate)` rather than `~26 q's`.
+unrounded and labeled — `~26.4 q's (planning estimate)` rather than `~26 q's`.
 
 ## What the Subject vs Exam Weight Analysis card shows
 
 On the analytics dashboard, this card compares where your mistakes actually
-fall against what the exam weights. Today it shows two panels:
+fall against what the exam weights. It opens with a sentence or two about
+where your mistakes sit — the fewest subjects holding at least half of them,
+and what the exam weights those subjects at, as a band — and then shows two
+panels:
 
 - **Quadrant Analysis**, sorting your subjects into Priority, Well-maintained,
   Reduce focus and Low priority, each row giving your share of mistakes against
@@ -418,12 +432,13 @@ fall against what the exam weights. Today it shows two panels:
 - **Top Recommendations**, up to five lines naming a subject and what to do
   about it.
 
-The card used to open with a single overall efficiency score out of 100. It is
-not shown at the moment: on a realistic blueprint it could not report a bad
-result — nearly every distribution a student could plausibly produce scored in
-the high eighties or nineties and rated Excellent — so what the number should
-actually mean is being reconsidered rather than quietly left on screen. Nothing
-replaces it, and the quadrant analysis beside it was never the part in doubt.
+The card used to open with a single overall efficiency score out of 100. On a
+realistic blueprint it could not report a bad result — nearly every
+distribution a student could plausibly produce scored in the high eighties or
+nineties and rated Excellent — so it was retired, and the statement at the top
+of the card replaced it.
+[Reading the analytics dashboard](help_reading_the_analytics.html#where-your-mistakes-sit)
+says how to read that statement.
 
 ## If you have no published weights at all
 
@@ -441,7 +456,7 @@ Plenty of exams publish nothing usable. That is a supported way to run WIMI:
 
 A weight is a share of the exam, at any depth. Read any number WIMI shows you
 that way and the surprises stop: the big child inside the small parent, the
-blueprint totalling 153%, the shelf of topics at 0% after an import. All three
+blueprint totaling 153%, the shelf of topics at 0% after an import. All three
 are the same rule, kept honestly.
     </script>
     <script src="../js/help_page.js"></script>

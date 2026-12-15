@@ -121,7 +121,12 @@ def test_the_sweep_catches_the_selector_that_was_dead():
             if (display) display.textContent = value;
         }
     """
-    dead = _dead_classes(was, SETTINGS_HTML.read_text(encoding='utf-8'))
+    # The page has had no range input since the relations dial went (#1007
+    # Wave 3), so the markup the block was written against is supplied here:
+    # the control is about the parser, not about which controls exist today.
+    markup = (SETTINGS_HTML.read_text(encoding='utf-8')
+              + '<div class="range-group"><span class="range-value"></span></div>')
+    dead = _dead_classes(was, markup)
     assert 'range-input-group' in dead, (
         'the class sweep no longer catches the selector it was built for')
     assert 'range-value' not in dead, (
@@ -136,9 +141,9 @@ def test_the_id_sweep_catches_a_misspelling():
     -- and it must be ignored because of its shape rather than because it is
     on a list somebody has to keep.
     """
-    assert _dead_ids("document.getElementById('relationsStatusDotz')",
+    assert _dead_ids("document.getElementById('sttStatusDotz')",
                      SETTINGS_HTML.read_text(encoding='utf-8')) == \
-        ['relationsStatusDotz']
+        ['sttStatusDotz']
     assert _dead_ids("document.getElementById('plugin-setting-' + name)",
                      SETTINGS_HTML.read_text(encoding='utf-8')) == []
 
@@ -156,8 +161,15 @@ def test_the_parsers_found_something():
 
 
 # ==================== the Related Topics panel ====================
+#
+# Until #1007 Wave 3 (2026-11-15) this panel carried the local model's
+# availability line, its download controls and the confidence dial, and this
+# section pinned eleven ids and the `.feature-*` styling for them. The model is
+# retired: Find related topics asks the student's assistant, so the panel is
+# two sentences saying so. What is pinned now is that nothing of the old panel
+# survives in either file, and that the sentences name where to go.
 
-RELATIONS_IDS = (
+RETIRED_RELATIONS_IDS = (
     'relationsStatusDot',
     'relationsStatusText',
     'relationsDownloadBtn',
@@ -168,56 +180,36 @@ RELATIONS_IDS = (
     'relationsDownloadBar',
     'relationsDownloadText',
     'relationsDownloadError',
+    'relation_confidence_threshold',
 )
 
 
-@pytest.mark.parametrize('element_id', RELATIONS_IDS)
-def test_the_related_topics_panel_carries_its_controls(element_id):
-    """#5179/#5183: one availability line in Settings, and the way to act on it.
-
-    Listed explicitly rather than left to the sweep because the sweep only
-    proves the two files agree -- deleting both halves would satisfy it, and
-    this panel describes a feature whose only honest state line lives here.
-    """
-    assert f'id="{element_id}"' in SETTINGS_HTML.read_text(encoding='utf-8')
-
-
-def test_the_feature_status_classes_are_styled():
-    """The relations panel uses `.feature-*`, not `.stt-*`.
-
-    Reusing speech-to-text's classes would mean an edit to its styling
-    silently restyling this panel. The rules are paired in settings.css so
-    neither feature's markup had to change.
-    """
-    css = SETTINGS_CSS.read_text(encoding='utf-8')
+def _related_topics_panel() -> str:
     html = SETTINGS_HTML.read_text(encoding='utf-8')
-    for name in ('feature-status', 'feature-status-row', 'feature-status-dot',
-                 'feature-status-body', 'feature-status-title',
-                 'feature-status-text', 'feature-actions', 'feature-progress',
-                 'feature-progress-track', 'feature-progress-bar',
-                 'feature-progress-text', 'feature-problem'):
-        assert f'.{name}' in css, f'{name} is used but never styled'
-    assert 'feature-status' in html
-    panel = html.split('data-panel="related_topics"', 1)[1]
-    assert 'stt-status' not in panel.split('data-panel=', 1)[0], (
-        'the Related Topics panel must not borrow the speech panel\'s classes')
+    panel = html.split('data-panel="related_topics"', 2)[2]
+    return panel.split('<div class="settings-panel"', 1)[0]
 
 
-def test_nothing_hides_the_confidence_dial():
-    """The dial stays visible and enabled in **every** availability state.
+@pytest.mark.parametrize('element_id', RETIRED_RELATIONS_IDS)
+def test_the_local_model_controls_are_gone_from_both_files(element_id):
+    assert f'id="{element_id}"' not in SETTINGS_HTML.read_text(encoding='utf-8')
+    assert f"'{element_id}'" not in SETTINGS_JS.read_text(encoding='utf-8')
 
-    Owner's decision, argued from where m028 lives: the cutoff is
-    `user_preferences`, so it travels in a `.wimi`. A student on the build
-    without the runtime is setting it for the machine that has it, and hiding
-    it on whichever machine is in front of them makes a travelling preference
-    unsettable. The availability line above it is the whole of the fix.
-    """
+
+def test_the_panel_points_at_the_assistant_and_offers_no_download():
+    """#402's vocabulary rule ends here: with the model gone, "download"
+    names nothing this panel can do, so it must not appear in it."""
+    panel = _related_topics_panel()
+    assert 'Settings &rarr; WIMI' in panel
+    assert 'Find related topics' in panel
+    assert 'download' not in panel.lower()
+    # No control the page's flat save could post: the m028 column is read
+    # by nothing (#1007 Wave 3).
+    assert 'data-field' not in panel
+
+
+def test_the_page_calls_no_retired_download_slot():
     js = SETTINGS_JS.read_text(encoding='utf-8')
-    for forbidden in (
-        "getElementById('relation_confidence_threshold').style.display",
-        "getElementById('relation_confidence_threshold').disabled",
-    ):
-        assert forbidden not in js, (
-            f'{forbidden} would hide or disable the dial. It is a travelling '
-            f'preference and stays available in every state -- see the panel '
-            f'comment in settings.html before changing this.')
+    for name in ('startRelationModelDownload', 'pollRelationModelDownload',
+                 'cancelRelationModelDownload', 'discardRelationModelDownload'):
+        assert name not in js

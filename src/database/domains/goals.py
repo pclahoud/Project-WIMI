@@ -101,6 +101,64 @@ class GoalsMixin:
 
         return goals
 
+    #: The range a weekly goal's target may take.
+    WEEKLY_GOAL_RANGE = (1, 1000)
+
+    def validate_weekly_goal(self, target_questions: Any,
+                             exam_context_id: Optional[int] = None):
+        """The checks :meth:`set_weekly_goal` makes before it writes, as a
+        public method so an assistant's proposal is refused by exactly the
+        same rules (#984 T3.1). Returns ``(target, exam_context_id)``.
+
+        The exam, when named, must be one of THIS profile's exams: a goal
+        on another profile's exam id would count nothing and read as zero.
+        """
+        low, high = self.WEEKLY_GOAL_RANGE
+        if isinstance(target_questions, bool) or not isinstance(target_questions, int):
+            raise ValidationError("A weekly goal is a whole number of entries")
+        if target_questions < low or target_questions > high:
+            raise ValidationError(f"Target must be between {low} and {high}")
+        if exam_context_id is not None:
+            if isinstance(exam_context_id, bool) or not isinstance(exam_context_id, int):
+                raise ValidationError("exam_context_id must be an exam's id")
+            row = self.fetchone(
+                "SELECT id FROM exam_contexts WHERE id = ? AND user_id = ?",
+                (exam_context_id, self.user_id))
+            if row is None:
+                raise ValidationError(
+                    f"Exam {exam_context_id} is not one of this profile's exams")
+        return target_questions, (exam_context_id or None)
+
+    def _active_weekly_goal(self, exam_context_id: Optional[int]):
+        query = """
+            SELECT id, target_value, goal_type FROM user_goals
+            WHERE user_id = ? AND goal_type = 'weekly_entries' AND is_active = TRUE
+        """
+        params: list = [self.user_id]
+        if exam_context_id:
+            query += " AND exam_context_id = ?"
+            params.append(exam_context_id)
+        else:
+            query += " AND exam_context_id IS NULL"
+        return self.fetchone(query, tuple(params))
+
+    def get_weekly_goal(self, exam_context_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        """The active weekly goal for an exam (or for no exam), or None."""
+        row = self._active_weekly_goal(exam_context_id)
+        return dict(row) if row else None
+
+    def clear_weekly_goal(self, goal_id: int) -> bool:
+        """Stop a weekly goal: it is marked inactive, never deleted, so its
+        weeks (``goal_periods``) stay as history. Undo of an assistant's
+        accepted "set a weekly goal" where there was none before (#984
+        decision 12); nothing in WIMI's own pages calls it yet."""
+        with self.transaction():
+            cur = self.execute(
+                "UPDATE user_goals SET is_active = FALSE,"
+                " updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
+                (goal_id, self.user_id))
+        return cur.rowcount > 0
+
     def set_weekly_goal(
         self,
         target_questions: int,
@@ -124,54 +182,44 @@ class GoalsMixin:
         """
         from datetime import timedelta
 
-        if target_questions < 1 or target_questions > 1000:
-            raise ValidationError("Target must be between 1 and 1000")
+        target_questions, exam_context_id = self.validate_weekly_goal(
+            target_questions, exam_context_id)
 
         today = datetime.now().date()
         days_since_monday = today.weekday()
         week_start = today - timedelta(days=days_since_monday)
         week_end = week_start + timedelta(days=6)
 
-        # Check if this exam context already has a weekly goal
-        existing_query = """
-            SELECT id, target_value, goal_type FROM user_goals
-            WHERE user_id = ? AND goal_type = 'weekly_entries' AND is_active = TRUE
-        """
-        params = [self.user_id]
+        # One transaction, never a bare commit (#984 T3.1). This used to end
+        # with ``self.conn.commit()``, which committed whatever transaction
+        # the caller had open -- so an assistant's accepted batch could not
+        # be rolled back past a goal, and a failure after it left the goal.
+        with self.transaction():
+            existing = self._active_weekly_goal(exam_context_id)
 
-        if exam_context_id:
-            existing_query += " AND exam_context_id = ?"
-            params.append(exam_context_id)
-        else:
-            existing_query += " AND exam_context_id IS NULL"
+            if existing:
+                # Update existing goal
+                self.execute(
+                    "UPDATE user_goals SET target_value = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (target_questions, existing['id'])
+                )
+                goal_id = existing['id']
+                message = 'Goal updated successfully'
+            else:
+                # Create new goal. 'weekly_entries' is the only weekly type
+                # there is: see _count_goal_progress_in_period (issue #71).
+                cursor = self.execute(
+                    """
+                    INSERT INTO user_goals (user_id, goal_type, target_value, exam_context_id)
+                    VALUES (?, 'weekly_entries', ?, ?)
+                    """,
+                    (self.user_id, target_questions, exam_context_id)
+                )
+                goal_id = cursor.lastrowid
+                message = 'Goal created successfully'
 
-        existing = self.fetchone(existing_query, tuple(params))
-
-        if existing:
-            # Update existing goal
-            self.execute(
-                "UPDATE user_goals SET target_value = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (target_questions, existing['id'])
-            )
-            goal_id = existing['id']
-            message = 'Goal updated successfully'
-        else:
-            # Create new goal. 'weekly_entries' is the only weekly type
-            # there is: see _count_goal_progress_in_period (issue #71).
-            cursor = self.execute(
-                """
-                INSERT INTO user_goals (user_id, goal_type, target_value, exam_context_id)
-                VALUES (?, 'weekly_entries', ?, ?)
-                """,
-                (self.user_id, target_questions, exam_context_id)
-            )
-            goal_id = cursor.lastrowid
-            message = 'Goal created successfully'
-
-        # Ensure current period exists
-        self._ensure_goal_period(goal_id, week_start, week_end, target_questions)
-
-        self.conn.commit()
+            # Ensure current period exists
+            self._ensure_goal_period(goal_id, week_start, week_end, target_questions)
 
         return {
             'goal_id': goal_id,
@@ -335,6 +383,10 @@ class GoalsMixin:
         this week" means 20 *finished* entries, so an unfinished one is
         not progress. The drafts it skips are reported separately by
         :meth:`_count_drafts_in_period`.
+
+        Counts **mistakes** only (#831, owner 2026-11-17): a question logged
+        as answered correctly is not an entry toward the goal, and
+        ``qe.is_correct = 0`` says so in both counters.
         """
         # `'localtime'` is load-bearing, not tidiness (#296). `created_at` is
         # written by SQLite's CURRENT_TIMESTAMP and is therefore **UTC**, while
@@ -356,6 +408,7 @@ class GoalsMixin:
                 AND DATE(qe.created_at, 'localtime') >= ?
                 AND DATE(qe.created_at, 'localtime') <= ?
                 AND qe.is_draft = FALSE
+                AND qe.is_correct = 0
         """
         params = [self.user_id, start_date.isoformat(), end_date.isoformat()]
 
@@ -407,6 +460,7 @@ class GoalsMixin:
                 AND DATE(qe.created_at, 'localtime') >= ?
                 AND DATE(qe.created_at, 'localtime') <= ?
                 AND qe.is_draft = TRUE
+                AND qe.is_correct = 0
         """
         params = [self.user_id, start_date.isoformat(), end_date.isoformat()]
 

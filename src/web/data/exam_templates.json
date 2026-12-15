@@ -76,9 +76,7 @@
             "hierarchyLevels": ["System", "Category", "Topic", "Subtopic", "Detail"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 1,
-                "balancingAlgorithm": "proportional"
+                "precision": 1
             },
 
             "sampleHierarchy": [
@@ -188,9 +186,7 @@
             "hierarchyLevels": ["System", "Discipline", "Topic", "Concept", "Detail"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 1,
-                "balancingAlgorithm": "proportional"
+                "precision": 1
             },
 
             "sampleHierarchy": [
@@ -321,9 +317,7 @@
             "hierarchyLevels": ["System", "Category", "Condition", "Topic", "Detail"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 1,
-                "balancingAlgorithm": "proportional"
+                "precision": 1
             },
 
             "sampleHierarchy": [
@@ -404,9 +398,7 @@
             "hierarchyLevels": ["Section", "Domain", "Skill", "Topic", "Subtopic"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 0,
-                "balancingAlgorithm": "proportional"
+                "precision": 0
             },
 
             "sampleHierarchy": [
@@ -511,9 +503,7 @@
             "hierarchyLevels": ["Section", "Question Type", "Skill", "Topic", "Subtopic"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 0,
-                "balancingAlgorithm": "proportional"
+                "precision": 0
             },
 
             "sampleHierarchy": [
@@ -657,9 +647,7 @@
             "hierarchyLevels": ["Section", "Content Area", "Topic", "Subtopic", "Detail"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 1,
-                "balancingAlgorithm": "proportional"
+                "precision": 1
             },
 
             "sampleHierarchy": [
@@ -832,9 +820,7 @@
             "hierarchyLevels": ["System", "Category", "Topic", "Subtopic", "Detail"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 1,
-                "balancingAlgorithm": "proportional"
+                "precision": 1
             },
 
             "sampleHierarchy": [
@@ -879,9 +865,7 @@
             "hierarchyLevels": ["Section", "Reporting Category", "Skill", "Topic", "Subtopic"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 0,
-                "balancingAlgorithm": "proportional"
+                "precision": 0
             },
 
             "sampleHierarchy": [
@@ -938,9 +922,7 @@
             "hierarchyLevels": ["Section", "Question Type", "Skill", "Topic", "Subtopic"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 0,
-                "balancingAlgorithm": "proportional"
+                "precision": 0
             },
 
             "sampleHierarchy": [
@@ -1012,9 +994,7 @@
             "hierarchyLevels": ["Section", "Foundational Concept", "Content Category", "Topic", "Subtopic"],
 
             "weightSettings": {
-                "autonomousBalancing": true,
-                "precision": 1,
-                "balancingAlgorithm": "proportional"
+                "precision": 1
             },
 
             "sampleHierarchy": [

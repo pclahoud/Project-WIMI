@@ -177,7 +177,7 @@ def test_pushing_reports_a_generation_and_never_claims_it_synced(
 def test_unticking_unlinks_and_leaves_the_folder_alone(
     wimi_session: WimiTestSession, wimi_page: WimiPage, tmp_path,
 ) -> None:
-    """Unticking a checkbox must never be a destructive act."""
+    """Unchecking a checkbox must never be a destructive act."""
     folder = tmp_path / "CloudFolder"
     folder.mkdir()
     _open_panel(wimi_page)

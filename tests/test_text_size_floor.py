@@ -57,11 +57,11 @@ ROOT_PX = 16.0
 #: exemption is a visible decision in review rather than a quiet literal.
 GLYPHS = {
     ("styles.css", ".card-info-icon"): 'the italic "i" in an 18px info circle',
-    ("weight_analysis.css", ".efficiency-info-icon"): 'the italic "i" in an info circle',
     ("browser.css", ".dropdown-arrow"): "the filter dropdown's caret",
     ("browser.css", ".tree-toggle"): "the subject tree's expand caret",
     ("entry.css", ".tag-context-pill-caret"): "the tag-context pill's caret",
-    ("entry.css", ".dictation-icon"): "the dictation button's record dot",
+    ("dictation.css", ".dictation-icon"): "the dictation button's record dot",
+    ("entry.css", ".entry-dot.correct::after"): "the check inside a correct answer's 12px dot",
     ("difficulty.css", ".difficulty-badge--dots::before"): "the five difficulty dots",
 }
 

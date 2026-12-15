@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -41,16 +42,16 @@
         </header>
         <main class="help-main">
             <article class="help-article">
-                <p class="help-eyebrow">Chapter 16</p>
+                <p class="help-eyebrow">Chapter 17</p>
                 <h1 class="help-title" data-testid="help-chapter-title">Finding an entry again</h1>
                 <div class="help-body" id="help-chapter-body" data-testid="help-chapter-body">
                     <p class="help-body-holding">Opening this chapter&hellip;</p>
                 </div>
             </article>
             <nav class="help-chapter-nav" aria-label="Chapters" data-testid="help-chapter-nav">
-                <a class="help-chapter-nav-link help-chapter-nav-link--prev" href="help_planning_sessions.html" data-testid="help-chapter-prev">
+                <a class="help-chapter-nav-link help-chapter-nav-link--prev" href="help_importing_a_session.html" data-testid="help-chapter-prev">
                     <span class="help-chapter-nav-label">Previous</span>
-                    <span class="help-chapter-nav-title">Planning sessions on the calendar</span>
+                    <span class="help-chapter-nav-title">Importing a session from a file</span>
                 </a>
                 <a class="help-chapter-nav-link help-chapter-nav-link--next" href="help_reading_the_analytics.html" data-testid="help-chapter-next">
                     <span class="help-chapter-nav-label">Next</span>
@@ -100,8 +101,8 @@ bottom:
 - **The date** is the session's **Date Encountered** — when you sat the questions, not when you typed the entry. This is the same date every analytics screen uses, so a card dated three weeks ago is one you logged late, not one you logged wrong.
 - **A difficulty badge** shows the word you picked: Very Easy, Easy, Medium, Hard or Very Hard. It is absent if you left difficulty blank, which is fine; the field is optional.
 - **Subject chips** come next, the primary ones first and the also-tested ones after, with at most three shown and a `+2 more` chip for the rest. On a multi-dimensional exam each chip is prefixed with its axis, as in `SYSTEM: Hypertension`. Hovering a chip gives the subject's full path; hovering the `+2 more` chip lists what it is hiding.
-- **Your answer** follows a cross and **the correct answer** follows a tick, exactly as you typed them.
-- **The first couple of lines of your reflection**, the answer to "why did you get this wrong?". If the entry has none it reads *No reflection added*, which on a draft usually means that is the field you meant to come back to.
+- **Your answer** follows a cross and **the correct answer** follows a check mark, exactly as you typed them. A question you got right has no wrong answer to show, so its card leaves that line out and says **✓ Correct** at the bottom instead.
+- **The first couple of lines of your reflection**, the answer to "why did you get this wrong?". If the entry has none it reads *No reflection added*, which on a draft usually means that is the field you meant to come back to. A question you got right needs no reflection, so its card says nothing there.
 - **Up to three error-type tags**, with a `+1` for any beyond that. An untagged entry simply shows none.
 - **A paperclip and a number** when the entry has images attached.
 - **A Draft badge** on anything unfinished.
@@ -121,7 +122,8 @@ page: entry-browser
 anchor: browser-search-input
 text: Search is literal: what you type has to appear as a run of characters,
   with no fuzzy matching and no "did you mean". A bare word searches your
-  reflection, your explanation, both answers and your subject names at once.
+  reflection, your explanation, both answers, your subject names and your
+  images' captions at once.
 -->
 
 The search box is literal, not clever. What you type has to appear as a run of
@@ -130,9 +132,10 @@ embolism` will not find "embolism, pulmonary", and there is no fuzzy matching
 and no "did you mean". That is a deliberate trade: a search that guesses is a
 search you cannot trust to have found everything.
 
-Typed plainly, your text is looked for in five places: your reflection, your
-explanation of the correct answer, your answer, the correct answer, and the
-names of the subjects the entry is tagged with. So a bare `warfarin` finds
+Typed plainly, your text is looked for in six places: your reflection, your
+explanation of the correct answer, your answer, the correct answer, the
+names of the subjects the entry is tagged with, and the captions of the images
+on the entry (an image you removed from the entry does not count). So a bare `warfarin` finds
 entries that mention warfarin in your own prose *and* entries tagged with a
 subject called warfarin, in one go. That is usually what you want.
 
@@ -177,22 +180,32 @@ filter when you know which subject you mean.
 page: entry-browser
 anchor: browser-subject-apply
 text: Each filter panel does nothing until you press its Apply button.
-  Ticking boxes and closing the panel changes nothing, which is deliberate,
+  Checking boxes and closing the panel changes nothing, which is deliberate,
   because the subject tree is something you click around in before you have
   decided.
 -->
 
+<!-- tour
+page: entry-browser
+anchor: browser-filter-result
+text: Result starts on Mistakes and remembers your last choice. All adds the
+  questions you logged as answered correctly; Correct shows only those. A link
+  from an analytics card sets it to match what the card counted.
+-->
+
 **Subject**, **Tags**, **Difficulty**, **Time spent**, **Date** and **Session**
 each open a small panel, and each needs its **Apply** button before anything
-happens. Ticking boxes and
+happens. Checking boxes and
 closing the panel changes nothing, which is on purpose — the subject tree in
 particular is something you click around in before you have decided.
 
-- **Subject** is your whole tree, as a tree, with expand arrows and a search box inside the panel. That inner search matches a subject's name *or* any alias you have given it, so searching `PE` finds pulmonary embolism if that is one of its aliases. Tick as many subjects as you like. The **Include child subjects** checkbox at the bottom is the important one and the next section is about it.
-- **Session** narrows to one sitting at a time, listing your fifty most recent sessions with the date and how many of their entries you have finished. It is the quickest way back to "that block I did on Tuesday".
-- **Difficulty** lists the five ratings, Very Easy to Very Hard, plus **Not rated** for entries you left without one. Tick several and you get any of them.
-- **Time spent** takes **At least** and **Under**, in seconds. At least includes the number you type and Under does not, so the same number in both splits your entries cleanly in two. Either one leaves out entries with no time recorded, and a time of 0 counts as none. **No time recorded** finds those instead. Tick it together with **Not rated** and you get entries missing either one.
-- **Drafts only** narrows the list to unfinished entries. There is no setting that hides drafts, and that is consistent with the rest of WIMI: a draft is a mistake you made, so it belongs in the list.
+- **Subject** is your whole tree, as a tree, with expand arrows and a search box inside the panel. That inner search matches a subject's name *or* any alias you have given it, so searching `PE` finds pulmonary embolism if that is one of its aliases. Check as many subjects as you like. The **Include child subjects** checkbox at the bottom is the important one and the next section is about it.
+- **Session** narrows to one sitting at a time. It lists your twenty most recently active sessions with the date and how many of their entries you have finished, and a line under the list says how many older ones it is not showing. Type part of a session's name in its search box to find any of them, however old. It is the quickest way back to "that block I did on Tuesday".
+- **Difficulty** lists the five ratings, Very Easy to Very Hard, plus **Not rated** for entries you left without one. Check several and you get any of them.
+- **Time spent** takes **At least** and **Under**, in seconds. At least includes the number you type and Under does not, so the same number in both splits your entries cleanly in two. Either one leaves out entries with no time recorded, and a time of 0 counts as none. **No time recorded** finds those instead. Check it together with **Not rated** and you get entries missing either one.
+- **Kind** narrows to entries from one kind of session: **Practice**, **Practice exam**, or **Unspecified** for sessions that have no kind recorded (every session started before WIMI asked). It applies the moment you choose, with no Apply button, and a chip under the filters says it is on.
+- **Result** is **Mistakes**, **All** or **Correct**. It starts on **Mistakes**, because this is where you find the questions you got wrong, and WIMI remembers what you last chose. **All** adds the questions you logged as answered correctly, and **Correct** shows only those. Like Kind it applies the moment you choose, and a chip says so whenever it is not on Mistakes. A link from an analytics card sets it to match the card: a card counting mistakes opens the browser on Mistakes, and one with its *Include correct answers* switch on opens it on All, without changing the choice WIMI remembers.
+- **Drafts only** narrows the list to unfinished entries. There is no setting that hides drafts, and that is consistent with the rest of WIMI: a draft is a question you logged, usually one you got wrong, so it belongs in the list.
 
 Tags, Date and the sort order each have a rule worth knowing, so they get a
 section apiece.
@@ -202,17 +215,17 @@ section apiece.
 <!-- tour
 page: entry-browser
 anchor: browser-filter-tags
-text: Ticking several error types finds entries carrying any one of them, not
-  only entries carrying all of them, so a second tick widens the list rather
+text: Checking several error types finds entries carrying any one of them, not
+  only entries carrying all of them, so checking a second widens the list rather
   than narrowing it.
 -->
 
-**Tags** lists your error types under their groups. Ticking several means *any*
+**Tags** lists your error types under their groups. Checking several means *any*
 of them, so Misread Question plus Time Pressure gives you both piles rather than
 their overlap. Set **Match** to **All of these** above the list when you want the
-overlap instead: only entries carrying every ticked type.
+overlap instead: only entries carrying every checked type.
 
-- **No error type** finds the entries you have not tagged yet, so you can open them and fill the field in. It cannot be combined with a type, and ticking one unticks the other.
+- **No error type** finds the entries you have not tagged yet, so you can open them and fill the field in. It cannot be combined with a type, and checking one unchecks the other.
 - **No longer on this exam** is a group at the bottom of the list, holding types this exam's entries still carry after you took the type off the exam's list. Taking a type off an exam leaves it on the entries that carry it, so you can still filter by it.
 
 One more filter has no panel. **Counted under** appears only when you arrive from
@@ -282,7 +295,7 @@ Filter by a subject and you get:
 - **Whatever parent context those entries carry.** If a subject sits under three parents and you pinned one entry to each, filtering by the subject finds all three. The context says which branch an entry rolls up through on the charts; it does not stop the entry being about the subject.
 - **Entries you pinned to it.** If you tagged a question with a child subject and set its Tag context to this subject, the entry is counted as routing through here and comes back too.
 
-Tick **Include child subjects** and the filter widens to the whole branch
+Check **Include child subjects** and the filter widens to the whole branch
 beneath the subject — everything under it, at any depth. That is how you ask
 "show me all my cardiology", and it is almost always what you want on a
 high-level subject. It follows the parent context on the way: an entry on a
@@ -309,7 +322,7 @@ text: The count in the page header is the whole exam and does not move when
 
 There are two numbers and they measure different things.
 
-- **The count in the page header**, beside the title and reading something like 57 entries and 4 drafts, is your whole exam. It is read once when the page opens and does not move when you filter.
+- **The count in the page header**, beside the title and reading something like 57 entries, 4 drafts and 12 correct, is your whole exam, mistakes and correct answers together. It is read once when the page opens and does not move when you filter.
 - **The line under the list**, reading *Showing 1-12 of 12 entries*, is what the current filters match.
 
 So a filtered view routinely shows a big number at the top and a small one at
@@ -334,7 +347,7 @@ text: Export IDs puts a checkbox on every card so you can copy question
 The **Export IDs** button at the top right turns the list into a selection
 list. Checkboxes appear on every card and you get:
 
-- **Select All Visible**, which ticks everything currently loaded.
+- **Select All Visible**, which checks everything currently loaded.
 - **Export Selected** and **Export All Visible**, both of which open a box of question references you can copy straight into a question bank's search.
 
 The dialog lets you choose the separator, and it tells you how many entries it
@@ -342,6 +355,10 @@ skipped because they carry no question reference. That is worth noticing: the
 question reference on the entry form is optional, and this is the one feature
 that needs it. If you intend to rebuild sets of your own wrong questions, fill
 that field in.
+
+The export takes the cards in the list, so it follows the **Result** filter: on
+**Mistakes** it exports only questions you got wrong, and on **All** or
+**Correct** it includes the ones you got right.
 
 ### All Visible means loaded
 
@@ -363,14 +380,14 @@ until the list is complete before exporting a long one.
 Two different empty states, and the wording tells you which situation you are
 in:
 
-- **No entries match your filters** means the exam has entries and your filters excluded all of them. Read the chip row and take one away.
+- **No entries match your filters** means the exam has entries and your filters excluded all of them. Read the chip row and take one away. If you have chosen no filter at all, it is **Result**: an exam whose only entries are questions you got right shows nothing on Mistakes, so choose All.
 - **No entries yet** means this exam has nothing logged. [Your first hour](help_the_first_hour.html) is the way in.
 
 The commonest cause of the first one is a subject filter without **Include child
 subjects** on a high-level subject. If you tag everything on topics and then
 filter on a system, you have asked for entries carrying that system itself —
 and if none of your topics is shared, so none of them needed a Tag context,
-there may genuinely be none. Tick the box.
+there may genuinely be none. Check the box.
 
 ## Where to go next
 

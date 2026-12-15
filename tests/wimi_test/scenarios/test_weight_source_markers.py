@@ -30,6 +30,7 @@ from typing import Any, List
 
 import pytest
 
+from _helpers.analytics_ready import goto_analytics
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
@@ -136,7 +137,7 @@ def test_weight_source_markers_and_breakdown_card(
     # navigate to the bare route and then force the relevant state
     # via JS — here we set the exam filter on the dashboard instance
     # and call the loaders directly.
-    wimi_page.goto("analytics")
+    goto_analytics(wimi_page)
 
     api_ready = wimi_page.eval_js(
         "(() => typeof window.api !== 'undefined' "

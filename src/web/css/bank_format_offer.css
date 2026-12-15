@@ -1,0 +1,68 @@
+/* The offer to copy a bank's results format from another exam (#831 Wave 4,
+ * bank_format_offer.js). Its own stylesheet, linked by every page that can
+ * show it (Settings, Session Setup, the Calendar, the exam wizard), because
+ * those pages do not share one .modal-backdrop rule: the review of PR #1076
+ * found the dialog unstyled on Settings and the Calendar. Tokens only
+ * (check_css_tokens.py); no text-transform; the focus ring is styles.css'.
+ */
+
+.bank-format-offer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal-backdrop);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-md);
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.bank-format-offer-dialog {
+    width: min(32rem, 100%);
+    max-height: calc(100vh - 2 * var(--space-md));
+    overflow: auto;
+    padding: var(--space-lg);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+}
+
+.bank-format-offer-dialog h2 {
+    margin: 0 0 var(--space-sm);
+    font-size: var(--font-size-lg);
+    color: var(--text-primary);
+}
+
+.bank-format-offer-dialog p {
+    margin: 0 0 var(--space-sm);
+    color: var(--text-secondary);
+}
+
+.bank-format-offer-choices {
+    margin: var(--space-sm) 0;
+    padding: 0;
+    border: none;
+}
+
+.bank-format-offer-choices legend {
+    margin-bottom: var(--space-xs);
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.bank-format-offer-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-xs);
+    margin: 0 0 var(--space-xs);
+    color: var(--text-primary);
+}
+
+.bank-format-offer-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+    margin-top: var(--space-md);
+}

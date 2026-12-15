@@ -312,7 +312,11 @@
        does student-written content (.rich-content in rich_content.css,
        matched to TinyMCE's content_style). */
     --font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+    /* Fonts a stock system has come before the generic: on Windows neither
+       JetBrains Mono nor Fira Code is installed, and `monospace` resolved to
+       Courier New (machine B, 2026-11-21). Cascadia Mono and Consolas ship
+       with Windows 10 and 11, SF Mono and Menlo with macOS. */
+    --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Mono', Consolas, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
     
     --font-size-xs: 0.75rem;    /* 12px */
     --font-size-sm: 0.875rem;   /* 14px */
@@ -505,6 +509,7 @@ input[type="number"],
 input[type="date"],
 input[type="time"],
 input[type="search"],
+input[type="url"],
 textarea,
 select {
     width: 100%;
@@ -668,6 +673,39 @@ input[type="radio"] {
 .btn-ghost:hover:not(:disabled) {
     background-color: var(--bg-tertiary);
     color: var(--text-primary);
+}
+
+/* Outline Button. Used by the entry form's header actions (+ Add Entries,
+   Quick note, Open question bank, More, Finish), + Add Note, the timer
+   dialogs' secondary choices and the deep dive's Quick note, and defined
+   nowhere until 2026-11-27: those buttons had .btn alone, which sets no
+   colour, so they painted the browser's own light-grey face on every theme
+   (on a dark theme, a pale slab in a dark header).
+   test_button_classes_are_styled.py now fails on a btn-* class with no rule. */
+.btn-outline {
+    color: var(--text-primary);
+    background-color: transparent;
+    border-color: var(--border-medium);
+}
+
+.btn-outline:hover:not(:disabled) {
+    background-color: var(--bg-tertiary);
+    border-color: var(--border-dark);
+}
+
+/* Warning Button: the calendar's Remove and the dashboard's Suspend, a
+   consequential step that is not a deletion. Same story as .btn-outline:
+   used, never defined. A tint and its paired text token, so every theme's
+   contrast work (#325) applies; never white on the bright amber fill, which
+   is the 2.15:1 case #325 records. */
+.btn-warning {
+    color: var(--color-warning-text);
+    background-color: var(--color-warning-bg);
+    border-color: var(--color-warning);
+}
+
+.btn-warning:hover:not(:disabled) {
+    border-color: var(--color-warning-text);
 }
 
 /* Button Sizes */
@@ -1185,6 +1223,14 @@ input[type="radio"] {
     gap: var(--space-md);
 }
 
+/* `display` on .form-row (here, and the grid in session.css) beats the UA's
+   [hidden], so a row a script hides stayed drawn: Edit Session's typed
+   totals showed, editable, on a new session (#831 Wave 2, the #778
+   .cal-modal-backdrop[hidden] trap). (0,2,0) beats both. */
+.form-row[hidden] {
+    display: none;
+}
+
 .form-group-half {
     flex: 1;
 }
@@ -1394,6 +1440,69 @@ input[type="radio"] {
 }
 
 /* ===================================================================
+   TOAST ANNOUNCER (#417)
+   ===================================================================
+
+   toast.js's two live regions: a polite role="status" and an assertive
+   role="alert", direct children of <body> from module load. Hidden by
+   clipping, NEVER display:none or visibility:hidden -- both remove the node
+   from the accessibility tree, and being in that tree is the whole of what
+   these are for (#127). Here rather than in toast.css because every page
+   links styles.css, and a page that toasts must not need a second link for
+   its toasts to be heard. */
+.wimi-toast-announcer {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* ===================================================================
+   REDRAWN BY AN ASSISTANT'S CHANGE (#1193 Wave 11)
+   ===================================================================
+
+   assistant_redraw.js puts `.assistant-redrawn` on what a page redrew when
+   an assistant's change landed, for HIGHLIGHT_MS (1.6 s), then takes it off.
+   An outline, so nothing moves and no element's own background or shadow is
+   overridden. Decoration: the same is said in words by the module's polite
+   live region, clipped like the toast announcer above and for the same
+   reason (#127). Here because every page links styles.css. Under reduced
+   motion the outline stays still for the same time instead of fading. */
+.assistant-redrawn {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    animation: assistant-redrawn-fade 1600ms ease-out both;
+}
+
+@keyframes assistant-redrawn-fade {
+    0%, 40% { outline-color: var(--color-primary); }
+    100%    { outline-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .assistant-redrawn {
+        animation: none;
+    }
+}
+
+.assistant-redraw-announcer {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* ===================================================================
    ARCHIVED ANCESTOR NOTE (#301)
    ===================================================================
 
@@ -1416,7 +1525,7 @@ input[type="radio"] {
    `tabindex="0"` host inside a clickable filter control.
 
    Shape copied from `.card-info-icon` / `.card-info-tooltip`
-   (#6) and `.efficiency-info-icon` (#133): a `tabindex="0"` host whose
+   (#6) and the retired `.efficiency-info-icon` (#133): a `tabindex="0"` host whose
    tooltip opens on `:hover` AND `:focus`, with the ring on
    `:focus-visible` only. The `:focus` half is not decoration -- `title=`
    was rejected for this precisely because it never appears on keyboard
@@ -1569,4 +1678,18 @@ input[type="radio"] {
 .card-info-icon:hover .card-info-tooltip,
 .card-info-icon:focus .card-info-tooltip {
     display: block;
+}
+
+/* =========================================================================
+   The assistant on screen (#984 Wave 5, ai_screen.js). Here because every
+   page links styles.css and every page loads ai_screen.js.
+   ========================================================================= */
+
+/* highlight_card: the card the assistant is talking about. An outline, so
+   the layout does not move; the focus colour, which meets 3:1 on every
+   theme. */
+.ai-highlight {
+    outline: 3px solid var(--focus-ring-color);
+    outline-offset: 4px;
+    transition: outline-color var(--transition-normal);
 }

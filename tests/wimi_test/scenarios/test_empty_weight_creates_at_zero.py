@@ -46,6 +46,11 @@ A parametrisation that *looked* like two paths and silently drove one twice
 would be worse than this comment, so the second case is not here. The textual
 half of it — that neither branch grows a rebalance call — is swept in the unit
 guard, which can see both whether or not either runs.
+
+**#454 has since been fixed (2026-11-11)**: the plain payload now carries
+``weight_source``, so the relative branch is live on this path too and
+``test_official_weight_source_is_kept_and_not_locked.py`` drives it. This
+scenario still covers only the absolute case.
 """
 from __future__ import annotations
 
@@ -136,10 +141,14 @@ def test_an_empty_weight_creates_the_subject_at_zero(
     )
     assert loaded, 'the tree editor never loaded the seeded parent'
 
+    # Since #1159 the modal opens only once the backend has answered which
+    # level to pre-select (suggestChildLevel), so wait for it to show.
+    wimi_page.eval_js(f"window.addChild({parent.id})")
+    _poll(wimi_page, "document.getElementById('node-modal')"
+                     ".classList.contains('active')")
     opened = wimi_page.eval_js(
         f"""
         (() => {{
-            window.addChild({parent.id});
             const modal = document.getElementById('node-modal');
             const name = document.getElementById('modal-node-name');
             const weight = document.getElementById('modal-node-weight');

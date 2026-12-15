@@ -152,6 +152,22 @@
     color: var(--color-error-text);
 }
 
+/* #1007 Wave 4b: Edit sits beside Remove and looks like it, so neither of
+   the row's two actions outranks the other. */
+.relation-edit {
+    border: none;
+    background: none;
+    padding: 0 0.25rem;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: var(--font-size-xs);
+    cursor: pointer;
+}
+
+.relation-edit:hover {
+    color: var(--text-primary);
+}
+
 /* The sentence. This is the payload — give it room and normal reading
    contrast, not caption styling. */
 .relation-reason {

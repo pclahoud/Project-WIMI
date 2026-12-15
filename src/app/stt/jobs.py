@@ -193,12 +193,27 @@ class TranscriptionJobs:
             logger.exception('transcription %s raised', job_id)
         return self._report(job)
 
-    def forget(self, job_id: str) -> None:
-        """Drop a collected job. Uncollected work is left alone."""
+    def forget(self, job_id: str) -> bool:
+        """Drop a collected job. Uncollected work is left alone.
+
+        Returns whether the job is gone, so a caller keeping a list of the
+        ids it has handed out (the bridge, since #1092) knows which ones it
+        still has to come back for.
+        """
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is not None and job.collected:
+            if job is None:
+                return True
+            if job.collected:
                 del self._jobs[job_id]
+                return True
+            return False
+
+    def is_running(self, job_id: str) -> bool:
+        """Whether the worker is still on this job. Runs no finish phase."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+        return job is not None and not job.future.done()
 
     def shutdown(self) -> None:
         """Stop accepting work; do not wait for what is already running.

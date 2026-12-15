@@ -19,6 +19,7 @@ import pytest
 
 from _helpers.anki_settings import poll_true
 from _helpers.two_axis_exam import seed_two_axis_exam
+from _helpers.analytics_ready import goto_analytics
 from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
@@ -35,7 +36,7 @@ def test_the_longer_axis_is_rows_and_the_grid_is_not_shrunk(
     wimi_session: WimiTestSession, wimi_page: WimiPage,
 ) -> None:
     exam_id, dims, ids = seed_two_axis_exam(wimi_session.user.db, ['Cardio', 'Renal'], TASKS)
-    wimi_page.goto('analytics', query={'exam': exam_id})
+    goto_analytics(wimi_page, query={'exam': exam_id})
 
     assert poll_true(wimi_page, "document.querySelectorAll('#dimensionHeatmap .row-headers text').length > 0",
                      timeout_ms=30000), 'the heatmap never drew'
@@ -83,7 +84,7 @@ def test_a_grid_wider_than_the_card_scrolls_instead_of_shrinking(
     systems = [f'System {n:02d}' for n in range(30)]
     tasks = [f'Task {n:02d}' for n in range(31)]
     exam_id, _, _ = seed_two_axis_exam(wimi_session.user.db, systems, tasks, every_pair=False)
-    wimi_page.goto('analytics', query={'exam': exam_id})
+    goto_analytics(wimi_page, query={'exam': exam_id})
     assert poll_true(wimi_page, "document.querySelectorAll('#dimensionHeatmap .col-headers text').length === 30",
                      timeout_ms=30000), 'the heatmap never drew 30 columns'
 

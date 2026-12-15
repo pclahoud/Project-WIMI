@@ -188,9 +188,9 @@ def test_every_read_of_subject_relations_hides_unconfirmed_or_says_why():
 def test_the_sweep_would_catch_a_read_that_forgot():
     """The control. Without it the sweep passes on a clean tree either way.
 
-    `check_relations_runtime_imports.py` makes the same point about itself: on
-    a tree with no violations, a neutered gate reports exactly what a working
-    one reports.
+    On a tree with no violations, a neutered sweep reports exactly what a
+    working one reports (the point `check_relations_runtime_imports.py` made
+    about itself, before #1007 Wave 3 retired that gate).
     """
     forgot = (
         "SELECT r.id FROM subject_relations r "

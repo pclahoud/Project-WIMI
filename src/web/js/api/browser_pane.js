@@ -58,6 +58,31 @@
     };
 
     /**
+     * Tell the pane which session this page is on (#991). Its buttons
+     * become that session's exam's banks, and opening the pane opens the
+     * session's bank. Every page load clears it, so call it once the page
+     * knows its session; pass 0 or nothing for none.
+     *
+     * @param {number} [sessionId]
+     * @returns {Promise<object>} {session_id}
+     */
+    api.setBrowserPaneSession = async function(sessionId) {
+        return api._callBridge('setBrowserPaneSession', Number(sessionId) || 0);
+    };
+
+    /**
+     * Test mode only (#1102 Wave 3): press one of the pane's activity bar
+     * buttons ('allow', 'dont', 'stop', 'start', 'run_dont', 'run_text'),
+     * or 'state' to press nothing, and read what the bar shows.
+     *
+     * @param {string} which
+     * @returns {Promise<object>} What the bar shows after the press.
+     */
+    api.pressActivityBarForTest = async function(which) {
+        return api._callBridge('pressActivityBarForTest', String(which || 'state'));
+    };
+
+    /**
      * Hide the pane.
      *
      * @returns {Promise<object>} Pane status, e.g. {open:false}.

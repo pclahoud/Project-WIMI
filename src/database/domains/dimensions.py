@@ -66,19 +66,6 @@ class DimensionsMixin:
 
         dimension_id = cursor.lastrowid
 
-        # Dual-write to graph database
-        def _graph_write():
-            self._graph_execute(
-                "MERGE (d:Dimension {sqlite_id: $id}) SET d.name = $name",
-                {"id": dimension_id, "name": name}
-            )
-            self._graph_execute(
-                "MATCH (ec:ExamContext {sqlite_id: $ecid}), (d:Dimension {sqlite_id: $did}) "
-                "MERGE (ec)-[:HAS_DIMENSION]->(d)",
-                {"ecid": exam_id, "did": dimension_id}
-            )
-        self._dual_write_graph("create_dimension", _graph_write)
-
         if hasattr(self, 'error_logger') and self.error_logger:
             self.error_logger.debug(
                 f"Created dimension '{name}' (ID: {dimension_id}) for exam {exam_id}",
@@ -214,15 +201,6 @@ class DimensionsMixin:
                 SET {', '.join(updates)}
                 WHERE id = ?
             """, tuple(params))
-
-        # Dual-write to graph database
-        def _graph_write():
-            if name is not None:
-                self._graph_execute(
-                    "MATCH (d:Dimension {sqlite_id: $id}) SET d.name = $name",
-                    {"id": dimension_id, "name": name}
-                )
-        self._dual_write_graph("update_dimension", _graph_write)
 
         return cursor.rowcount
 
@@ -1152,13 +1130,6 @@ class DimensionsMixin:
                 (batch_id, dimension_id),
             )
 
-        def _graph_write():
-            self._graph_execute(
-                "MATCH (d:Dimension {sqlite_id: $id}) DETACH DELETE d",
-                {"id": dimension_id},
-            )
-        self._dual_write_graph("archive_dimension", _graph_write)
-
         return {
             **preview,
             'batch_id': batch_id,
@@ -1268,6 +1239,9 @@ class DimensionsMixin:
                     at least one primary subject
                   - missing_dimensions (list): required dimension IDs with none
                   - tagged_dimensions (list): dimension IDs carrying at least one
+                  - missing_dimension_details (list): dicts of
+                    ``{dimension_id, dimension_name}`` for the missing ones,
+                    in display order (#442)
                   - over_tagged_dimensions (list): dicts of
                     ``{dimension_id, dimension_name, count}`` for dimensions
                     with >1 primary subject and ``allow_multiple`` off
@@ -1279,8 +1253,6 @@ class DimensionsMixin:
             >>> else:
             ...     print(f"Missing: {result['missing_dimensions']}")
         """
-        dimensions = self.get_exam_dimensions(exam_id)
-
         rows = self.fetchall("""
             SELECT sn.dimension_id AS dimension_id,
                    COUNT(DISTINCT sn.id) AS n
@@ -1292,11 +1264,66 @@ class DimensionsMixin:
               AND sn.status = 'active'
             GROUP BY sn.dimension_id
         """, (entry_id,))
+        return self._summarise_dimension_coverage(
+            exam_id, {row['dimension_id']: row['n'] for row in rows})
 
-        counts = {row['dimension_id']: row['n'] for row in rows}
-        tagged_dim_ids = set(counts)
-        required_dim_ids = {d['id'] for d in dimensions if d['is_required']}
-        missing = required_dim_ids - tagged_dim_ids
+    def check_dimension_coverage_for_subjects(
+        self,
+        exam_id: int,
+        primary_subject_ids: List[int]
+    ) -> Dict[str, Any]:
+        """
+        The same report as ``validate_entry_dimensions_complete``, for a set
+        of primary subjects that may not be saved yet (#442).
+
+        The entry form shows its missing-dimension notice while the student
+        is still choosing subjects, including before the entry's first save,
+        so it cannot wait for ``entry_subject_mappings`` rows. Both methods
+        count the same thing -- distinct active subjects per dimension -- and
+        hand the counts to one rule, ``_summarise_dimension_coverage``, so
+        the notice and the saved-entry check cannot disagree.
+
+        The ids are the entry's PRIMARY subjects (#13: a secondary tag is not
+        a classification). Unknown or archived ids count for nothing. Like the
+        saved-entry check, this reports and never refuses (#209, #442).
+        """
+        ids = sorted({int(i) for i in (primary_subject_ids or [])})
+        counts: Dict[int, int] = {}
+        if ids:
+            placeholders = ','.join('?' for _ in ids)
+            rows = self.fetchall(f"""
+                SELECT sn.dimension_id AS dimension_id,
+                       COUNT(DISTINCT sn.id) AS n
+                FROM subject_nodes sn
+                WHERE sn.id IN ({placeholders})
+                  AND sn.dimension_id IS NOT NULL
+                  AND sn.status = 'active'
+                GROUP BY sn.dimension_id
+            """, tuple(ids))
+            counts = {row['dimension_id']: row['n'] for row in rows}
+        return self._summarise_dimension_coverage(exam_id, counts)
+
+    def _summarise_dimension_coverage(
+        self,
+        exam_id: int,
+        counts: Dict[int, int]
+    ) -> Dict[str, Any]:
+        """The one rule behind both coverage checks (#209, #442).
+
+        ``counts`` maps a dimension id to the number of distinct primary
+        subjects in it. Dimensions are read active-only and in display order,
+        so ``missing_dimension_details`` lists the axes in the order the
+        student sees them everywhere else.
+        """
+        dimensions = self.get_exam_dimensions(exam_id)
+        active_ids = {d['id'] for d in dimensions}
+        tagged_dim_ids = {dim_id for dim_id in counts if dim_id in active_ids}
+
+        missing_details = [
+            {'dimension_id': d['id'], 'dimension_name': d['name']}
+            for d in dimensions
+            if d['is_required'] and d['id'] not in tagged_dim_ids
+        ]
 
         over_tagged = [
             {
@@ -1309,9 +1336,10 @@ class DimensionsMixin:
         ]
 
         return {
-            'is_complete': len(missing) == 0,
-            'missing_dimensions': list(missing),
-            'tagged_dimensions': list(tagged_dim_ids),
+            'is_complete': len(missing_details) == 0,
+            'missing_dimensions': [m['dimension_id'] for m in missing_details],
+            'missing_dimension_details': missing_details,
+            'tagged_dimensions': sorted(tagged_dim_ids),
             'over_tagged_dimensions': over_tagged,
         }
 
@@ -1565,7 +1593,8 @@ class DimensionsMixin:
         self,
         exam_context_id: int,
         dimension_id: int,
-        include_children: bool = True
+        include_children: bool = True,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Aggregate performance by hierarchy nodes within one dimension.
@@ -1574,6 +1603,8 @@ class DimensionsMixin:
             exam_context_id: ID of the exam context
             dimension_id: ID of the dimension to analyze
             include_children: If True, aggregate counts from child nodes (default: True)
+            include_correct: Count questions logged as answered correctly
+                too (#831). False, the default, counts mistakes only.
 
         Returns:
             Dict with dimension_name, nodes array with stats, and total count.
@@ -1600,6 +1631,14 @@ class DimensionsMixin:
         #     user's) it belonged to;
         # They sit in the JOIN rather than the WHERE so a node with no
         # entries still produces a row with zero.
+        #
+        # #831's filter goes on the MAPPING join, not the entry join
+        # (form E): direct_entries counts esm.question_entry_id, so an
+        # entry join that dropped a correct entry would leave its mapping
+        # row standing, qe NULL, and the WHERE below admitting it.
+        correct_esm = ('' if include_correct else
+                       ' AND esm.question_entry_id IN '
+                       '(SELECT id FROM question_entries WHERE is_correct = 0)')
         cursor = self.conn.execute("""
             SELECT
                 sn.id as hierarchy_id,
@@ -1609,7 +1648,7 @@ class DimensionsMixin:
             FROM subject_nodes sn
             LEFT JOIN entry_subject_mappings esm
                 ON esm.subject_node_id = sn.id
-                AND esm.mapping_type = 'primary'
+                AND esm.mapping_type = 'primary'{correct_esm}
             LEFT JOIN question_entries qe
                 ON qe.id = esm.question_entry_id
             LEFT JOIN review_sessions rs
@@ -1624,7 +1663,7 @@ class DimensionsMixin:
             AND (rs.id IS NOT NULL OR qe.id IS NULL)
             GROUP BY sn.id, sn.name
             ORDER BY direct_entries DESC
-        """, (exam_context_id, self.user_id, exam_context_id, dimension_id))
+        """.replace('{correct_esm}', correct_esm), (exam_context_id, self.user_id, exam_context_id, dimension_id))
 
         # No 'parent_id': _aggregate_hierarchy_counts sources parents from
         # subject_edges and only falls back to that legacy column for
@@ -1711,9 +1750,10 @@ class DimensionsMixin:
                     AND sn.status = 'active'
                 WHERE esm.mapping_type = 'primary'
                   AND rs.exam_context_id = ?
-                  AND rs.user_id = ?
+                  AND rs.user_id = ?{correct_and}
                 GROUP BY esm.subject_node_id, esm.primary_parent_id
-            """, (exam_context_id, dimension_id, exam_context_id, self.user_id))
+            """.replace('{correct_and}', self.correct_and(include_correct)),
+                (exam_context_id, dimension_id, exam_context_id, self.user_id))
 
             context_buckets = {}
             for brow in bucket_rows:
@@ -1764,7 +1804,9 @@ class DimensionsMixin:
     def get_subject_hierarchy_with_mistakes_by_dimension(
         self,
         exam_context_id: int,
-        dimension_id: int
+        dimension_id: int,
+        session_kind: Optional[str] = None,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Get hierarchical data for sunburst filtered by dimension.
@@ -1772,6 +1814,10 @@ class DimensionsMixin:
         Args:
             exam_context_id: ID of the exam context
             dimension_id: ID of the dimension to filter by
+            session_kind: Only entries from sessions of this kind (#998);
+                None or 'all' filters nothing.
+            include_correct: Count questions logged as answered correctly
+                too (#831). False, the default, counts mistakes only.
 
         Returns:
             Hierarchical dict structure suitable for D3 sunburst
@@ -1826,6 +1872,8 @@ class DimensionsMixin:
         #
         # Parameter order follows the SQL text: the join's three bind
         # before the WHERE clause's two.
+        # #998: the dashboard's Session kind filter; None filters nothing.
+        kind_sql, kind_params = self.session_kind_condition(session_kind)
         bucket_rows = self.fetchall("""
             SELECT esm.subject_node_id AS sid,
                    esm.primary_parent_id AS ppid,
@@ -1843,8 +1891,12 @@ class DimensionsMixin:
             WHERE esm.mapping_type = 'primary'
               AND rs.exam_context_id = ?
               AND rs.user_id = ?
+              {kind}{correct_and}
             GROUP BY esm.subject_node_id, esm.primary_parent_id
-        """, (exam_context_id, dimension_id, exam_context_id, self.user_id))
+        """.replace('{kind}', f'AND {kind_sql}' if kind_sql else '').replace(
+            '{correct_and}', self.correct_and(include_correct)),
+            (exam_context_id, dimension_id, exam_context_id, self.user_id,
+             *kind_params))
 
         buckets: Dict[int, Dict[Any, int]] = {}
         for row in bucket_rows:
@@ -1922,7 +1974,8 @@ class DimensionsMixin:
         level_type_b: Optional[str] = None,
         parent_node_a_id: Optional[int] = None,
         parent_node_b_id: Optional[int] = None,
-        include_children: bool = True
+        include_children: bool = True,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Get 2D matrix of performance at dimension intersections.
@@ -1942,6 +1995,8 @@ class DimensionsMixin:
             parent_node_a_id: Filter dimension A to children of this node (drill-down)
             parent_node_b_id: Filter dimension B to children of this node (drill-down)
             include_children: If True, aggregate descendant entries into parent cells
+            include_correct: Count questions logged as answered correctly
+                too (#831). False, the default, counts mistakes only.
 
         Returns:
             Dict with dimension info and matrix data
@@ -1958,7 +2013,7 @@ class DimensionsMixin:
                 dimension_a_id, dimension_b_id,
                 level_type_a, level_type_b,
                 parent_node_a_id, parent_node_b_id,
-                min_entries
+                min_entries, include_correct=include_correct,
             )
         else:
             cursor = self._cross_dimension_query_direct(
@@ -1966,7 +2021,7 @@ class DimensionsMixin:
                 dimension_a_id, dimension_b_id,
                 level_type_a, level_type_b,
                 parent_node_a_id, parent_node_b_id,
-                min_entries
+                min_entries, include_correct=include_correct,
             )
 
         matrix = []
@@ -2021,7 +2076,8 @@ class DimensionsMixin:
         level_type_b: Optional[str],
         parent_node_a_id: Optional[int],
         parent_node_b_id: Optional[int],
-        min_entries: int
+        min_entries: int,
+        include_correct: bool = False,
     ):
         """Direct-mapping cross-dimension query (no descendant aggregation).
 
@@ -2097,7 +2153,7 @@ class DimensionsMixin:
             AND esm_a.mapping_type = 'primary'
             AND esm_b.mapping_type = 'primary'
             AND rs.exam_context_id = ?
-            AND rs.user_id = ?
+            AND rs.user_id = ?{self.correct_and(include_correct)}
             GROUP BY esm_a.subject_node_id, esm_b.subject_node_id
             HAVING COUNT(DISTINCT esm_a.question_entry_id) >= ?
         """, tuple(params))
@@ -2111,7 +2167,8 @@ class DimensionsMixin:
         level_type_b: Optional[str],
         parent_node_a_id: Optional[int],
         parent_node_b_id: Optional[int],
-        min_entries: int
+        min_entries: int,
+        include_correct: bool = False,
     ):
         """Cross-dimension query with recursive descendant aggregation.
 
@@ -2247,7 +2304,7 @@ class DimensionsMixin:
                 INNER JOIN question_entries qe ON qe.id = ah.entry_id
                 INNER JOIN review_sessions rs ON rs.id = qe.review_session_id
                 WHERE rs.exam_context_id = ?
-                  AND rs.user_id = ?
+                  AND rs.user_id = ?{self.correct_and(include_correct)}
             )
             SELECT
                 me.root_a as dim_a_hierarchy_id, sn_a.name as dim_a_value,
@@ -2458,38 +2515,39 @@ class DimensionsMixin:
         hierarchy_b_id: int,
         dimension_b_id: int,
         limit: int = 50,
-        include_children: bool = True
+        include_children: bool = True,
+        include_correct: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Get entries at specific dimension intersection for drill-down.
 
         **SQLite is authoritative. Do not re-add a graph-first read
-        here.** This used to call ``_graph_get_intersection_entries``
+        here.** This used to call the graph's intersection query
         first (the "P2.5 graph-primary" optimisation) and return its
         answer whenever it was non-empty. Three independent reasons that
         was wrong, the same ones that removed the shortcut from
         ``_get_descendant_node_ids``:
 
-        * The graph's ``HAS_CHILD`` edges are built by
-          ``GraphMixin._etl_subjects`` exclusively from the legacy
-          ``subject_nodes.parent_id`` column, and ``EdgesMixin`` performs
-          no graph dual-write — so a parent added through
-          ``add_parent``/``add_edge`` never reaches the graph.
+        * The graph's ``HAS_CHILD`` edges were built by its ETL
+          exclusively from the legacy ``subject_nodes.parent_id`` column,
+          and ``EdgesMixin`` performed no graph dual-write — so a parent
+          added through ``add_parent``/``add_edge`` never reached the
+          graph.
         * The truthiness guard only caught a *totally* empty answer. A
           **partial** one is truthy and was trusted: a subject reachable
           through ``parent_id`` but not through its edge-only parent
           yields a non-empty, incomplete set, and the function returned
           it.
-        * The graph has no ``mapping_type`` concept and no
+        * The graph had no ``mapping_type`` concept and no
           ``primary_parent_id`` property on ``TAGGED_TO``, so the
           mapping-type filter and §5.4 below are not merely skipped on
           that path — they are unrepresentable on it.
 
-        Since ``_graph_read_ready`` is True by default, the shortcut
+        The graph's read-ready flag defaulted to True, so the shortcut
         firing would have silently reverted every fix in this function.
-        Re-enabling it requires rebuilding the ETL on ``subject_edges``,
-        adding graph dual-writes to ``EdgesMixin``, and carrying
-        ``mapping_type``/``primary_parent_id`` onto ``TAGGED_TO`` first.
+        The graph layer was removed entirely in #1007 Wave 0
+        (2026-11-15); this note is kept as the record of why SQLite is
+        the only read path.
 
         Args:
             exam_context_id: ID of the exam context
@@ -2499,6 +2557,9 @@ class DimensionsMixin:
             dimension_b_id: Dimension B ID
             limit: Maximum entries to return
             include_children: If True, include entries tagged to descendant nodes
+            include_correct: List questions logged as answered correctly too
+                (#831), as the heatmap cell this opens does. False, the
+                default, lists mistakes, so the list matches the cell.
 
         Returns:
             List of entry dicts at this intersection
@@ -2571,7 +2632,7 @@ class DimensionsMixin:
                      OR esm_b.subject_node_id = ?
                      OR esm_b.primary_parent_id IN (SELECT id FROM descendants_b))
                 AND rs.exam_context_id = ?
-                AND rs.user_id = ?
+                AND rs.user_id = ?{self.correct_and(include_correct)}
                 ORDER BY qe.created_at DESC
                 LIMIT ?
             """
@@ -2583,7 +2644,7 @@ class DimensionsMixin:
                  exam_context_id, self.user_id, limit)
             )
         else:
-            cursor = self.conn.execute("""
+            cursor = self.conn.execute(f"""
                 SELECT DISTINCT
                     qe.id,
                     qe.user_answer,
@@ -2603,7 +2664,7 @@ class DimensionsMixin:
                 AND esm_a.subject_node_id = ?
                 AND esm_b.subject_node_id = ?
                 AND rs.exam_context_id = ?
-                AND rs.user_id = ?
+                AND rs.user_id = ?{self.correct_and(include_correct)}
                 ORDER BY qe.created_at DESC
                 LIMIT ?
             """, (dimension_a_id, dimension_b_id, hierarchy_a_id, hierarchy_b_id,
@@ -2619,10 +2680,13 @@ class DimensionsMixin:
         dim_b_id: int,
         dim_c_id: int,
         min_entries: int = 1,
-        limit: int = 10
+        limit: int = 10,
+        include_correct: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Get ranked 3-way dimension combinations (weakest first).
+
+        Mistakes only unless ``include_correct`` (#831).
 
         Note: This method counts DIRECT mappings only. Entries tagged to child
         nodes are not aggregated to parent nodes. This keeps the analysis focused
@@ -2652,7 +2716,7 @@ class DimensionsMixin:
         exam's entries counted. Both fixed.
         """
         # Uses entry_subject_mappings to find entries with subjects in all three dimensions
-        cursor = self.conn.execute("""
+        cursor = self.conn.execute(f"""
             SELECT
                 sn_a.name as dim_a_value,
                 sn_b.name as dim_b_value,
@@ -2674,7 +2738,7 @@ class DimensionsMixin:
             AND esm_b.mapping_type = 'primary'
             AND esm_c.mapping_type = 'primary'
             AND rs.exam_context_id = ?
-            AND rs.user_id = ?
+            AND rs.user_id = ?{self.correct_and(include_correct)}
             GROUP BY esm_a.subject_node_id, esm_b.subject_node_id, esm_c.subject_node_id
             HAVING COUNT(DISTINCT esm_a.question_entry_id) >= ?
             ORDER BY count DESC
@@ -2703,7 +2767,8 @@ class DimensionsMixin:
         exam_context_id: int,
         dimension_a_id: int,
         dimension_b_id: int,
-        threshold: float = 0.10
+        threshold: float = 0.10,
+        include_correct: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Detect where A x B differs from expected (avg of A and B marginals).
@@ -2717,13 +2782,18 @@ class DimensionsMixin:
             dimension_a_id: First dimension ID
             dimension_b_id: Second dimension ID
             threshold: Minimum interaction magnitude to report
+            include_correct: Count questions logged as answered correctly
+                too (#831), in the marginals, the cells and the denominator
+                alike. False, the default, counts mistakes only.
 
         Returns:
             List of detected interaction effects with severity
         """
         # Get marginal (individual dimension) performance
-        dim_a_perf = self.get_dimension_performance(exam_context_id, dimension_a_id)
-        dim_b_perf = self.get_dimension_performance(exam_context_id, dimension_b_id)
+        dim_a_perf = self.get_dimension_performance(
+            exam_context_id, dimension_a_id, include_correct=include_correct)
+        dim_b_perf = self.get_dimension_performance(
+            exam_context_id, dimension_b_id, include_correct=include_correct)
 
         if not dim_a_perf['nodes'] or not dim_b_perf['nodes']:
             return []
@@ -2737,9 +2807,10 @@ class DimensionsMixin:
         # but not user_id, so on a shared database every other user's
         # entries inflated the denominator and shrank every interaction.
         total_entries = 0
-        cursor = self.conn.execute("""
+        cursor = self.conn.execute(f"""
             SELECT COUNT(DISTINCT id) FROM question_entries
-            WHERE review_session_id IN (
+            WHERE {'1' if include_correct else 'is_correct = 0'}
+              AND review_session_id IN (
                 SELECT id FROM review_sessions
                 WHERE exam_context_id = ? AND user_id = ?
             )
@@ -2757,7 +2828,8 @@ class DimensionsMixin:
 
         # Get actual intersection performance
         cross_perf = self.get_cross_dimension_performance(
-            exam_context_id, dimension_a_id, dimension_b_id, min_entries=1
+            exam_context_id, dimension_a_id, dimension_b_id, min_entries=1,
+            include_correct=include_correct,
         )
 
         interactions = []
@@ -2795,10 +2867,13 @@ class DimensionsMixin:
     def get_mistake_type_by_dimension(
         self,
         exam_context_id: int,
-        dimension_id: int
+        dimension_id: int,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Get mistake type breakdown per dimension value for stacked bar chart.
+
+        Mistakes only unless ``include_correct`` (#831).
 
         Args:
             exam_context_id: ID of the exam context
@@ -2824,7 +2899,7 @@ class DimensionsMixin:
 
         # Get mistake types distribution by dimension value
         # Uses entry_subject_mappings to link entries to dimension subjects
-        cursor = self.conn.execute("""
+        cursor = self.conn.execute(f"""
             SELECT
                 sn.name as dim_value,
                 sn.id as hierarchy_id,
@@ -2840,7 +2915,7 @@ class DimensionsMixin:
             WHERE t.tag_category = 'mistake_type'
             AND esm.mapping_type = 'primary'
             AND rs.exam_context_id = ?
-            AND rs.user_id = ?
+            AND rs.user_id = ?{self.correct_and(include_correct)}
             GROUP BY sn.id, t.id
             ORDER BY sn.name, count DESC
         """, (dimension_id, exam_context_id, self.user_id))
@@ -2886,6 +2961,7 @@ class DimensionsMixin:
         level_type_b: Optional[str] = None,
         parent_node_a_id: Optional[int] = None,
         parent_node_b_id: Optional[int] = None,
+        include_correct: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Generate priority-ranked study recommendations.
@@ -2913,6 +2989,8 @@ class DimensionsMixin:
             level_type_a / level_type_b: default each dimension's top level
                 (unless a parent is given, which scopes by itself)
             parent_node_a_id / parent_node_b_id: a heatmap drill-down
+            include_correct: rank the heatmap's cells as the heatmap counts
+                them (#831); False, the default, ranks mistakes.
 
         Returns:
             List of recommendations with priority scores
@@ -2939,6 +3017,7 @@ class DimensionsMixin:
             exam_context_id, dim_a_id, dim_b_id, min_entries=2,
             level_type_a=level_type_a, level_type_b=level_type_b,
             parent_node_a_id=parent_node_a_id, parent_node_b_id=parent_node_b_id,
+            include_correct=include_correct,
         )
 
         # Get weights for subjects
@@ -3045,10 +3124,13 @@ class DimensionsMixin:
         exam_context_id: int,
         dimension_id: int,
         hierarchy_id: int = None,
-        weeks: int = 12
+        weeks: int = 12,
+        include_correct: bool = False,
     ) -> Dict[str, Any]:
         """
         Get time series performance filtered by dimension.
+
+        Mistakes only unless ``include_correct`` (#831).
 
         Args:
             exam_context_id: ID of the exam context
@@ -3090,8 +3172,9 @@ class DimensionsMixin:
 
         # Build query based on whether specific hierarchy is requested
         # Uses entry_subject_mappings to link entries to dimension subjects
+        correct_and = self.correct_and(include_correct)
         if hierarchy_id:
-            cursor = self.conn.execute("""
+            cursor = self.conn.execute(f"""
                 SELECT
                     strftime('%Y-%W', qe.created_at) as week,
                     COUNT(DISTINCT qe.id) as count,
@@ -3103,14 +3186,14 @@ class DimensionsMixin:
                 WHERE esm.subject_node_id = ?
                 AND esm.mapping_type = 'primary'
                 AND rs.exam_context_id = ?
-                AND rs.user_id = ?
+                AND rs.user_id = ?{correct_and}
                 AND qe.created_at >= date('now', ?)
                 GROUP BY week
                 ORDER BY week
             """, (dimension_id, hierarchy_id, exam_context_id, self.user_id,
                   window))
         else:
-            cursor = self.conn.execute("""
+            cursor = self.conn.execute(f"""
                 SELECT
                     strftime('%Y-%W', qe.created_at) as week,
                     COUNT(DISTINCT qe.id) as count,
@@ -3121,7 +3204,7 @@ class DimensionsMixin:
                 INNER JOIN review_sessions rs ON rs.id = qe.review_session_id
                 WHERE esm.mapping_type = 'primary'
                 AND rs.exam_context_id = ?
-                AND rs.user_id = ?
+                AND rs.user_id = ?{correct_and}
                 AND qe.created_at >= date('now', ?)
                 GROUP BY week
                 ORDER BY week

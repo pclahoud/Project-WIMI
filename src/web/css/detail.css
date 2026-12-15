@@ -11,11 +11,12 @@
     --detail-max-width: 56.25rem;
     --section-gap: 1.25rem;
     --card-padding: 1.25rem;
+    --detail-thumb-size: 7.5rem;
     --border-radius: var(--radius-lg);
     
     /* Answer colors */
     --wrong-bg: var(--color-error-bg, #fef2f2);
-    --wrong-border: var(--color-error-bg, #fecaca);
+    --wrong-border: var(--color-error);
     --wrong-text: var(--color-error-text);
     --wrong-label-bg: var(--color-error-bg, #fee2e2);
     
@@ -26,11 +27,7 @@
     
     /* Difficulty colours are the shared five-step ramp in difficulty.css,
        not a local three-step one -- see Forgejo #46. */
-    
-    /* Related topics */
-    --related-bg: var(--color-warning-bg, #fffbeb);
-    --related-border: var(--color-warning);
-    --related-accent: var(--color-warning-text);
+
 }
 
 /* ============================================
@@ -193,6 +190,14 @@
     gap: var(--section-gap);
 }
 
+/* One column, one measure. Every section spans the column and nothing
+   inside one may widen it: a flex or grid child's automatic minimum is its
+   min-content width, so a single nowrap row (a long subject tab) used to
+   push its section, and the page, past the window's right edge. */
+.detail-content > * {
+    min-width: 0;
+}
+
 /* ============================================
    Entry Header Section
    ============================================ */
@@ -205,9 +210,9 @@
 
 .entry-title-row {
     display: flex;
+    flex-direction: column;
     align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
+    gap: var(--space-sm);
 }
 
 .subject-path {
@@ -215,6 +220,7 @@
     font-weight: 600;
     color: var(--text-primary, #111827);
     line-height: 1.4;
+    overflow-wrap: anywhere;
 }
 
 .subject-path .path-separator {
@@ -224,7 +230,10 @@
 
 /* Difficulty Badge */
 .difficulty-badge-container {
-    flex-shrink: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
 }
 
 .difficulty-badge {
@@ -288,9 +297,12 @@
    Answers Section
    ============================================ */
 
+/* The two answers are a pair and sit side by side. A correct entry has only
+   the one (#831), and auto-fit collapses the empty track so that card spans
+   the column instead of stopping halfway across it. */
 .answers-section {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     gap: 1rem;
 }
 
@@ -314,8 +326,8 @@
     display: inline-flex;
     align-items: center;
     gap: 0.375rem;
-    font-size: var(--font-size-xs);
-    font-weight: 700;
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
     margin-bottom: 0.75rem;
     padding: 0.25rem 0.625rem;
     border-radius: var(--radius-sm);
@@ -335,6 +347,9 @@
     font-weight: 700;
 }
 
+/* Also .rich-content in the markup: an answer is the student's own words,
+   so it reads in the same face as the reflection and explanation beside it,
+   whatever UI font is chosen (themes.js, _wimiApplyFontFamily). */
 .answer-text {
     font-size: var(--font-size-md);
     color: var(--text-primary, #111827);
@@ -352,14 +367,28 @@
     padding: var(--card-padding);
 }
 
+/* Every section's heading, one style: sentence case in the markup, at body
+   size, so a heading reads as a heading rather than as a caption. Its parts
+   are elements (a label span, a count span), never bare text beside an
+   element: in a flex row each bare text run becomes its own item, which is
+   how "ATTACHMENTS (" and "0 )" ended up on two lines. */
 .section-title {
-    font-size: var(--font-size-xs);
-    font-weight: 700;
-    color: var(--text-secondary, #6b7280);
-    margin-bottom: 0.75rem;
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary, #111827);
+    margin: 0 0 0.75rem;
     display: flex;
-    align-items: center;
-    gap: 0.5rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.375rem;
+    line-height: 1.3;
+}
+
+.section-count {
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-normal, 400);
+    color: var(--text-secondary, #6b7280);
+    white-space: nowrap;
 }
 
 .title-icon {
@@ -384,9 +413,9 @@
    ============================================ */
 
 .attachments-notes-section {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: var(--section-gap);
 }
 
 .attachments-panel,
@@ -395,6 +424,20 @@
     border: 1px solid var(--border-color, #e5e7eb);
     border-radius: var(--border-radius);
     padding: var(--card-padding);
+    min-width: 0;
+}
+
+/* No images: heading and "No attachments" on one line, no box of its own. */
+.attachments-panel[data-empty="true"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding-block: 0.75rem;
+}
+
+.attachments-panel[data-empty="true"] .section-title {
+    margin: 0;
 }
 
 /* Attachments Grid */
@@ -405,8 +448,8 @@
 }
 
 .attachment-thumb {
-    width: 5rem;
-    height: 5rem;
+    width: var(--detail-thumb-size);
+    height: var(--detail-thumb-size);
     border-radius: var(--radius-lg);
     border: 1px solid var(--border-color, #e5e7eb);
     overflow: hidden;
@@ -426,12 +469,22 @@
     right: 0;
     padding: 0.125rem 0.25rem;
     font-size: var(--font-size-xs);
-    color: var(--text-inverse, white);
-    background: rgba(0, 0, 0, 0.6);
+    /* Themed both ways: --text-inverse over a fixed black scrim is dark on
+       dark on Midnight and High Contrast, where it read as nothing. */
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
     text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* A captioned thumbnail sits in a cell (media_caption.css), sized there for
+   the entry form's 5rem thumbnails. Here the cell must match this page's
+   larger thumbnail or the next one overlaps it. */
+.attachments-grid .attachment-cell,
+.attachments-grid .attachment-caption {
+    width: var(--detail-thumb-size);
 }
 
 .attachment-thumb:hover {
@@ -459,6 +512,7 @@
 
 /* Notes Content */
 .notes-content {
+    overflow-wrap: anywhere;
     font-size: var(--font-size-sm);
     line-height: 1.6;
     color: var(--text-primary, #111827);
@@ -469,52 +523,68 @@
    Related Topics Section
    ============================================ */
 
+/* The same card as every other section. It was a warning-coloured panel
+   (warning fill, 2px warning border, warning-text heading), which said
+   "something is wrong" about a list of suggestions, and was the loudest
+   thing on the page. */
 .related-topics-section {
-    background: var(--related-bg);
-    border: 2px solid var(--related-border);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color, #e5e7eb);
     border-radius: var(--border-radius);
     padding: var(--card-padding);
 }
 
-.related-topics-section .section-title {
-    color: var(--related-accent);
+/* The title and the Include correct answers switch (#831) on one row; the
+   switch's own margin-left: auto pushes it to the right. */
+.related-topics-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    margin-bottom: 0.75rem;
 }
 
+.related-topics-header .section-title {
+    margin-bottom: 0;
+}
+
+.related-topics-header .include-correct-switch {
+    margin-right: 0;
+}
+
+/* Subject names run to a sentence, so the topics are rows, not pills: a
+   pill holding three wrapped lines reads as a paragraph in a box. entry_detail.js
+   sets display: flex inline; the direction is set here. */
 .related-topics-grid {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
+    flex-direction: column;
+    gap: 0;
+    border-top: 1px solid var(--border-color, #e5e7eb);
 }
 
 .related-topic-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.375rem;
-    padding: 0.625rem 1rem;
-    background: var(--bg-primary);
-    border: 1px solid var(--border-color, #e5e7eb);
-    border-radius: var(--radius-lg);
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.625rem 0.5rem;
+    border-bottom: 1px solid var(--border-color, #e5e7eb);
     font-size: var(--font-size-sm);
-    font-weight: 500;
-    color: var(--text-primary, #111827);
+    line-height: 1.5;
+    color: var(--color-primary-text);
     text-decoration: none;
+    overflow-wrap: anywhere;
     cursor: pointer;
-    transition: all 0.2s;
 }
 
 .related-topic-link:hover {
-    background: var(--color-primary);
-    color: var(--text-inverse, white);
-    border-color: var(--color-primary);
+    background: var(--bg-secondary);
+    text-decoration: underline;
 }
 
 .related-topic-link::before {
     content: '→';
+    flex-shrink: 0;
     color: var(--text-muted);
-}
-
-.related-topic-link:hover::before {
-    color: var(--text-inverse, white);
 }
 
 .no-related-topics {
@@ -707,8 +777,7 @@
     }
     
     .related-topic-link {
-        flex: 1;
-        justify-content: center;
+        padding-inline: 0.25rem;
     }
 }
 
@@ -877,30 +946,44 @@
 
 /* ==================== Phase 9: Notes Tabs ==================== */
 
-.notes-count {
-    font-size: var(--font-size-xs);
-    color: var(--text-muted);
-    font-weight: 400;
-}
-
 .notes-tabs {
     display: flex;
-    gap: 0.25rem;
+    flex-wrap: wrap;
+    gap: 0.375rem;
     margin-bottom: 0.75rem;
-    overflow-x: auto;
-    padding-bottom: 0.125rem;
 }
 
+/* One line per tab. A subject named in a sentence truncates at 24rem
+   with an ellipsis, so several tabs share a row; the whole name is the
+   tab's title (entry_detail.js)
+   and its text, so nothing is lost to a screen reader. The count never
+   truncates. */
 .notes-tab {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.25rem;
+    max-width: min(100%, 24rem);
+    min-width: 0;
     padding: 0.375rem 0.875rem;
     border: 1px solid var(--border-color);
     border-radius: 1.25rem;
     background: var(--bg-primary);
-    color: var(--text-muted);
-    font-size: 0.8rem;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--font-size-sm);
     cursor: pointer;
     white-space: nowrap;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.notes-tab-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.notes-tab-count {
+    flex-shrink: 0;
 }
 
 .notes-tab:hover {
@@ -919,6 +1002,8 @@
 }
 
 .note-display-card {
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding: 0.75rem 1rem;
     margin-bottom: 0.5rem;
     border: 1px solid var(--border-color);
@@ -974,4 +1059,24 @@
 
 .export-dropdown-item:not(:last-child) {
     border-bottom: 1px solid var(--border-color, #e5e7eb);
+}
+
+/* #831 Wave 2: a question logged as answered correctly. */
+.answer-card[hidden] {
+    display: none;
+}
+
+.result-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid var(--color-success);
+    border-radius: var(--radius-md);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-success-text);
+}
+
+.result-badge[hidden] {
+    display: none;
 }

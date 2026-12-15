@@ -83,6 +83,36 @@
     };
 
     /**
+     * Edit a confirmed relation's reason and, optionally, its type (#1007).
+     *
+     * Endpoints and direction are not editable; that is Remove and link
+     * again. `relationTypeId` is sent only when the key is present in
+     * `params`: a number retypes, `null` makes the relation untyped, and
+     * leaving the key out keeps the type. `readFromSubjectId` names the end
+     * a symmetric relation starts from when it becomes a one-way type.
+     *
+     * @param {{relationId: number, reason: string,
+     *          relationTypeId?: (number|null),
+     *          readFromSubjectId?: (number|null)}} params
+     * @returns {Promise<Object>} the updated row. Rejects with the database
+     *   layer's own sentence when the edit is refused -- show it.
+     */
+    api.updateSubjectRelation = async function(params) {
+        params = params || {};
+        const body = {
+            relation_id: params.relationId,
+            reason: params.reason
+        };
+        if (Object.prototype.hasOwnProperty.call(params, 'relationTypeId')) {
+            body.relation_type_id = params.relationTypeId;
+        }
+        if (params.readFromSubjectId !== undefined && params.readFromSubjectId !== null) {
+            body.read_from_subject_id = params.readFromSubjectId;
+        }
+        return api._callBridge('updateSubjectRelation', JSON.stringify(body));
+    };
+
+    /**
      * Candidates for a new relation from this subject.
      *
      * Spans dimensions on purpose: a topic in one dimension relating to

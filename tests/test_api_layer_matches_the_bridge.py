@@ -182,8 +182,9 @@ def test_the_slot_parser_found_the_bridge():
 def test_relation_extraction_wrappers_cover_the_whole_slot_surface():
     """#60's own layer, asserted rather than assumed.
 
-    The mixin is the one place in `src/` with an unusual import rule, so it
-    is the one most likely to gain a slot that nobody exposes to a page.
+    It carried an unusual import rule until #1007 Wave 3 retired the local
+    model, and the four model-download slots went from both sides then; the
+    equality below is what shows neither side kept one.
     """
     module = (API_DIR / 'relation_extraction.js').read_text(encoding='utf-8')
     wrapped = set(_CALL.findall(module))
@@ -194,6 +195,9 @@ def test_relation_extraction_wrappers_cover_the_whole_slot_surface():
     assert slots == wrapped, (
         f'slots with no wrapper: {sorted(slots - wrapped)}; '
         f'wrappers with no slot: {sorted(wrapped - slots)}')
+    for retired in ('startRelationModelDownload', 'pollRelationModelDownload',
+                    'cancelRelationModelDownload', 'discardRelationModelDownload'):
+        assert retired not in slots
 
 
 @pytest.mark.parametrize('path', _domain_modules(), ids=lambda p: p.name)

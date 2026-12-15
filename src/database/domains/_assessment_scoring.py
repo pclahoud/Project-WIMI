@@ -114,9 +114,22 @@ class AssessmentScores:
 
 
 def _resolve_fixture_dir(version: str) -> Path:
-    """Resolve the on-disk fixture dir using the frozen-mode pattern."""
+    """Resolve the on-disk fixture dir.
+
+    Frozen: ``<sys._MEIPASS>/fixtures/...``, which is ``_internal/`` beside
+    the exe on Windows and ``Contents/Frameworks/`` (a link into
+    ``Contents/Resources/``) inside a macOS ``.app``. It read
+    ``<exe dir>/_internal`` until #1261, which does not exist in a ``.app``,
+    so the macOS build could not load one item. ``app.stt.runtime`` resolves
+    the same way and explains why ``_MEIPASS`` is right on every bundle shape.
+    """
     if getattr(sys, "frozen", False):
-        base_path = Path(sys.executable).parent / "_internal"
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            base_path = Path(meipass)
+        else:
+            # Only if something other than PyInstaller set sys.frozen.
+            base_path = Path(sys.executable).parent / "_internal"
     else:
         # this file is src/database/domains/_assessment_scoring.py;
         # the fixture dir is src/database/fixtures/...
@@ -133,7 +146,7 @@ def load_fixture(
     Args:
         version: Instrument version tag (e.g. ``"v1"``). Resolved against
             ``src/database/fixtures/assessments/<version>/`` in dev mode
-            or ``_internal/fixtures/...`` in frozen mode.
+            or ``<sys._MEIPASS>/fixtures/...`` in frozen mode (#1261).
         base_dir: Optional override pointing directly at the fixture
             directory (skips the version-based resolver). Used by tests
             that build a synthetic fixture in a tmpdir.

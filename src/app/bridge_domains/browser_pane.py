@@ -43,8 +43,10 @@ class BrowserPaneBridgeMixin:
 
         Returns:
             JSON response with a list of
-            ``{id, source_name, url, desktop_site, last_opened_at}``,
-            most-recently-opened first.
+            ``{id, source_name, url, desktop_site, last_opened_at,
+            link_order, is_session_source}``, most-recently-opened first.
+            Every bank: this slot names no session, so the last two are
+            None and False (#991).
         """
         if not self.user_db:
             return serialize_response(False, error='No user database loaded')
@@ -124,6 +126,33 @@ class BrowserPaneBridgeMixin:
                 False, error=f'Failed to open browser pane: {e}'
             )
 
+    @pyqtSlot(int, result=str)
+    @instrumented_slot
+    def setBrowserPaneSession(self, session_id: int) -> str:
+        """Tell the pane which session the page is on; 0 means none (#991).
+
+        With a session the pane's buttons are that session's exam's banks,
+        and opening the pane opens the session's bank. Every page load
+        clears it, so only a page that has a session calls this.
+        """
+        controller = self._get_browser_pane_controller()
+        if controller is None:
+            return serialize_response(False, error='browser pane not available')
+        try:
+            set_session = getattr(controller, 'set_session', None)
+            if set_session is None:
+                return serialize_response(
+                    False,
+                    error='browser pane controller does not support set_session',
+                )
+            set_session(session_id or None)
+            return serialize_response(True, data={'session_id': session_id or None})
+        except Exception as e:
+            self._log_error(
+                f'setBrowserPaneSession failed: {e}', {'session_id': session_id})
+            return serialize_response(
+                False, error=f'Failed to set the pane session: {e}')
+
     @pyqtSlot(result=str)
     @instrumented_slot
     def closeBrowserPane(self) -> str:
@@ -186,3 +215,59 @@ class BrowserPaneBridgeMixin:
             return serialize_response(
                 False, error=f'Failed to get browser pane status: {e}'
             )
+
+    # -- the activity bar, for scenarios (#1102 Wave 3) ----------------------
+
+    #: The bar's buttons a scenario may press, by name.
+    _ACTIVITY_BAR_BUTTONS = {
+        'allow': 'allow_button', 'dont': 'deny_button', 'stop': 'stop_button',
+        'start': 'run_start_button', 'run_dont': 'run_decline_button',
+        'run_text': 'run_text_choice',
+    }
+
+    @pyqtSlot(str, result=str)
+    @instrumented_slot
+    def pressActivityBarForTest(self, which: str) -> str:
+        """Test mode only: press one of the activity bar's buttons the way
+        the student does, and say what the bar shows. The bar is Qt chrome,
+        which CDP cannot click, so the press is a real mouse press and
+        release at the button's centre, sent only after a hit test finds
+        that button there and it is shown and enabled. ``which`` is a key of
+        :attr:`_ACTIVITY_BAR_BUTTONS`, or ``'state'`` to press nothing.
+        Refused outside test mode."""
+        from app import test_mode
+        if not test_mode.is_active():
+            return serialize_response(
+                False, error='pressActivityBarForTest is only available in test mode')
+        controller = self._get_browser_pane_controller()
+        bar = getattr(controller, 'activity_bar', None)
+        if bar is None:
+            return serialize_response(False, error='browser pane not available')
+        pressed = None
+        if which != 'state':
+            name = self._ACTIVITY_BAR_BUTTONS.get(str(which))
+            button = getattr(bar, name, None) if name else None
+            if button is None:
+                return serialize_response(False, error=f'No bar button {which!r}.')
+            centre = button.rect().center()
+            found = bar.childAt(button.mapTo(bar, centre))
+            hit = found is not None and (found is button or button.isAncestorOf(found))
+            if not (button.isVisible() and button.isEnabled() and hit):
+                return serialize_response(
+                    False, error=f'The bar button {which!r} cannot be pressed.',
+                    data={'visible': button.isVisible(), 'enabled': button.isEnabled(),
+                          'hit': hit})
+            from PyQt6.QtCore import Qt
+            from PyQt6.QtTest import QTest
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=centre)
+            pressed = which
+        outside = getattr(bar, '_outside', None)
+        lines = [line['text'] for line in outside.lines()] if outside is not None else []
+        return serialize_response(True, data={
+            'pressed': pressed, 'visible': bar.isVisible(),
+            'prompt_shown': bar.prompt.isVisible(), 'ask_text': bar.ask_label.text(),
+            'run_offer_shown': bar.run_offer.isVisible(),
+            'run_ask_text': bar.run_ask_label.text(),
+            'run_message': bar.run_message.text() if bar.run_message.isVisible() else None,
+            'lines': lines,
+        })

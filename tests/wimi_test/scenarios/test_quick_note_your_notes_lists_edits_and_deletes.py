@@ -48,6 +48,7 @@ from _helpers.quick_note import (
     seed_free_note, set_editor, wait_dialog_open,
 )
 from _helpers.w114_form_ready import poll
+from _helpers.entry_header import press_header_action
 
 NEW_TEXT = "QNL newest: read the whole timeline before the options"
 OLD_TEXT = "QNL older: peaked T waves are hyperkalemia"
@@ -143,7 +144,7 @@ def test_your_notes_lists_newest_first_edits_and_deletes(
     assert poll(wimi_page, "EntryState.isDirty === false", timeout_ms=3000)
     cards_before = wimi_page.eval_js("EntryState.noteEditors.length")
 
-    wimi_page.locator(testid="entry-form-quick-note-button").click()
+    press_header_action(wimi_page, "entry-form-quick-note-button")
     wait_dialog_open(wimi_page)
     _assert_one_panel_painted(wimi_page, "new")
     assert wimi_page.eval_js(COUNT_ATTRIBUTE_MATCHES_PAINT), (

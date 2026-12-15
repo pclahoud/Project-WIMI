@@ -11,6 +11,240 @@ from app_logging import ErrorCategory
 class SessionsMixin:
     """Mixin for session operations. Composed into UserDatabase."""
 
+    #: The longest a timed session may be, in minutes (the calendar's own
+    #: ceiling for a planned session's length).
+    MAX_SESSION_MINUTES = 1440
+
+    #: A session's kind (#998, owner 2026-11-17). ``None`` is *unspecified*:
+    #: every session made before m047, which nothing guesses.
+    SESSION_KINDS = ('practice', 'practice_exam')
+    #: What a kind filter may ask for. ``'unspecified'`` selects the NULLs;
+    #: ``None`` or ``'all'`` filters nothing.
+    SESSION_KIND_FILTERS = ('practice', 'practice_exam', 'unspecified')
+
+    def check_session_kind(self, session_kind: Any) -> Optional[str]:
+        """A kind as stored: one of :attr:`SESSION_KINDS`, or ``None`` for
+        unspecified. Anything else raises ``ReviewSessionError``."""
+        from ..exceptions import ReviewSessionError
+        if session_kind is None:
+            return None
+        if session_kind not in self.SESSION_KINDS:
+            raise ReviewSessionError(
+                "A session's kind is 'practice' or 'practice_exam', "
+                f"not {session_kind!r}")
+        return session_kind
+
+    def session_kind_condition(self, session_kind: Any, alias: str = 'rs'):
+        """``(sql, params)`` restricting ``alias`` (a ``review_sessions``
+        alias) to one kind, or ``(None, [])`` for no filter (#998).
+
+        One definition for the entry browser and every analytics surface
+        that honours the dashboard's Session kind filter, so *Unspecified*
+        means ``IS NULL`` everywhere. Nothing calls this unless a filter is
+        asked for: unfiltered analytics stay exactly as they were.
+        """
+        if session_kind is None or session_kind == 'all':
+            return None, []
+        if session_kind == 'unspecified':
+            return f"{alias}.session_kind IS NULL", []
+        if session_kind in self.SESSION_KINDS:
+            return f"{alias}.session_kind = ?", [session_kind]
+        raise ValidationError(
+            "session_kind filter is one of 'practice', 'practice_exam', "
+            f"'unspecified' or 'all', not {session_kind!r}")
+
+    def correct_condition(self, include_correct: bool = False,
+                          alias: str = 'qe') -> Optional[str]:
+        """The SQL keeping ``alias`` (a ``question_entries`` alias) to
+        mistakes, or ``None`` when questions answered correctly are wanted
+        too (#831, owner 2026-11-17).
+
+        **Every view that counts mistakes passes ``include_correct=False`` by
+        default**, and each card's *Include correct answers* switch turns it
+        on. Composed beside :meth:`session_kind_condition`: a caller appends
+        it to its WHERE (or to a LEFT JOIN's ON, where a WHERE would still
+        count the joined row). Activity views (streak, heatmap, Activity
+        Over Time, calendar, the exam card's *N logged*) and finding views
+        (#13) do not call it.
+        """
+        if include_correct:
+            return None
+        return f"{alias}.is_correct = 0"
+
+    def correct_and(self, include_correct: bool = False,
+                    alias: str = 'qe') -> str:
+        """:meth:`correct_condition` as ``" AND ..."`` for splicing into a
+        statement, or ``""``. One spelling, so a query that interpolates it
+        names its correct-entry policy where it is read (the completeness
+        guard in ``test_correct_policy_by_surface.py`` reads for it)."""
+        cond = self.correct_condition(include_correct, alias)
+        return f" AND {cond}" if cond else ""
+
+    #: Where a session's totals come from (#831, m048). ``'typed'``: what
+    #: the student typed, every session before m048, mistake-only.
+    #: ``'logged'``: counted from the session's entries when read.
+    TOTALS_SOURCES = ('typed', 'logged')
+
+    #: What a ``logged`` session stores in its two totals columns.
+    #: ``total_questions`` is ``CHECK (> 0)``, so it cannot hold a real 0;
+    #: this pair is a placeholder and **is never read** (the readers go
+    #: through :meth:`session_totals_select`, and a grep test holds them to it).
+    LOGGED_PLACEHOLDER_TOTALS = (1, 0)
+
+    def _has_totals_source(self) -> bool:
+        """Whether this database has m048's columns. Every profile WIMI opens
+        does; a migration test that builds a profile at an older version and
+        then uses the domain does not, and m047 kept that working (its INSERT
+        names ``session_kind`` only when there is one), so this does too."""
+        cached = getattr(self, '_totals_source_present', None)
+        if cached is None:
+            cached = any(r['name'] == 'totals_source' for r in self.fetchall(
+                "PRAGMA table_info(review_sessions)"))
+            self._totals_source_present = cached
+        return cached
+
+    def session_totals_select(self, alias: str = 'rs') -> str:
+        """Two SELECT items giving a session's totals as they are, whatever
+        its ``totals_source`` (#831): ``counted_total_questions`` and
+        ``counted_total_incorrect``.
+
+        A ``typed`` session's are its stored columns. A ``logged`` session's
+        are **counted when read** from its entries -- every entry, and the
+        ones not answered correctly -- the rule goals follow (#70: counted on
+        read, never stored). Every reader of a session's totals uses this;
+        ``tests/database/test_session_totals_are_read_through_the_helper.py``
+        fails on SQL that reads the stored columns anywhere else.
+        """
+        a = alias
+        if not self._has_totals_source():
+            # Before m048 every session is typed (see _has_totals_source).
+            return (f"{a}.total_questions AS counted_total_questions,"
+                    f" {a}.total_incorrect AS counted_total_incorrect")
+        return (
+            f"CASE WHEN {a}.totals_source = 'logged' THEN"
+            f" (SELECT COUNT(*) FROM question_entries tq WHERE tq.review_session_id = {a}.id)"
+            f" ELSE {a}.total_questions END AS counted_total_questions,"
+            f" CASE WHEN {a}.totals_source = 'logged' THEN"
+            f" (SELECT COUNT(*) FROM question_entries ti WHERE ti.review_session_id = {a}.id"
+            f" AND ti.is_correct = 0)"
+            f" ELSE {a}.total_incorrect END AS counted_total_incorrect")
+
+    def check_totals_source(self, totals_source: Any) -> str:
+        """``'typed'`` or ``'logged'``; anything else raises ``ReviewSessionError``."""
+        from ..exceptions import ReviewSessionError
+        if totals_source not in self.TOTALS_SOURCES:
+            raise ReviewSessionError(
+                "A session's totals are 'typed' or 'logged', "
+                f"not {totals_source!r}")
+        return totals_source
+
+    def validate_review_session(
+        self,
+        exam_context_id: Any,
+        total_questions: Any,
+        total_incorrect: Any,
+        question_source_id: Any = None,
+        date_encountered: Any = None,
+        session_duration_minutes: Any = None,
+        session_name: Any = None,
+        bank_must_be_listed: bool = True,
+        session_kind: Any = None,
+        totals_source: Any = 'typed',
+    ) -> Dict[str, Any]:
+        """Every check :meth:`create_review_session` makes before it writes,
+        as one public read, returning the values it would write (#984 T3.3).
+
+        The page and an assistant's proposal are refused by the same rules:
+        the exam is this profile's; the counts are whole numbers, at least one
+        question, and no more missed than there were questions (until #984
+        only session setup checked that); a bank is this profile's and is
+        listed on the exam (#989); the day is a local calendar day, today
+        when none is given (#286: ``date.today()``, never SQLite's UTC
+        ``date('now')``). Raises ``ReviewSessionError`` with a sentence.
+
+        ``bank_must_be_listed=False`` is what :meth:`create_review_session`
+        passes, and the one difference between the two paths: a session may
+        name a bank that is not (or is no longer) listed on its exam, because
+        taking a bank off an exam leaves every session that used it alone
+        (#989), and a session import or a plugin reuses such a bank. A
+        proposal is held to the listing, as the Calendar's plans are.
+
+        ``totals_source='logged'`` (#831) skips the totals checks: a new
+        session's totals are counted from its entries, so the two numbers are
+        not asked for and the placeholder :attr:`LOGGED_PLACEHOLDER_TOTALS`
+        is returned in their place.
+        """
+        from ..exceptions import ReviewSessionError
+
+        def whole(value, what):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ReviewSessionError(f"{what} must be a whole number")
+            return value
+
+        whole(exam_context_id, "exam_context_id")
+        exam_context = self.get_exam_context_config(exam_context_id)
+        if not exam_context or exam_context.user_id != self.user_id:
+            raise ReviewSessionError(f"Exam context {exam_context_id} not found")
+        totals_source = self.check_totals_source(totals_source)
+        if totals_source == 'logged':
+            total_questions, total_incorrect = self.LOGGED_PLACEHOLDER_TOTALS
+        else:
+            total_questions = whole(total_questions, "The number of questions")
+            total_incorrect = whole(total_incorrect, "The number missed")
+            if total_questions < 1:
+                raise ReviewSessionError("A session has at least one question")
+            if total_incorrect < 0:
+                raise ReviewSessionError("The number missed cannot be below zero")
+            if total_incorrect > total_questions:
+                raise ReviewSessionError(
+                    f"{total_incorrect} missed is more than the {total_questions} "
+                    f"questions in the session")
+        if question_source_id is not None:
+            whole(question_source_id, "question_source_id")
+            source = self.get_question_source(question_source_id)
+            if not source or source.user_id != self.user_id:
+                raise ReviewSessionError(f"Question source {question_source_id} not found")
+            if bank_must_be_listed and not self.source_is_on_exam(
+                    question_source_id, exam_context_id):
+                raise ReviewSessionError(
+                    f"The question bank {source.source_name} is not listed on "
+                    f"{exam_context.exam_name}; list it on that exam first")
+        if session_duration_minutes is not None:
+            whole(session_duration_minutes, "The session length")
+            if not 1 <= session_duration_minutes <= self.MAX_SESSION_MINUTES:
+                raise ReviewSessionError(
+                    f"A session lasts between 1 and {self.MAX_SESSION_MINUTES} minutes")
+        if date_encountered is None:
+            day = date.today()
+        elif isinstance(date_encountered, datetime):
+            day = date_encountered.date()
+        elif isinstance(date_encountered, date):
+            day = date_encountered
+        else:
+            try:
+                day = date.fromisoformat(str(date_encountered))
+            except ValueError:
+                raise ReviewSessionError(
+                    f"A session's day is written YYYY-MM-DD, not {date_encountered!r}") from None
+        if session_name is not None:
+            if not isinstance(session_name, str):
+                raise ReviewSessionError("A session name is text")
+            session_name = session_name.strip() or None
+            if session_name and len(session_name) > 255:
+                raise ReviewSessionError("A session name is at most 255 characters")
+        session_kind = self.check_session_kind(session_kind)
+        return {
+            'session_kind': session_kind,
+            'totals_source': totals_source,
+            'exam_context_id': exam_context_id,
+            'total_questions': total_questions,
+            'total_incorrect': total_incorrect,
+            'question_source_id': question_source_id,
+            'date_encountered': day.isoformat(),
+            'session_duration_minutes': session_duration_minutes,
+            'session_name': session_name,
+        }
+
     def create_review_session(
         self,
         exam_context_id: int,
@@ -19,10 +253,22 @@ class SessionsMixin:
         question_source_id: Optional[int] = None,
         session_name: Optional[str] = None,
         date_encountered: Optional[date] = None,
-        session_duration_minutes: Optional[int] = None
+        session_duration_minutes: Optional[int] = None,
+        session_kind: Optional[str] = None,
+        totals_source: str = 'typed',
     ) -> 'ReviewSession':
         """
         Create a new review session.
+
+        ``totals_source='logged'`` (#831) makes a new session whose totals
+        are counted from its entries when read; the two totals given are
+        ignored and the placeholder :attr:`LOGGED_PLACEHOLDER_TOTALS` is
+        stored. ``'typed'`` (the default) is the older, mistake-only kind.
+
+        ``session_kind`` is ``'practice'``, ``'practice_exam'`` or ``None``
+        (unspecified, #998). The page always sends one; a caller that does
+        not (a plugin, the scraper import before #998) records unspecified
+        rather than a guess.
 
         Args:
             exam_context_id: ID of the exam context
@@ -40,16 +286,17 @@ class SessionsMixin:
 
         self._ensure_phase4_schema()
 
-        # Validate exam context exists
-        exam_context = self.get_exam_context_config(exam_context_id)
-        if not exam_context:
-            raise ReviewSessionError(f"Exam context {exam_context_id} not found")
-
-        # Validate question source if provided
-        if question_source_id:
-            source = self.get_question_source(question_source_id)
-            if not source:
-                raise ReviewSessionError(f"Question source {question_source_id} not found")
+        checked = self.validate_review_session(
+            exam_context_id, total_questions, total_incorrect,
+            question_source_id=question_source_id,
+            date_encountered=date_encountered,
+            session_duration_minutes=session_duration_minutes,
+            bank_must_be_listed=False,
+            session_kind=session_kind,
+            totals_source=totals_source)
+        date_encountered = date.fromisoformat(checked['date_encountered'])
+        total_questions = checked['total_questions']
+        total_incorrect = checked['total_incorrect']
 
         # Generate session name if not provided
         if not session_name:
@@ -63,19 +310,32 @@ class SessionsMixin:
 
         try:
             with self.transaction():
-                cursor = self.execute("""
+                # The kind column is named only when there is a kind: an
+                # unspecified session is the column's NULL default, and a
+                # migration test building a profile at an older version
+                # (before m047) can still create its sessions.
+                kind = checked['session_kind']
+                kind_col = ", session_kind" if kind is not None else ""
+                kind_mark = ", ?" if kind is not None else ""
+                # Likewise totals_source is named only for a logged session,
+                # so a typed one is the column's default (and pre-m048
+                # builds in migration tests can still create sessions).
+                logged = checked['totals_source'] == 'logged'
+                src_col = ", totals_source" if logged else ""
+                src_mark = ", 'logged'" if logged else ""
+                cursor = self.execute(f"""
                     INSERT INTO review_sessions (
                         user_id, exam_context_id, question_source_id,
                         session_name, date_encountered, total_questions, total_incorrect,
-                        session_duration_minutes
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        session_duration_minutes{kind_col}{src_col}
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?{kind_mark}{src_mark})
                 """, (
                     self.user_id, exam_context_id, question_source_id,
                     session_name,
                     (date_encountered or date.today()).isoformat(),
                     total_questions, total_incorrect,
-                    session_duration_minutes
-                ))
+                    session_duration_minutes,
+                ) + ((kind,) if kind is not None else ()))
 
                 session_id = cursor.lastrowid
 
@@ -102,8 +362,8 @@ class SessionsMixin:
         """Get review session by ID with exam and source names"""
         from ..models import ReviewSession
 
-        row = self.fetchone("""
-            SELECT rs.*, ec.exam_name, qs.source_name
+        row = self.fetchone(f"""
+            SELECT rs.*, {self.session_totals_select('rs')}, ec.exam_name, qs.source_name
             FROM review_sessions rs
             LEFT JOIN exam_contexts ec ON rs.exam_context_id = ec.id
             LEFT JOIN question_sources qs ON rs.question_source_id = qs.id
@@ -133,8 +393,8 @@ class SessionsMixin:
 
         self._ensure_phase4_schema()
 
-        query = """
-            SELECT rs.*, ec.exam_name, qs.source_name
+        query = f"""
+            SELECT rs.*, {self.session_totals_select('rs')}, ec.exam_name, qs.source_name
             FROM review_sessions rs
             LEFT JOIN exam_contexts ec ON rs.exam_context_id = ec.id
             LEFT JOIN question_sources qs ON rs.question_source_id = qs.id
@@ -177,8 +437,24 @@ class SessionsMixin:
 
         allowed_fields = {
             'session_name', 'session_status', 'entries_completed', 'completed_at',
-            'total_incorrect', 'total_questions', 'date_encountered', 'question_source_id'
+            'total_incorrect', 'total_questions', 'date_encountered', 'question_source_id',
+            'session_kind',
         }
+
+        # #998: a kind is set or changed here (Edit Session), including on an
+        # unspecified session; None puts it back to unspecified.
+        if 'session_kind' in kwargs:
+            kwargs['session_kind'] = self.check_session_kind(kwargs['session_kind'])
+
+        # #831 decision 5: a logged session's totals are counted from its
+        # entries, so typing one is refused; entries are deleted from a list.
+        if 'total_questions' in kwargs or 'total_incorrect' in kwargs:
+            session = self.get_review_session(session_id)
+            if session and session.totals_source == 'logged':
+                from ..exceptions import ReviewSessionError
+                raise ReviewSessionError(
+                    "This session counts its questions from the entries logged in "
+                    "it, so its totals cannot be typed; delete an entry instead")
 
         # Validate total_questions >= total_incorrect if total_questions is being changed
         if 'total_questions' in kwargs:
@@ -226,7 +502,13 @@ class SessionsMixin:
         return self.get_review_session(session_id)
 
     def increment_session_entries_completed(self, session_id: int) -> 'ReviewSession':
-        """Increment the entries_completed count for a session"""
+        """Increment the entries_completed count for a session.
+
+        A ``typed`` session completes itself when the count reaches its
+        typed number missed. A ``logged`` session never does (#831): only
+        *Finish session* completes it, because nothing tells WIMI how many
+        questions there will be.
+        """
         with self.transaction():
             self.execute("""
                 UPDATE review_sessions
@@ -236,13 +518,56 @@ class SessionsMixin:
 
             # Check if session is now complete
             session = self.get_review_session(session_id)
-            if session and session.is_complete:
+            if session and session.totals_source == 'typed' and session.is_complete:
                 self.execute("""
                     UPDATE review_sessions
                     SET session_status = 'completed', completed_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 """, (session_id,))
 
+        return self.get_review_session(session_id)
+
+    def finish_review_session(self, session_id: int) -> 'ReviewSession':
+        """*Finish session* (#831 Wave 2): mark a new (``logged``) session
+        completed, the only way one completes.
+
+        Refused with a sentence while any entry in it is still a draft, the
+        rule #714 gave the older form's Complete Review: a draft is a mistake
+        still to finish (#12). An older (``typed``) session is refused too,
+        because it completes itself once its typed count of mistakes is
+        logged. Finishing an already finished session changes nothing.
+        """
+        from ..exceptions import ReviewSessionError
+        session = self.get_review_session(session_id)
+        if not session or session.user_id != self.user_id:
+            raise ReviewSessionError(f"Session {session_id} not found")
+        if session.totals_source != 'logged':
+            raise ReviewSessionError(
+                "This session completes itself once every mistake it records is "
+                "logged; Finish session is for sessions that log every question")
+        # Nothing logged is nothing to finish (#831 Wave 2, owner): a
+        # finished empty session would count as a sitting of 0 questions.
+        logged = self.fetchone(
+            "SELECT COUNT(*) AS n FROM question_entries WHERE review_session_id = ?",
+            (session_id,))
+        if not logged or int(logged['n']) == 0:
+            raise ReviewSessionError(
+                "Nothing is logged in this session yet; log a question before "
+                "finishing it")
+        row = self.fetchone(
+            "SELECT COUNT(*) AS n FROM question_entries "
+            "WHERE review_session_id = ? AND is_draft = 1", (session_id,))
+        drafts = int(row['n']) if row else 0
+        if drafts:
+            raise ReviewSessionError(
+                f"{drafts} entr{'y is' if drafts == 1 else 'ies are'} still a "
+                f"draft; finish {'it' if drafts == 1 else 'them'} before finishing "
+                f"the session")
+        if session.session_status != 'completed':
+            with self.transaction():
+                self.execute(
+                    "UPDATE review_sessions SET session_status = 'completed', "
+                    "completed_at = CURRENT_TIMESTAMP WHERE id = ?", (session_id,))
         return self.get_review_session(session_id)
 
     def pause_session_timer(self, session_id: int) -> Optional['ReviewSession']:
@@ -309,7 +634,7 @@ class SessionsMixin:
                     (session_id,)
                 )
             ]
-            released = self.release_notes_from_entries(entry_ids)
+            self.release_notes_from_entries(entry_ids)
 
             # Delete all entries (cascades to mappings, tags, media)
             self.execute(
@@ -328,14 +653,5 @@ class SessionsMixin:
                     f"Deleted review session {session_id}",
                     category=ErrorCategory.DATABASE
                 )
-
-        # Graph dual-write (after SQLite commit) for the notes the rule removed.
-        def _graph_write():
-            for note_id in released['deleted_note_ids']:
-                self._graph_execute(
-                    "MATCH (n:Note {sqlite_id: $nid}) DETACH DELETE n",
-                    {"nid": note_id}
-                )
-        self._dual_write_graph("delete_review_session", _graph_write)
 
         return True

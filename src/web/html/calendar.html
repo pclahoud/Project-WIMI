@@ -6,16 +6,24 @@
     <title>Calendar - WIMI</title>
     <link rel="stylesheet" href="../css/styles.css">
     <link rel="stylesheet" href="../css/calendar.css">
+    <link rel="stylesheet" href="../css/bank_format_offer.css">
     <link rel="stylesheet" href="../css/tour.css">
+    <!-- The assistant's proposal cards, drawn in the day panel (#984 decision 10). -->
+    <link rel="stylesheet" href="../css/assistant_proposals.css">
+    <link rel="stylesheet" href="../css/assistant_mark.css">
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <!-- Every day on this page is a local calendar day (#286). -->
     <script src="../js/local_date.js"></script>
     <!-- The page gate's voice (#127). Before calendar.js, which calls
          PageGate.release() from markCalendarReady(). -->
     <script src="../js/page_gate.js"></script>
+    <!-- Before proposal_cards.js, which renders an assistant's own words
+         (its reason for a proposal) only through it (#589). -->
+    <script src="../js/rich_html.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
 </head>
@@ -92,7 +100,7 @@
             <section class="card cal-legend" data-tour-anchor="cal-legend">
                 <h2>Exams</h2>
                 <ul class="cal-legend-list" id="cal-legend-list"></ul>
-                <p class="cal-legend-empty hidden" id="cal-legend-empty">No exams yet. Sessions you plan without an exam appear in grey.</p>
+                <p class="cal-legend-empty hidden" id="cal-legend-empty">No exams yet. Sessions you plan without an exam appear in gray.</p>
             </section>
 
             <section class="card cal-error hidden" id="cal-error" role="alert">
@@ -128,6 +136,7 @@
                             <input type="time" id="cal-plan-time">
                         </label>
                     </div>
+                    <p class="cal-form-hint hidden" id="cal-plan-date-hint">An occurrence of a weekly series stays on its own day. To study on another day, skip this one and plan a new session there.</p>
                     <div class="form-group cal-form-row">
                         <label for="cal-plan-duration">Duration
                             <select id="cal-plan-duration">
@@ -209,13 +218,51 @@
                 </div>
             </div>
         </div>
+
+        <!-- Removing a whole weekly series asks each time (#1003, owner
+             2026-11-17): end it here (the default; started occurrences stay)
+             or delete it entirely. With nothing started both would remove
+             it, so the choices are hidden and one Remove is offered.
+             calendar.js writes the sentences, which name the dates. -->
+        <div class="cal-modal-backdrop" id="cal-series-modal" hidden>
+            <div class="cal-modal" data-modal-surface role="dialog" aria-modal="true" aria-labelledby="cal-series-title">
+                <h2 class="modal-title" id="cal-series-title">Remove this weekly series?</h2>
+                <p id="cal-series-text"></p>
+                <fieldset class="cal-series-choices hidden" id="cal-series-choices">
+                    <legend>What should happen to the series?</legend>
+                    <label class="cal-series-choice" for="cal-series-end">
+                        <input type="radio" name="cal-series-choice" value="end" id="cal-series-end" aria-describedby="cal-series-end-text">
+                        <span class="cal-series-choice-body">
+                            <span class="cal-series-choice-name">End the series here</span>
+                            <span class="cal-series-choice-text" id="cal-series-end-text"></span>
+                        </span>
+                    </label>
+                    <label class="cal-series-choice" for="cal-series-delete">
+                        <input type="radio" name="cal-series-choice" value="delete" id="cal-series-delete" aria-describedby="cal-series-delete-text">
+                        <span class="cal-series-choice-body">
+                            <span class="cal-series-choice-name">Delete it entirely</span>
+                            <span class="cal-series-choice-text" id="cal-series-delete-text"></span>
+                        </span>
+                    </label>
+                </fieldset>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-secondary" id="cal-series-cancel">Cancel</button>
+                    <button type="button" class="btn btn-warning" id="cal-series-confirm">Remove</button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <script src="../js/modal_dialog.js"></script>
+    <!-- #831 Wave 4: offer a bank's format from another exam. -->
+    <script src="../js/bank_format_offer.js"></script>
     <!-- The first-run tour (#430): its generated steps, then the runner;
          calendar.js starts it once the gate releases (chapter 34's blocks). -->
     <script src="../js/tour_steps.js"></script>
     <script src="../js/tour.js"></script>
+    <script src="../js/proposal_cards.js"></script>
+    <script src="../js/calendar_proposals.js"></script>
+    <script src="../js/assistant_mark.js"></script>
     <script src="../js/calendar.js"></script>
 </body>
 </html>

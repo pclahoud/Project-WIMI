@@ -89,6 +89,7 @@ def test_warnings_are_shown_before_the_link_and_escape_records_nothing(
     assert _link(wimi_page)["linked"] is False, "the link was recorded before the student chose"
 
     # The boundary itself (#319). aria-modal does nothing on QtWebEngine 6.9.2
+    # (Chromium 130; re-measured on 140 in #993: still not honoured)
     # (measured four ways in modal_dialog.js's header), so a correct role and
     # focus inside the dialog both pass with the whole page still exposed.
     # What makes it modal here is modal_dialog.js writing aria-hidden along

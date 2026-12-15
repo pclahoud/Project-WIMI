@@ -804,6 +804,37 @@ class TestPriming:
         runtime = self._run(bridge, monkeypatch, dict(CONTEXT, subject_ids=[neph.id]))
         assert runtime.prompts == ['']
 
+    def test_the_fallback_tier_names_tagged_subjects_not_untagged_systems(
+            self, bridge, monkeypatch):
+        """The exam-wide fallback reads ``include_children=False`` (#973).
+
+        Since #973 ``get_subject_analytics`` ranks each subject's whole
+        branch by default, so an untagged system would take a slot in the
+        fallback tier ahead of the topics beneath it. That tier is for the
+        names the student actually tags, which are the specific terms a
+        transcription needs help with.
+        """
+        db = bridge.user_db
+        exam_name = 'STT 973'
+        exam = db.create_exam_context(exam_name=exam_name, exam_description='')
+        system = db.create_subject_node(exam_name, 'Nephrology', 'System')
+        topic = db.create_subject_node(
+            exam_name, 'Glomerulosclerosis', 'Topic', parent_id=system.id)
+        session = db.create_review_session(
+            exam_context_id=exam.id, total_questions=2, total_incorrect=2,
+            session_name='s')
+        for _ in range(2):
+            db.create_question_entry(
+                review_session_id=session.id, user_answer='a',
+                correct_answer='b', primary_subject_ids=[topic.id])
+
+        runtime = self._run(
+            bridge, monkeypatch, dict(CONTEXT, exam_context_id=exam.id))
+        prompt = runtime.prompts[0]
+        assert 'Glomerulosclerosis' in prompt, prompt
+        assert 'Nephrology' not in prompt, (
+            f'an untagged system took a fallback slot: {prompt!r}')
+
     def test_nothing_tagged_and_no_exam_context_is_unprimed(self, bridge, monkeypatch):
         runtime = self._run(bridge, monkeypatch, CONTEXT)
         assert runtime.prompts == ['']

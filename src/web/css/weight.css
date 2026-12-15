@@ -175,46 +175,6 @@
 }
 
 /* =========================================================================
-   Algorithm Info
-   ========================================================================= */
-
-.weight-algorithm-info {
-    /* Two-row layout: icon + label + algorithm name on row 1, description
-       on row 2 (full width, smaller, muted). Previously the description
-       used ``margin-left: auto`` to right-align on a single flex row,
-       which read as a yawning gap in the narrow inspector column and
-       overflowed for any non-trivial description. flex-wrap + flex-basis
-       100% on the description forces it onto its own row regardless of
-       column width. */
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: var(--space-sm);
-    row-gap: 0.25rem;
-    padding: var(--space-sm) var(--space-md);
-    background: var(--color-primary-bg);
-    border-radius: var(--radius-md);
-    font-size: var(--font-size-sm);
-}
-
-.weight-algorithm-info .icon {
-    font-size: 1rem;
-}
-
-.weight-algorithm-name {
-    font-weight: var(--font-weight-medium);
-    color: var(--color-primary-text);
-}
-
-.weight-algorithm-desc {
-    flex-basis: 100%;
-    color: var(--text-secondary);
-    font-size: var(--font-size-xs);
-    line-height: 1.4;
-    margin-left: 0;
-}
-
-/* =========================================================================
    Siblings Preview
    ========================================================================= */
 

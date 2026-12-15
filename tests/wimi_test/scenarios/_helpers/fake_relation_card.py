@@ -2,12 +2,11 @@
 
 Why the model is faked
 ----------------------
-The cards only exist after a pass of the relations runtime -- 1.2 GB of torch
-and 845 MB of weights -- and the test venv deliberately carries neither, so on
-an ordinary machine ``getRelationExtractionStatus`` says the feature cannot
-run and the module renders **nothing** (#5179; the silence scenario guards
-that). ``test_relation_proposals_press_and_confirm.py`` is the scenario that
-needs the real model, and it skips without one.
+The cards only exist after a pass that asks the student's assistant
+(#1007), and an ordinary test profile has none set up, so
+``getRelationExtractionStatus`` says the feature cannot run and the module
+renders **nothing** (#5179; the silence scenario guards that). ``test_relations_through_the_assistant.py`` is the scenario that runs
+the real producer (#1007 Wave 2), against a fake OpenAI-compatible server.
 
 What #399 and #400 are about is how a card *renders*, which does not depend
 on where the proposal came from. So this replaces the three bridge calls the

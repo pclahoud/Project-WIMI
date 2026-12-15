@@ -9,6 +9,7 @@
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
     <script src="../js/api/_bridge.js"></script>
     <script src="../js/api/_loader.js"></script>
+    <script src="../js/ai_screen.js"></script>
     <script src="../js/themes.js"></script>
     <script src="../js/event_bus.js"></script>
     <script src="../js/plugin_loader.js"></script>
@@ -64,7 +65,7 @@
 
 ## In short
 
-Some exams classify the same question several independent ways at once: which organ system it is about, what the doctor is being asked to do, and where the patient is being seen. A dimension in WIMI is one of those axes, each with its own subject tree, and one question gets tagged in as many of them as apply. The axes describe the same pool of questions from different angles rather than dividing it between them, which is why their weights each run to roughly a hundred per cent on their own and why nothing in WIMI ever adds them together.
+Some exams classify the same question several independent ways at once: which organ system it is about, what the doctor is being asked to do, and where the patient is being seen. A dimension in WIMI is one of those axes, each with its own subject tree, and one question gets tagged in as many of them as apply. The axes describe the same pool of questions from different angles rather than dividing it between them, which is why their weights each run to roughly a hundred percent on their own and why nothing in WIMI ever adds them together.
 
 ## When you need them
 
@@ -102,12 +103,20 @@ shows them as a badge beside the dimension's name:
 - **Required** says the exam expects every question to be classified on this axis.
 - **Allow multiple selections** says a question may legitimately be tagged with more than one subject from this axis.
 
-Be aware of what these two do not do today: **nothing on the entry form stops
-you saving an entry that skips a required axis, or that carries two subjects
-from an axis that does not allow it.** Five things are required to save an
-entry, and they are the same five on every exam. So treat Required as a note to
-yourself about what a complete tagging looks like, and expect to be the one who
-notices when an entry is short of it.
+The entry form checks your primary subjects against both, and tells you rather
+than stopping you. Once an entry has at least one primary subject, a notice
+appears under the **Primary Subject(s)** row when it is short of something:
+
+- *No subject yet from Task, a required dimension.* names each required axis none of your primary subjects belong to. Add a primary subject from that axis and the line goes away.
+- *System expects one subject; this entry has 2.* appears when an axis without **Allow multiple selections** carries more than one of your primary subjects.
+
+The notice is a reminder and nothing more: **Save & Next**, **Save as Draft** and
+autosave all work while it is showing, and a draft shows it just as a finished
+entry does. Five things are required to save an entry, and they are the same five
+on every exam; a missing axis is not one of them, so you can save now and come
+back to it. Secondary subjects do not count towards an axis, because they record
+what a question also touches rather than how it is classified. On an exam
+without axes the notice never appears.
 
 ## Subjects belong to one axis
 
@@ -200,12 +209,19 @@ axes on the exam's **Define Dimensions** step.
 
 There is no per-axis picker on the entry form, and you do not need one. You
 search for subjects in one box and the results come from every axis in the exam
-at once, each shown with the path above it in its own tree — which is what tells
-one tree's Cardiovascular from another's. Tag one subject from each axis and the
-entry is classified on all of them.
+at once. Each result names its axis and shows the path above it in its own tree,
+which is what tells one tree's Cardiovascular from another's. Tag one subject
+from each axis and the entry is classified on all of them.
+
+The **Primary Subject(s)** box helps with that. Its results put axes your primary
+subjects do not cover yet first. An axis that already has its one subject goes
+to the bottom of the list, but its subjects are still there if you want a second
+one. An axis that takes several subjects sits between the two. Subjects already
+on the entry are left out of both boxes. **Secondary Subject(s)** lists results
+in the order they match, whatever the axis.
 
 The axes reappear where an entry's subjects are listed. In the entry browser each
-subject chip is labelled with the dimension it came from, so you can read off
+subject chip is labeled with the dimension it came from, so you can read off
 which axes an entry is classified on without opening it.
 
 This is the whole mechanism. An entry reaches an axis because one of the
@@ -219,7 +235,7 @@ page: exam-wizard
 anchor: wizard-step1-type-multi
 text: Several axes describe the same pool of questions from different angles
   rather than dividing it between them, so each axis's weights run to about a
-  hundred per cent on its own. WIMI never adds them together, and there is no
+  hundred percent on its own. WIMI never adds them together, and there is no
   combined figure anywhere in the app.
 -->
 
@@ -232,8 +248,8 @@ a task, and a setting — so each axis accounts for the exam once over, by itsel
 
 Consequences, all of them intended:
 
-- **Each axis's weights run to about a hundred per cent on their own**, give or take whatever the published blueprint actually totals. That is correct. An axis that only summed to a third of the exam would mean two thirds of the questions were not on that axis at all.
-- **Adding the axes together is meaningless**, and WIMI never does it. There is no combined coverage figure anywhere in the app, in the tree editor or in an import preview, and its absence is deliberate rather than unfinished. A number produced by summing three overlapping descriptions of the same thing would be around three hundred per cent and would describe nothing.
+- **Each axis's weights run to about a hundred percent on their own**, give or take whatever the published blueprint actually totals. That is correct. An axis that only summed to a third of the exam would mean two thirds of the questions were not on that axis at all.
+- **Adding the axes together is meaningless**, and WIMI never does it. There is no combined coverage figure anywhere in the app, in the tree editor or in an import preview, and its absence is deliberate rather than unfinished. A number produced by summing three overlapping descriptions of the same thing would be around three hundred percent and would describe nothing.
 - **An entry count per axis cannot be added up either.** One entry tagged on the System axis and the Task axis is one entry, counted once on each. Three axes reporting four entries each may be four entries, not twelve.
 
 What weights mean, how a band of two numbers is handled, and why WIMI reports a
@@ -256,7 +272,7 @@ and that is the truthful answer rather than a failure.
 
 ## Where to go next
 
-- [Your subject tree and its levels](help_subject_hierarchies.html) — each axis's tree is an ordinary tree, with its own level names.
+- [Your subject tree and its levels](help_subject_hierarchies.html) — each axis's tree is an ordinary tree, named from the exam's one list of levels.
 - [Subjects that live in more than one place](help_shared_subjects.html) — sharing inside one axis.
     </script>
     <script src="../js/help_page.js"></script>
