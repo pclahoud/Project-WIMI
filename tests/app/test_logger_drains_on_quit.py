@@ -304,8 +304,23 @@ def test_the_seam_discovery_found_the_seams_we_know_about():
     assert 'src/app/main.py:_run_test_mode' in found, found
 
 
+#: Builds the application for the windows shown before any logger exists
+#: (#1259 Wave 0). ``run_application`` takes that same application over and
+#: installs the hook on it, which the test below holds it to.
+_BEFORE_THE_LOGGER = 'src/app/data_startup.py:_ready'
+
+
+def test_the_early_application_is_taken_over_by_run_application():
+    assert _BEFORE_THE_LOGGER in _SEAM_IDS, 'the exemption is stale'
+    source = (_REPO / 'src/app/main_window.py').read_text(encoding='utf-8')
+    body = source[source.index('def run_application('):]
+    assert 'QApplication.instance() or QApplication(' in body
+
+
 @pytest.mark.parametrize('rel_path,func_name,dump', _SEAMS, ids=_SEAM_IDS)
 def test_every_qapplication_seam_installs_the_hook(rel_path, func_name, dump):
+    if f'{rel_path}:{func_name}' == _BEFORE_THE_LOGGER:
+        return
     assert 'install_shutdown_hook' in dump, (
         f'{rel_path}:{func_name} builds a QApplication and must install '
         f'the logger shutdown hook on it'

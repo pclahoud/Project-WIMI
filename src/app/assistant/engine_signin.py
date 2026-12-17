@@ -146,6 +146,11 @@ _TOKEN_CHARS = re.compile(r"[A-Za-z0-9_-]")
 #: How long a guided sign-in may take before WIMI ends it.
 SIGN_IN_LIMIT_S = 300.0
 
+#: How long a Codex sign-in waits for ``codex login`` to end on its own once
+#: the new ``auth.json`` is there, before WIMI calls it done and ends the
+#: program (#1265: on Windows the end of the program is not always seen).
+CODEX_SETTLE_S = 3.0
+
 #: A wide terminal, so the engine never wraps the link or the token.
 TERMINAL_COLUMNS = 500
 TERMINAL_ROWS = 50
@@ -1274,6 +1279,7 @@ class SignInFlow:
             return
         terminal = self._terminal
         stored = False
+        written_at = None
         try:
             while True:
                 if self._cancel.is_set():
@@ -1296,6 +1302,19 @@ class SignInFlow:
                     self._finish("failed", "WIMI could not read the sign-in's result, so "
                                            "nothing was saved. Try again.")
                     return
+                # #1265: a Codex sign-in's outcome is its new ``auth.json``,
+                # not the program's end. Claude's ends on the token it prints;
+                # Codex's waited for the terminal to report the end and an
+                # exit code of 0, and on Windows (ConPTY through pywinpty)
+                # neither is reliably seen, so the sign-in finished in the
+                # browser while the page waited on, never redrawn.
+                if self.engine == CODEX and self._codex_written():
+                    if written_at is None:
+                        written_at = time.monotonic()
+                    elif (terminal.exit_code() is not None
+                          or time.monotonic() - written_at >= CODEX_SETTLE_S):
+                        self._finish_done()
+                        return
                 if self._parser.token is not None and not stored:
                     token, self._parser.token = self._parser.token, None
                     try:
@@ -1316,8 +1335,10 @@ class SignInFlow:
                     self._finish_done()
                     return
             code = terminal.exit_code()
-            if self.engine == CODEX and code == 0 and (self._succeeded is None
-                                                       or self._succeeded()):
+            # The new file is the outcome whatever the exit code says: on
+            # Windows the code of a program that has ended can read as None.
+            if self.engine == CODEX and (self._codex_written() if self._succeeded is not None
+                                         else code == 0):
                 self._finish_done()
                 return
             self._finish("failed", f"The sign-in did not finish (the program ended"
@@ -1331,6 +1352,14 @@ class SignInFlow:
             self._parser.forget()
             terminal.kill()
 
+    def _codex_written(self) -> bool:
+        if self._succeeded is None:
+            return False
+        try:
+            return bool(self._succeeded())
+        except OSError:
+            return False
+
     def _finish_done(self) -> None:
         if self._after is not None:
             try:
@@ -1339,6 +1368,15 @@ class SignInFlow:
                 logger.info("%s sign-in follow-up failed: %s", self.engine,
                             type(exc).__name__)
         self._finish("done", f"Signed in with {PLAN_NAMES[self.engine]}.")
+
+
+def _file_mark(path: Path) -> Optional[tuple]:
+    """Which file is at ``path`` (never its content), or ``None``."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (info.st_ino, info.st_size, info.st_mtime_ns)
 
 
 def start_sign_in(ctx: SignInContext, engine: str, program: str, scope: str, *,
@@ -1405,6 +1443,15 @@ def start_sign_in(ctx: SignInContext, engine: str, program: str, scope: str, *,
     if device_code:
         argv.append("--device-auth")
     auth = folder / "auth.json"
-    return SignInFlow(CODEX, argv, env, str(folder), succeeded=auth.is_file, after=chosen,
+    before = _file_mark(auth)
+
+    def written() -> bool:
+        # A new ``auth.json``, not one left from before this sign-in
+        # (``codex login`` replaces it), so a sign-in that did not finish is
+        # never read as one that did.
+        mark = _file_mark(auth)
+        return mark is not None and mark != before
+
+    return SignInFlow(CODEX, argv, env, str(folder), succeeded=written, after=chosen,
                       device_code=device_code, limit=limit,
                       terminal_factory=terminal_factory).start()

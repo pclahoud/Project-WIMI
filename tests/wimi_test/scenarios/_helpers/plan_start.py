@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 
+from _helpers.select_keys import choose_by_typing  # noqa: F401  (re-exported)
 from _helpers.w114_form_ready import centre_of, poll, real_click, real_type
 from wimi_test.page import WimiPage
 
@@ -20,21 +21,6 @@ SETUP_READY = ("(() => { try { return SessionState.isPageReady === true"
 FORM_READY = ("(() => { try { return SessionState.isPageReady === true"
               " && !!SessionState.sourceSelect"
               " && !!SessionState.plannedSession; } catch (e) { return false; } })()")
-
-
-def choose_by_typing(page: WimiPage, selector: str, text: str) -> None:
-    options = json.loads(page.eval_js(
-        "JSON.stringify([...document.querySelector(%s).options].map(o => o.textContent))"
-        % json.dumps(selector)))
-    assert text in options, f'{selector} offers no {text!r}: {options!r}'
-    page.wait_for_timeout(1100)          # let any earlier type-ahead lapse
-    page.eval_js("document.querySelector(%s).focus()" % json.dumps(selector))
-    for ch in text:
-        key = dict(key=ch, code='Space' if ch == ' ' else '',
-                   windowsVirtualKeyCode=ord(ch.upper()) if ch.isalnum() else (32 if ch == ' ' else 0))
-        page.tab.Input.dispatchKeyEvent(type='keyDown', text=ch, **key)
-        page.tab.Input.dispatchKeyEvent(type='keyUp', **key)
-    page.wait_for_timeout(150)
 
 
 def choose_bank(page: WimiPage, name: str) -> None:

@@ -44,35 +44,39 @@ macOS build and no Linux build. Both downloads are around 200 MB, because WIMI
 bundles its own browser engine so that nothing depends on what you already
 have installed.
 
-Keep the whole `WIMI` folder together wherever you put it. WIMI reads and
-writes beside itself, so a lone `WIMI.exe` or `WIMI.app` moved out of the
-folder will not find its data.
+Your work is kept apart from the program: in `~/Library/Application Support/WIMI`
+on a Mac and `%LOCALAPPDATA%\WIMI` on Windows. Replacing WIMI does not touch it.
+On Windows, keep the whole `WIMI` folder together, because `WIMI.exe` needs the
+files beside it.
 
 **Windows.** Unzip and run `WIMI.exe`. SmartScreen warns that the build is
 unsigned: choose More info, then Run anyway. Extract somewhere reasonably
 shallow. The bundle's deepest internal path is about 111 characters, and
 Windows' own extractor skips files silently once a path passes 260.
 
-**macOS.** The build is ad-hoc signed and not notarised, so macOS refuses a
-downloaded copy outright and offers only Move to Trash and Done. There is no
-Open button, and right-click then Open raises the same refusal. One Terminal
-step clears it, once per copy rather than once per launch:
+**macOS.** The download is signed with a Developer ID and notarised by Apple.
+Unzip it and open `WIMI.app`. The first time, macOS says it was downloaded from
+the internet and asks whether to open it: choose Open. No Terminal step is
+needed.
+
+Keep WIMI in `/Applications` if you can. In Documents, Desktop or Downloads,
+macOS asks for access to that folder on first launch and no window appears
+until you answer, so the app looks hung when it is waiting.
+
+A copy you build yourself without a Developer ID (see below) is ad-hoc signed
+instead. macOS refuses such a copy once it has been downloaded, AirDropped or
+shared, and offers only Move to Trash and Done. One Terminal step clears it,
+once per copy:
 
 ```bash
 xattr -dr com.apple.quarantine WIMI.app
 open WIMI.app
 ```
 
-`First-Launch.command`, in the same folder, runs those two commands. Open
-Terminal, type `bash` and a space, drag that file into the window, and press
-Return. Double-clicking it is refused for the same reason the app is. No admin
-rights are needed.
-
-Keep WIMI in `/Applications` if you can. In Documents, Desktop or Downloads,
-macOS asks for access to that folder on first launch and no window appears
-until you answer, so the app looks hung when it is waiting. Expect the prompt
-again after an update: every build gets a fresh code identity, which macOS
-does not recognise as the one you already allowed.
+An ad-hoc build also writes `First-Launch.command` beside the app, which runs
+those two commands: type `bash` and a space in Terminal, drag the file in, and
+press Return. Each ad-hoc build gets a fresh code identity, so macOS asks for
+folder access again after you replace it.
 
 ## Running from source
 

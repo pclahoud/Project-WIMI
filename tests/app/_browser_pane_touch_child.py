@@ -359,9 +359,13 @@ def main(mutant: str) -> None:
     js("document.getElementById('q').value = ''")
     arm()
     long_text = 'x' * 600
+    # Look the point up before the typing starts (#1292): window_point is a
+    # round trip to the page, and on macOS the typing had finished by the
+    # time it answered, so the touch landed after the action it should end.
+    blank = window_point('#blank')
     typing = act('type', {'text': long_text, 'highlight': False}, wait=False)
     pump(app, lambda: False, 0.15)
-    student_click(window_point('#blank'))
+    student_click(blank)
     pump(app, lambda: typing, 5)
     value = js("document.getElementById('q').value")
     phase('touch_ends_action', typing=typing, typed_len=len(value or ''),

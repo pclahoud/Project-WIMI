@@ -9,6 +9,7 @@ All slots work with ``self.user_db is None`` — the profile picker runs
 before any user database is attached.
 """
 import json
+from datetime import datetime, timezone
 
 from PyQt6.QtCore import pyqtSlot
 
@@ -19,6 +20,19 @@ from database.exceptions import (
     UserAlreadyExistsError, UserNotFoundError, InvalidUsernameError,
     PrimaryAdminError, DeletionError,
 )
+
+
+def _utc_instant(value):
+    """A ``users`` timestamp, said to be UTC (#1265).
+
+    ``created_at`` and ``last_active_at`` are SQLite's ``CURRENT_TIMESTAMP``,
+    which is UTC, and they reach Python with no zone. Sent like that, the page
+    reads ``2026-12-15T00:30:00`` as local time, so the profile card said *Last
+    active Dec 15* at 7:30 PM on Dec 14 in US Eastern (the #286 class). With
+    the zone stated, the page's own local calendar day is shown."""
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
 
 
 class ProfileBridgeMixin:
@@ -35,8 +49,8 @@ class ProfileBridgeMixin:
             'email': user.email,
             'account_status': user.account_status,
             'is_primary_admin': user.is_primary_admin,
-            'created_at': user.created_at,
-            'last_active_at': user.last_active_at,
+            'created_at': _utc_instant(user.created_at),
+            'last_active_at': _utc_instant(user.last_active_at),
         }
 
     def _current_user_id(self):

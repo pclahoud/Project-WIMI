@@ -21,36 +21,10 @@ from pathlib import Path
 from typing import Optional
 
 
-def get_application_paths():
-    """
-    Determine correct paths for both development and frozen (compiled) modes.
-
-    Returns:
-        tuple: (project_root, src_dir, is_frozen)
-    """
-    is_frozen = getattr(sys, 'frozen', False)
-
-    if is_frozen:
-        # Running as compiled executable (PyInstaller)
-        exe_path = Path(sys.executable)
-        if sys.platform == 'darwin' and '.app/Contents/MacOS' in str(exe_path):
-            # macOS .app bundle: WIMI.app/Contents/MacOS/WIMI
-            # Go up 3 levels to the folder containing WIMI.app
-            project_root = exe_path.parents[3]
-        else:
-            # Windows: dist/WIMI/WIMI.exe → parent is dist/WIMI/
-            project_root = exe_path.parent
-        src_dir = project_root  # In frozen mode, modules are at root level
-    else:
-        # Running in development mode
-        src_dir = Path(__file__).parent.parent
-        project_root = src_dir.parent
-
-    return project_root, src_dir, is_frozen
-
-
-# Get paths and set up imports
-project_root, src_dir, IS_FROZEN = get_application_paths()
+# The code's own folder, for imports in a checkout. Where the DATA lives is
+# app.data_folder's rule and nobody else's (#1259 Wave 0).
+IS_FROZEN = bool(getattr(sys, 'frozen', False))
+src_dir = Path(__file__).resolve().parent.parent
 
 # Add src directory to Python path BEFORE any imports (only needed in dev mode)
 if not IS_FROZEN and str(src_dir) not in sys.path:
@@ -72,7 +46,6 @@ def _run_mcp_server(args: Optional[argparse.Namespace] = None):
     app_data_dir = resolve_app_data_dir(
         getattr(args, 'app_data_dir', None),
         test_mode=bool(getattr(args, 'test_mode', False)),
-        root=project_root,
     )
     if getattr(args, 'test_mode', False):
         # #984 Wave 1: the test-only proposal operations exist in a test-mode
@@ -250,11 +223,11 @@ def main(args: Optional[argparse.Namespace] = None):
     # run before ``app.bridge`` is imported transitively — see the next
     # comment block.
     # ------------------------------------------------------------------
-    from app.data_folder import resolve_app_data_dir
+    from app.data_folder import resolve_app_data_dir, user_data_root
     app_data_dir = resolve_app_data_dir(
-        app_data_override, test_mode=test_mode_active, root=project_root)
-
-    app_data_dir.mkdir(parents=True, exist_ok=True)
+        app_data_override, test_mode=test_mode_active)
+    if test_mode_active:
+        app_data_dir.mkdir(parents=True, exist_ok=True)
 
     # Activate test_mode state BEFORE importing ``app.main_window`` (which
     # transitively imports ``app.bridge`` and every ``bridge_domains/*``
@@ -278,6 +251,17 @@ def main(args: Optional[argparse.Namespace] = None):
     from app.plugin_manager import PluginManager
     from app import test_mode
 
+    # A real launch: move data left beside an older build, ask a first-time
+    # student about it, and keep a second WIMI off the folder (#1259). After
+    # the GUI imports, because it may need a window, and before anything
+    # opens the data.
+    if not test_mode_active:
+        from app.data_startup import prepare
+        prepared = prepare(app_data_override)
+        if prepared is None:
+            return 0
+        app_data_dir = prepared.app_data_dir
+
     print("=" * 50)
     print("WIMI - Why I Missed It")
     print("   Metacognitive Exam Preparation Tool")
@@ -293,8 +277,8 @@ def main(args: Optional[argparse.Namespace] = None):
     print(f"App data directory: {app_data_dir}")
 
     # Initialize error logger
-    logs_dir = project_root / 'logs'
-    logs_dir.mkdir(exist_ok=True)
+    logs_dir = user_data_root() / 'logs'
+    logs_dir.mkdir(parents=True, exist_ok=True)
 
     # Use 'production' mode when frozen, 'development' otherwise
     logger_mode = 'production' if IS_FROZEN else 'development'

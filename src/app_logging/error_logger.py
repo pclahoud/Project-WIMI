@@ -170,8 +170,10 @@ class ErrorLogger(QObject):
         
         # Setup logging directory
         if log_dir is None:
-            # Use project's logs directory
-            log_dir = Path(__file__).parent.parent.parent / 'logs'
+            # Beside app_data, never inside the program: a signed macOS
+            # bundle must not be written to (#1259).
+            from app.data_folder import user_data_root
+            log_dir = user_data_root() / 'logs'
         self.log_dir = Path(log_dir)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         

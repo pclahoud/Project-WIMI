@@ -9,7 +9,11 @@ PyQt6-based desktop application for exam preparation through metacognitive mista
 # Distinct from database.__version__, which tracks the database
 # package/schema phase.
 #
-# 0.5.0-beta, owner's decision 2026-12-15, for the release carrying the
+# 0.5.1-beta, owner's go 2026-12-17, the fixes release (milestone
+# "0.5.1-beta — fixes"): the per-user data folder (#1259 Wave 0, #1291, with
+# #1298's refusal while an older WIMI holds the old one), the signed and
+# notarized macOS build (#274, #1280), and the redraw and sign-in fixes.
+# Before that 0.5.0-beta, owner's decision 2026-12-15, for the release carrying the
 # assistant on the student's own Claude or ChatGPT plan (#1193) and the
 # assistant managing Anki cards (#1203), plus migrations m039-m062.
 # Before that 0.4.2-beta, owner's decision 2026-11-09, for copying out of the browser
@@ -43,7 +47,7 @@ PyQt6-based desktop application for exam preparation through metacognitive mista
 # Compatibility is decided by `format_version` against
 # ARCHIVE_FORMAT_VERSION, and by MAX(version) FROM schema_migrations -- not
 # by this string. See profile_archive._app_version and _local_max_version.
-APP_VERSION = '0.5.0-beta'
+APP_VERSION = '0.5.1-beta'
 
 # Use lazy imports to avoid circular import issues
 # Components are imported when accessed

@@ -138,11 +138,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM Create app_data directory in dist
+REM No app_data or logs folder here: a build keeps both in
+REM %%LOCALAPPDATA%%\WIMI (#1259 Wave 0, src/app/data_folder.py).
 echo.
 echo [5/6] Setting up distribution...
-mkdir "dist\%DIST_NAME%\app_data" 2>nul
-mkdir "dist\%DIST_NAME%\logs" 2>nul
 
 REM Licence texts and the corresponding-source notice (#272). GPL-3.0 s4
 REM requires the licence to be conveyed WITH the program and s6 requires the

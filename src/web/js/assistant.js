@@ -253,7 +253,7 @@
         case 'applied':
             return ev.asked_first
                 ? 'You accepted a removal' + which + '. You can undo it on the Assistant changes page.'
-                : 'Made a change' + which + '. It is marked as entered by WIMI, and you can undo it.';
+                : 'Made a change' + which + '. It is marked as entered by the AI assistant, and you can undo it.';
         case 'rejected':
             return 'You said no to a removal' + which + ', so nothing was removed.';
         case 'stale':
@@ -416,6 +416,10 @@
             break;
         case 'loop_run_progress':
             drawRunProgress(ev.run);
+            break;
+        case 'switches_changed':
+            // #1258: an Anki switch changed in Settings, Assistant.
+            refreshState();
             break;
         case 'conversations_changed':
             refreshHistory();
@@ -1025,6 +1029,7 @@
         $('assistant-problem-settings-row').hidden = data.ready || !data.problem_opens_settings;
         $('assistant-writes-off').hidden = !data.ready || !!data.write_enabled;
         $('assistant-write-toggle').checked = !!data.write_enabled;
+        drawWritesOffText(!!data.anki_changes_on);
         // The bridge words the line (#1223): a plan left on the engine's
         // default names the default rather than leaving the line blank.
         $('assistant-model').textContent = data.model_line || '';
@@ -1048,6 +1053,18 @@
 
     // -- the notice's switch (#1077 change 1) ------------------------------
 
+    // #1258 (owner, comment 17055, "Name the exception"): "Let assistants
+    // make changes" does not gate Anki (#1203 Q8), so while an assistant can
+    // change Anki the notice says so rather than claiming nothing changes.
+    const WRITES_OFF_TEXT = 'Changing things is off, so WIMI can look things up but not change them.';
+    const WRITES_OFF_ANKI_TEXT = WRITES_OFF_TEXT
+        + ' Anki is separate: assistants can still change your Anki cards.';
+
+    function drawWritesOffText(ankiChangesOn) {
+        $('assistant-writes-off-text').textContent =
+            ankiChangesOn ? WRITES_OFF_ANKI_TEXT : WRITES_OFF_TEXT;
+    }
+
     async function onWriteToggle(event) {
         const box = event.target;
         const wanted = box.checked;
@@ -1059,6 +1076,7 @@
         }
         const on = !!(reply.data || {}).write_enabled;
         $('assistant-writes-off').hidden = on;
+        drawWritesOffText(!!(reply.data || {}).anki_changes_on);
         if (on) {
             setStatus('Changing things is on. WIMI marks each change it makes, and you can undo it; a removal asks you first.');
             $('assistant-message').focus();

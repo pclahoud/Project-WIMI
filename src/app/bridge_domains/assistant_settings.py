@@ -82,6 +82,7 @@ class AssistantSettingsBridgeMixin:
         from app.assistant.providers import (
             DEFAULT_HOSTED_BASE_URL, DEFAULT_LOCAL_BASE_URL, PROVIDER_KINDS,
         )
+        from app.bridge_domains.assistant_panel import anki_changes_on
         db = self.user_db
         settings = db.get_all_settings()
         store = self._assistant_keystore()
@@ -113,6 +114,9 @@ class AssistantSettingsBridgeMixin:
             # #1203 Wave 2: the assistant's two Anki switches (m062).
             'anki_read_enabled': db.is_assistant_anki_read_enabled(),
             'anki_change_enabled': db.is_assistant_anki_change_enabled(),
+            # #1258: both on, so an assistant can change Anki whatever
+            # "Let assistants make changes" says; the notice names it.
+            'anki_changes_on': anki_changes_on(db),
             # #1095: steps WIMI may take in one turn, travels with the profile.
             'step_limit': db.get_assistant_step_limit(),
             'step_limit_default': db.ASSISTANT_STEP_LIMIT_DEFAULT,
@@ -233,6 +237,7 @@ class AssistantSettingsBridgeMixin:
             return serialize_response(False, error="No profile is open.")
         self.user_db.update_device_settings(
             assistant_anki_read_enabled=1 if enabled else 0)
+        self._tell_panel_switches_changed()
         return serialize_response(True, data=self.assistant_settings_payload())
 
     @pyqtSlot(bool, result=str)
@@ -251,6 +256,7 @@ class AssistantSettingsBridgeMixin:
                              "WIMI reads a card before it changes it.")
         self.user_db.update_device_settings(
             assistant_anki_change_enabled=1 if enabled else 0)
+        self._tell_panel_switches_changed()
         return serialize_response(True, data=self.assistant_settings_payload())
 
     # -- folders an assistant may read images from (#1153 Wave 4) -----------
@@ -589,6 +595,20 @@ class AssistantSettingsBridgeMixin:
             return serialize_response(False, error=PANEL_NOT_AVAILABLE)
         window.resize(int(width), int(height))
         return serialize_response(True, data=controller.get_status())
+
+    def _tell_panel_switches_changed(self) -> None:
+        """The panel's "Changing things is off" notice names Anki while an
+        assistant can change it (#1258), so an Anki switch changed here
+        reaches the panel at once, not on its next focus."""
+        controller = self._assistant_panel_controller
+        bridge = getattr(controller, 'bridge', None)
+        tell = getattr(bridge, 'switches_changed', None)
+        if tell is None:
+            return
+        try:
+            tell()
+        except Exception as exc:  # noqa: BLE001 - the switch is saved either way
+            self._log_error_safe('assistant panel switches', exc)
 
     def _log_error_safe(self, where: str, exc: BaseException) -> None:
         logger = getattr(self, 'error_logger', None)

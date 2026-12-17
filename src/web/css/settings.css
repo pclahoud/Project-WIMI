@@ -1767,3 +1767,9 @@ input.qbank-row-url:focus {
     align-items: center;
     margin: 0 0 var(--space-xs);
 }
+
+/* A folder path (#1259): long, unbroken, and worth copying. */
+.data-folder-text {
+    overflow-wrap: anywhere;
+    user-select: text;
+}

@@ -14,10 +14,11 @@ filter assertion moved with that decision; the second test drives it.
 
 The active exam beside it is the control. A ``<select>`` has no
 hit-testable option list under CDP, so the filter is operated as a keyboard
-user does: focus it and press ArrowDown, real key events through
-``Input.dispatchKeyEvent``, which change a closed select and fire
-``change`` in Chromium on Linux and Windows. The Plan button gets a real
-hit-tested click.
+user does: focus it and type the option's label, real key events through
+``Input.dispatchKeyEvent``. Type-ahead changes a closed select and fires
+``change`` on every platform; ArrowDown does that on Linux and Windows only,
+and on macOS opens the popup instead, which is why this test failed there
+(#995, #1263). The Plan button gets a real hit-tested click.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
 from _helpers.calendar_grid import monday_of, open_calendar
+from _helpers.select_keys import choose_by_typing, selected_label
 
 
 @pytest.mark.slow
@@ -67,14 +69,6 @@ def test_suspended_exam_items_are_labelled_and_coloured(
     assert "Active Exam" in legend and "Paused Exam (suspended)" in legend, legend
 
 
-def _press(page: WimiPage, key: str, code: str, keycode: int) -> None:
-    page.tab.Input.dispatchKeyEvent(type="rawKeyDown", key=key, code=code,
-                                    windowsVirtualKeyCode=keycode, nativeVirtualKeyCode=keycode)
-    page.tab.Input.dispatchKeyEvent(type="keyUp", key=key, code=code,
-                                    windowsVirtualKeyCode=keycode, nativeVirtualKeyCode=keycode)
-    page.wait_for_timeout(80)
-
-
 def _chip_texts(page: WimiPage) -> list:
     return page.eval_js(
         "[...document.querySelectorAll('#cal-grid .cal-event')].map(c => c.textContent)")
@@ -97,17 +91,10 @@ def test_a_suspended_exam_is_filtered_to_but_not_planned_for(
     assert any("Paused plan" in t for t in texts) and any("Active plan" in t for t in texts), texts
 
     # Choose "Paused Exam (suspended)" in the filter from the keyboard.
-    wimi_page.eval_js("document.getElementById('cal-exam-filter').focus()")
     target = "Paused Exam (suspended)"
-    for _ in range(5):
-        label = wimi_page.eval_js(
-            "(() => { const s = document.getElementById('cal-exam-filter');"
-            " return s.options[s.selectedIndex].textContent; })()")
-        if label == target:
-            break
-        _press(wimi_page, "ArrowDown", "ArrowDown", 40)
-    else:
-        raise AssertionError(f"the Exam filter never reached {target!r}")
+    choose_by_typing(wimi_page, "#cal-exam-filter", target)
+    label = selected_label(wimi_page, "#cal-exam-filter")
+    assert label == target, f"the Exam filter reached {label!r}, not {target!r}"
     for _ in range(100):
         state = wimi_page.eval_js(
             "({ filter: window.CalendarState.examFilter, loading: window.CalendarState.isLoading })")

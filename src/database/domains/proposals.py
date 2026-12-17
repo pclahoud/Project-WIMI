@@ -1161,6 +1161,22 @@ class ProposalsMixin:
                                           'field': r['field']})
         return out
 
+    def assistant_marks_by_proposal(self) -> Dict[int, List[Dict[str, Any]]]:
+        """Every mark there is, by proposal (``{target_kind, target_id,
+        field}``). Read BEFORE an undo from the Assistant changes page or
+        its dialog (#1275): which changes an undo takes with it (its
+        dependents, from any batch) is known only afterwards, when their
+        marks are already deleted. Marks exist only on applied changes, so
+        this is what any undo could take."""
+        out: Dict[int, List[Dict[str, Any]]] = {}
+        for r in self.fetchall(
+                "SELECT proposal_id, target_kind, target_id, field FROM assistant_marks"
+                " ORDER BY id"):
+            out.setdefault(r['proposal_id'], []).append(
+                {'target_kind': r['target_kind'], 'target_id': r['target_id'],
+                 'field': r['field']})
+        return out
+
     # ------------------------------------------------------------------
     # Direct application and marks (#1117 Wave 1)
     # ------------------------------------------------------------------

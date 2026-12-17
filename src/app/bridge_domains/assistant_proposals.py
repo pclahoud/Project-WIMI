@@ -99,6 +99,40 @@ class AssistantProposalsBridgeMixin:
         out['anki'] = anki
         return out
 
+    def _announce_undone(self, db, out, marks) -> None:
+        """Tell the open pages what an undo took back (#1275), through the
+        same event the panel's turn undo sends (``announce_undone``, #1193
+        Wave 10): an undo from this page or from the dialog over another
+        page must redraw that page as an applied change does. ``marks`` was
+        read before the undo deleted them. Never raises."""
+        undone = list((out or {}).get('undone') or [])
+        if not undone:
+            return
+        try:
+            from app.assistant_notifier import announce_undone
+            announce_undone(self, db, undone, marks or {})
+        except Exception as exc:  # noqa: BLE001 - telling never fails the undo
+            self._log_error(f'assistant undo: pages not told: {exc}')
+
+    def _announce_accepted(self, db, out) -> None:
+        """Tell the open pages what an Accept applied (#1290), through the
+        event a change made at once sends (``announce_accepted``, #1117
+        Wave 2): an Accept on the Assistant changes page or in its dialog
+        over another page must redraw that page, as #1275 made an Undo
+        there do. What waits for that Accept is a change nobody else will
+        announce (a stdio leftover, a removal whose tool stopped waiting).
+        A tool still waiting on its removal announces it too; the pages
+        redraw once for the two (``AssistantRedraw`` coalesces a burst).
+        Never raises."""
+        applied = list((out or {}).get('applied') or [])
+        if not applied:
+            return
+        try:
+            from app.assistant_notifier import announce_accepted
+            announce_accepted(self, db, applied)
+        except Exception as exc:  # noqa: BLE001 - telling never fails the accept
+            self._log_error(f'assistant accept: pages not told: {exc}')
+
     def _release_assistant_media(self, db, proposal_ids) -> None:
         """Remove the image files the given proposals no longer need
         (#1153), after their transaction has committed. Never raises."""
@@ -214,6 +248,8 @@ class AssistantProposalsBridgeMixin:
                 raise ProposalError(anki['refused'][0]['error'],
                                     [r['id'] for r in anki['refused']])
             out['anki'] = anki
+            # #1290: the page under the dialog redraws, as after a change.
+            self._announce_accepted(db, out)
             return out
         try:
             return self._decided(accept)
@@ -249,6 +285,7 @@ class AssistantProposalsBridgeMixin:
                 out = db.accept_rest_of_batch(batch_id)
                 out['anki'] = self._start_anki('start_assistant_anki_applies',
                                                out.get('remote') or [], db=db)
+                self._announce_accepted(db, out)  # #1290
                 return out
             return self._decided(accept)
         finally:
@@ -265,8 +302,10 @@ class AssistantProposalsBridgeMixin:
     @instrumented_slot
     def undoAssistantBatch(self, batch_id: int) -> str:
         def undo(db):
+            marks = db.assistant_marks_by_proposal()
             out = db.undo_assistant_batch(batch_id)
             self._release_assistant_media(db, out.get('undone', []))
+            self._announce_undone(db, out, marks)
             # #1203 Design 3: the batch's Anki changes, newest first, as jobs.
             anki = self._start_anki('start_assistant_anki_undos',
                                     out.get('remote') or [], db=db)
@@ -312,10 +351,13 @@ class AssistantProposalsBridgeMixin:
     def undoAssistantProposal(self, proposal_id: int) -> str:
         """Undo one change and what depends on it, all or nothing."""
         def undo(db):
+            marks = db.assistant_marks_by_proposal()
             out = self._undo_one_change(db, proposal_id)
             # #1153: what the undo took back may include an image add,
             # directly or as a dependent of an entry it built on.
             self._release_assistant_media(db, out.get('undone', []))
+            # #1275: the page under the dialog redraws, as after a change.
+            self._announce_undone(db, out, marks)
             return out
         return self._proposal_call(undo)
 

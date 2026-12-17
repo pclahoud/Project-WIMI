@@ -2,7 +2,9 @@
 clears the assistant's mark on it, ON THE DIMENSIONED PATH.
 
 The field lists the exam's levels, plus the subject's own when the list
-does not have it, labelled so. Changing it with the keyboard saves through
+does not have it, labelled so. Changing it with the keyboard (typing the
+level's name on the focused select; ArrowDown opens the popup on macOS,
+#995, #1263) saves through
 ``updateSubjectNode``, which accepts only a listed level (Wave 0's
 ``set_subject_levels``), and the student's own edit clears the
 *Entered by the AI assistant* bubble beside it (#1117: an edit clears a
@@ -21,17 +23,10 @@ from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
 from _helpers.assistant_entry_seed import apply_now
+from _helpers.select_keys import choose_by_typing
 from _helpers.w114_form_ready import centre_of, poll, real_click
 
 BUBBLE = '.assistant-mark[data-mark-key="tree-detail-level_type"]'
-
-
-def _key(page: WimiPage, key: str, code: str, vk: int) -> None:
-    for kind in ("rawKeyDown", "keyUp"):
-        page.tab.Input.dispatchKeyEvent(type=kind, key=key, code=code,
-                                        windowsVirtualKeyCode=vk,
-                                        nativeVirtualKeyCode=vk)
-    page.wait_for_timeout(80)
 
 
 @pytest.mark.slow
@@ -61,9 +56,8 @@ def test_the_level_field_saves_and_clears_its_bubble(
     assert options == ["System", "Topic", "Detail"], options
     assert page.eval_js("document.getElementById('edit-level').value") == "Topic"
 
-    # Keyboard: focus the field, one step down the list -> Detail.
-    page.eval_js("document.getElementById('edit-level').focus(); true")
-    _key(page, "ArrowDown", "ArrowDown", 40)
+    # Keyboard: focus the field and type Detail.
+    choose_by_typing(page, "#edit-level", "Detail")
     waited = 0
     while db.fetchone("SELECT level_type FROM subject_nodes WHERE id = ?",
                       (subject,))["level_type"] != "Detail" and waited < 10000:

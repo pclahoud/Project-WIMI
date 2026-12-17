@@ -297,6 +297,8 @@ hiddenimports = [
     'database.proposal_ops_anki_notes',  # #1203 Wave 4, imported inside register_builtin_ops
     'app.anki.field_html',  # #1203 Wave 4, imported inside the note tools
     'app.data_folder',
+    'app.data_move',
+    'app.data_startup',
     'app.profile_choice',
     'anyio',
     'anyio._backends',
@@ -577,5 +579,10 @@ app = BUNDLE(
             'WIMI uses the microphone only when you press record, so you '
             'can speak an explanation instead of typing it. The audio is '
             'transcribed on this Mac and never leaves it.',
+        # Asked once, on a first launch, and only when no data is found in
+        # the new place or beside the app (#1259 Wave 0).
+        'NSDownloadsFolderUsageDescription':
+            'WIMI is looking for work you did in an older copy of WIMI, so '
+            'it can bring it along.',
     },
 )

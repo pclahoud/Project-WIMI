@@ -353,16 +353,15 @@ fi
 # PyInstaller produces:
 #   dist/WIMI/      <- COLLECT output (binary + _internal/, redundant once .app exists)
 #   dist/WIMI.app   <- BUNDLE output (the actual app)
-# We want dist/WIMI/WIMI.app with app_data/ and logs/ as siblings, so
-# wipe the redundant COLLECT folder, recreate it as a container, and
-# move the .app inside.
+# We want dist/WIMI/WIMI.app with the licence texts beside it, so wipe the
+# redundant COLLECT folder, recreate it as a container, and move the .app
+# inside. No app_data/ or logs/: a build keeps both in
+# ~/Library/Application Support/WIMI (#1259 Wave 0, src/app/data_folder.py).
 echo ""
 echo "[5/7] Setting up distribution..."
 rm -rf "dist/$DIST_NAME"
 mkdir -p "dist/$DIST_NAME"
 mv "dist/$DIST_NAME.app" "dist/$DIST_NAME/WIMI.app"
-mkdir -p "dist/$DIST_NAME/app_data"
-mkdir -p "dist/$DIST_NAME/logs"
 
 # Drop the six whisper dylibs nothing loads, then re-seal (#388, owner's
 # decision 2026-10-06: delete after the build, so this script stays the one
@@ -408,18 +407,99 @@ for name in $WHISPER_EXPECTED; do
     fi
     rm -f "$WHISPER_BUNDLED/$name" "$WHISPER_LINKS/$name"
 done
-codesign --force --sign - \
-    --preserve-metadata=entitlements,requirements,flags,runtime \
-    "dist/$DIST_NAME/WIMI.app" || { echo "[ERROR] Re-signing failed."; exit 1; }
+# SIGNING AND NOTARIZATION (#274). Two environment variables, set by the
+# person building and never committed:
+#
+#   WIMI_SIGN_IDENTITY   the certificate's name as `security find-identity -v
+#                        -p codesigning` prints it, e.g.
+#                        "Developer ID Application: Jane Doe (ABCDE12345)".
+#                        "-" signs ad hoc with the Hardened Runtime: a local
+#                        rehearsal of the entitlements that cannot be notarized.
+#   WIMI_NOTARY_PROFILE  the keychain profile saved once with
+#                        `xcrun notarytool store-credentials`. Required with a
+#                        real identity; the password lives in the Keychain.
+#
+# Unset, the build is ad hoc as before and says so at the end. A real identity
+# with no profile is an ERROR rather than a signed-but-not-notarized build,
+# because that build looks finished and is still refused on every other Mac.
+# A test build is never signed with an identity: it is never distributed, and
+# it has to stay drivable (#144).
+SIGNED="no"
+SIGN_IDENTITY="${WIMI_SIGN_IDENTITY:-}"
+[ "$VARIANT" = "test" ] && SIGN_IDENTITY=""
+if [ -n "$SIGN_IDENTITY" ]; then
+    if [ "$SIGN_IDENTITY" != "-" ]; then
+        if ! security find-identity -v -p codesigning | grep -qF "$SIGN_IDENTITY"; then
+            echo "[ERROR] No valid code-signing identity matching:"
+            echo "        $SIGN_IDENTITY"
+            echo "        'security find-identity -v -p codesigning' lists what is installed."
+            exit 1
+        fi
+        if [ -z "${WIMI_NOTARY_PROFILE:-}" ]; then
+            echo "[ERROR] WIMI_SIGN_IDENTITY is set but WIMI_NOTARY_PROFILE is not."
+            echo "        A signed build that is not notarized is still refused on"
+            echo "        every other Mac. See docs/BUILD_MACOS.md, 'Signing'."
+            exit 1
+        fi
+    fi
+    python scripts/sign_macos_app.py "dist/$DIST_NAME/WIMI.app" \
+        --identity "$SIGN_IDENTITY" --entitlements entitlements.plist \
+        || { echo "[ERROR] Signing failed."; exit 1; }
+    SIGNED="adhoc-runtime"
+    [ "$SIGN_IDENTITY" != "-" ] && SIGNED="developer-id"
+else
+    codesign --force --sign - \
+        --preserve-metadata=entitlements,requirements,flags,runtime \
+        "dist/$DIST_NAME/WIMI.app" || { echo "[ERROR] Re-signing failed."; exit 1; }
+fi
 if ! codesign --verify --deep --strict "dist/$DIST_NAME/WIMI.app"; then
-    echo "[ERROR] WIMI.app does not verify after the whisper dylibs were removed."
+    echo "[ERROR] WIMI.app does not verify after signing."
     exit 1
 fi
 if ! "$WHISPER_BUNDLED/whisper-cli" --help > /dev/null 2>&1; then
     echo "[ERROR] The bundled whisper-cli no longer starts."
     exit 1
 fi
-echo "Removed 6 unused whisper dylibs from the bundle; signature re-sealed and verified."
+echo "Removed 6 unused whisper dylibs from the bundle; signature sealed and verified ($SIGNED)."
+
+# Notarize and staple. Stapling writes the ticket INTO the bundle, so this
+# stays directly after signing and above everything that writes beside it.
+# The ticket is what lets a first launch pass Gatekeeper offline.
+if [ "$SIGNED" = "developer-id" ]; then
+    echo ""
+    echo "Submitting WIMI.app for notarization (usually a few minutes)..."
+    NOTARY_ZIP="build/WIMI-notarize.zip"
+    rm -f "$NOTARY_ZIP"
+    ditto -c -k --keepParent "dist/$DIST_NAME/WIMI.app" "$NOTARY_ZIP" \
+        || { echo "[ERROR] Could not zip WIMI.app for notarization."; exit 1; }
+    NOTARY_OUT="$(xcrun notarytool submit "$NOTARY_ZIP" \
+        --keychain-profile "$WIMI_NOTARY_PROFILE" --wait --output-format json)"
+    NOTARY_RC=$?
+    rm -f "$NOTARY_ZIP"
+    NOTARY_STATUS="$(printf '%s' "$NOTARY_OUT" | python -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null)"
+    NOTARY_ID="$(printf '%s' "$NOTARY_OUT" | python -c 'import json,sys; print(json.load(sys.stdin).get("id",""))' 2>/dev/null)"
+    if [ $NOTARY_RC -ne 0 ] || [ "$NOTARY_STATUS" != "Accepted" ]; then
+        echo "[ERROR] Notarization did not succeed (status: ${NOTARY_STATUS:-none})."
+        if [ -n "$NOTARY_ID" ]; then
+            echo "        Apple's report:"
+            xcrun notarytool log "$NOTARY_ID" --keychain-profile "$WIMI_NOTARY_PROFILE"
+        else
+            printf '%s\n' "$NOTARY_OUT"
+        fi
+        exit 1
+    fi
+    xcrun stapler staple "dist/$DIST_NAME/WIMI.app" \
+        || { echo "[ERROR] Stapling the notarization ticket failed."; exit 1; }
+    xcrun stapler validate "dist/$DIST_NAME/WIMI.app" \
+        || { echo "[ERROR] The stapled ticket does not validate."; exit 1; }
+    # spctl is meaningful here, unlike on the ad hoc build (#179): a notarized
+    # Developer ID app is assessed as accepted.
+    if ! spctl --assess --type execute -vv "dist/$DIST_NAME/WIMI.app"; then
+        echo "[ERROR] Gatekeeper does not accept the notarized app."
+        exit 1
+    fi
+    echo "Notarized and stapled (submission $NOTARY_ID)."
+fi
 
 # Licence texts and the corresponding-source notice (#272). GPL-3.0 s4 requires
 # the licence to be conveyed WITH the program and s6 requires the source to be
@@ -467,6 +547,9 @@ python scripts/stage_license_files.py "dist/$DIST_NAME"
 # student running something against a security feature can read a one-liner and
 # cannot read a script they have not opened.
 echo ""
+if [ "$SIGNED" = "developer-id" ]; then
+echo "[6/7] Signed and notarized: no First-Launch.command needed."
+else
 echo "[6/7] Generating First-Launch.command..."
 cat > "dist/$DIST_NAME/First-Launch.command" <<'LAUNCHER'
 #!/bin/bash
@@ -477,6 +560,7 @@ echo "Done. Launching WIMI."
 open WIMI.app
 LAUNCHER
 chmod +x "dist/$DIST_NAME/First-Launch.command"
+fi
 
 # Finalize
 echo ""
@@ -489,9 +573,11 @@ echo "========================================"
 echo ""
 echo "Output location: dist/$DIST_NAME/"
 echo "Application:     dist/$DIST_NAME/WIMI.app"
+if [ "$SIGNED" != "developer-id" ]; then
 echo "First-run helper: dist/$DIST_NAME/First-Launch.command"
 echo "                  (build-host convenience only -- do not distribute it"
 echo "                   as the first-launch route; see below)"
+fi
 echo ""
 echo "To run locally (your machine):"
 echo "  open dist/$DIST_NAME/WIMI.app"
@@ -542,6 +628,20 @@ APP_VERSION="$(python scripts/stage_license_files.py --print-version)"
 echo "To distribute:"
 echo "  cd dist && zip -ry WIMI_mac_v${APP_VERSION}.zip $DIST_NAME"
 echo ""
+if [ "$SIGNED" = "developer-id" ]; then
+    echo "Signed with a Developer ID, notarized and stapled (#274)."
+    echo ""
+    echo "Before you send it: download it on a Mac, unzip it, double-click WIMI"
+    echo "and click Open. See docs/BUILD_MACOS.md, 'Signing', for what has been"
+    echo "measured."
+    echo ""
+    exit 0
+fi
+if [ "$SIGNED" = "adhoc-runtime" ]; then
+    echo "WIMI_SIGN_IDENTITY was '-': signed ad hoc WITH the Hardened Runtime,"
+    echo "to rehearse the entitlements. It is not notarized. Do not distribute it."
+    echo ""
+fi
 echo "THIS BUILD NEEDS ONE TERMINAL STEP BEFORE SOMEBODY ELSE CAN OPEN IT."
 echo "It is adhoc-signed and NOT notarized, so macOS refuses a downloaded"
 echo "copy and offers only [Move to Trash] and [Done]. There is no Open"
@@ -569,9 +669,8 @@ echo "    open WIMI.app"
 echo "Anyone who would rather type those two lines gets the same result."
 echo ""
 echo "Measured 2026-10-02 on one Mac mini M4, macOS 26.2, MDM-managed,"
-echo "non-admin account. NO ADMIN RIGHTS ARE NEEDED, and the app is not"
-echo "translocated, so app_data/ and logs/ land beside the .app. One host,"
-echo "though -- an unmanaged Mac has not been tried. System Settings"
+echo "non-admin account. NO ADMIN RIGHTS ARE NEEDED. One host, though --"
+echo "an unmanaged Mac has not been tried. System Settings"
 echo "'Open Anyway' is UNTESTED, may not appear at all on a managed Mac,"
 echo "and is not an alternative to offer."
 echo ""

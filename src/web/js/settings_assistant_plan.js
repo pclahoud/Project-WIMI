@@ -198,7 +198,8 @@
         signin.offers.forEach((offer) => {
             const b = button(OFFER_LABELS[offer], 'plan-offer-' + offer + '-' + item.engine, () => {
                 if (offer === 'use_computer') {
-                    run(() => api.useComputerAssistantSignIn(item.engine), 'This profile now uses this computer\'s sign-in.');
+                    run(() => api.useComputerAssistantSignIn(item.engine),
+                        'This profile now uses this computer\'s ' + item.plan + ' sign-in.');
                 } else {
                     startSignIn(item.engine, offer === 'sign_in_computer' ? 'computer' : 'profile',
                         deviceBox && deviceBox.checked);
@@ -213,7 +214,8 @@
         }
         if (signin.can_sign_out_profile) {
             actions.appendChild(button('Sign out', 'plan-signout-profile-' + item.engine,
-                () => run(() => api.signOutAssistantEngineProfile(item.engine), 'This profile is signed out.'), true));
+                () => run(() => api.signOutAssistantEngineProfile(item.engine),
+                    'This profile is signed out of ' + item.plan + '.'), true));
         }
         if (signin.can_sign_out_computer) {
             actions.appendChild(button('Sign this computer out', 'plan-signout-computer-' + item.engine,
@@ -242,7 +244,8 @@
             const row = el('div', { class: 'assistant-plan-actions' });
             row.appendChild(button('Sign this computer out', 'plan-signout-confirm-yes-' + item.engine, () => {
                 delete confirming[item.engine];
-                run(() => api.signOutAssistantEngineComputer(item.engine, true), 'This computer is signed out.');
+                run(() => api.signOutAssistantEngineComputer(item.engine, true),
+                    'This computer is signed out of ' + item.plan + '.');
             }));
             row.appendChild(button('Cancel', 'plan-signout-confirm-no-' + item.engine, () => {
                 delete confirming[item.engine];
@@ -279,6 +282,7 @@
                 flow = await api.pollAssistantEngineSignIn(engine);
             } catch (err) {
                 say(err.message, true);
+                await refresh();
                 return;
             }
             if (flow.state === 'starting' || flow.state === 'waiting') {
@@ -413,8 +417,14 @@
             const card = el('div', { class: 'assistant-plan-engine', 'data-testid': 'plan-engine-' + item.engine });
             card.appendChild(el('h4', {}, item.plan + ' (' + item.label + ')'));
             if (item.chosen) {
+                // #1265: chosen is not signed in. After a sign-out the
+                // choice stays, and WIMI cannot use the plan until the
+                // profile signs in again, so the line says that instead.
+                const signedOut = !!(item.signin && item.signin.problem);
                 card.appendChild(el('p', { 'data-testid': 'plan-chosen-' + item.engine },
-                    'WIMI uses your ' + item.plan + ' plan in this profile on this computer.'));
+                    signedOut
+                        ? 'WIMI is set to use your ' + item.plan + ' plan in this profile. Sign in below to use it.'
+                        : 'WIMI uses your ' + item.plan + ' plan in this profile on this computer.'));
             }
             drawProgram(card, item);
             drawSignIn(card, item);

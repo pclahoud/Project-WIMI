@@ -148,6 +148,7 @@ class SettingsPage {
             await this.initQuestionBanks();
             await this.initSpeechToText();
             await this.initAddons();
+            await this.initDataFolder();
             await this.initFolderSync();
             await this.refreshMcpStatus();
             await this.initAbout();
@@ -2523,6 +2524,34 @@ class SettingsPage {
             btn.classList.remove('copied');
         }, 2000);
     }
+    /** Where the data is (#1259). A failed read leaves the section hidden. */
+    async initDataFolder() {
+        const section = document.getElementById('data-folder-section');
+        if (!section) return;
+        try {
+            const info = await api.getDataFolder();
+            document.getElementById('data-folder-path').textContent = info.path;
+            if (info.moved) {
+                const moved = document.getElementById('data-folder-moved');
+                const day = String(info.moved.when).slice(0, 10);
+                moved.textContent = 'Moved here on ' + day + ' from ' + info.moved.from + '. '
+                    + 'The old folder was kept, at ' + info.moved.old_folder_now + '.';
+                moved.hidden = false;
+            }
+            section.hidden = false;
+        } catch (error) {
+            console.error('[SETTINGS] Data folder:', error);
+            return;
+        }
+        document.getElementById('data-folder-open').addEventListener('click', async () => {
+            try {
+                await api.openDataFolder();
+            } catch (error) {
+                this.showToast(error.message, 'error');
+            }
+        });
+    }
+
     // =========================================================================
     // Folder Sync (#123)
     //

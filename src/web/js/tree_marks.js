@@ -29,9 +29,13 @@
  * is dropped (a weight Undo moves numbers the cache would replay) and the
  * axis mode is re-derived, because undoing an import can take an axis away.
  *
- * A NEW CHANGE (`assistantEvent` `applied` on a subject, edge or axis)
- * reloads the tree the same way, but only while the page holds no unsaved
- * edit; otherwise it says so and keeps the student's work.
+ * A NEW CHANGE (`assistantEvent` `applied` on a subject, edge, axis or
+ * level) reloads the tree the same way. Since #1295 tree_editor.js listens
+ * through assistant_redraw.js (`listenForAssistantChanges`): a burst is one
+ * reload, and while the student has an unsaved edit or a dialog open the
+ * reload waits and runs once they are done, where it used to be dropped
+ * with a toast. `listen()` below is only the fallback for a page without
+ * assistant_redraw.js.
  *
  * Built from nodes, through assistant_mark.js (#548). Reads TreeState, a
  * top-level const of tree_editor.js, by its bare name.
@@ -223,6 +227,12 @@
     }
 
     async function reloadEverything() {
+        // #1295: one reload for an Undo and for a new change, which also
+        // keeps the student's search (tree_editor.js).
+        if (typeof reloadTreeKeepingView === 'function') {
+            await reloadTreeKeepingView();
+            return;
+        }
         // An Undo or a new change can move weights on any axis, and undoing
         // an import can take an axis away: drop every cached tree, then let
         // the one mode function pick the load path (#899).

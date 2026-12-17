@@ -33,7 +33,7 @@ on its own identity, device A mints and device B adopts" rule is gone with it.
 
 No Qt imports, and the app-data directory is passed in rather than resolved
 here -- ``MasterDatabase.data_dir`` already carries the frozen-vs-dev answer
-from ``main.get_application_paths()``, so there is exactly one place that
+from ``app.data_folder``, so there is exactly one place that
 resolves it.
 """
 from __future__ import annotations

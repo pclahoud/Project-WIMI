@@ -23,6 +23,7 @@ from _helpers.assistant_panel import (
     tool_call_reply,
 )
 from _helpers.screen_driving import enable_writes
+from _helpers.select_keys import choose_by_typing
 from _helpers.w114_form_ready import poll
 
 DIALOG = "[data-testid=proposals-dialog]"
@@ -262,14 +263,9 @@ def test_removing_a_level_asks_which_level_its_subjects_move_to(
                 assert levels() == ["System", "Topic", "Detail"]
                 assert len(model.requests) == 1, "the tool answered before the student did"
 
-                # The student's choice, from the keyboard: two steps down is Topic.
-                wimi_page.eval_js(f"document.querySelector('{select}').focus(); true")
-                for _ in range(2):
-                    for kind in ("rawKeyDown", "keyUp"):
-                        wimi_page.tab.Input.dispatchKeyEvent(
-                            type=kind, key="ArrowDown", code="ArrowDown",
-                            windowsVirtualKeyCode=40, nativeVirtualKeyCode=40)
-                    wimi_page.wait_for_timeout(80)
+                # The student's choice, from the keyboard: Topic typed on the
+                # focused select (ArrowDown opens the popup on macOS, #1263).
+                choose_by_typing(wimi_page, select, "Topic")
                 assert wimi_page.eval_js(f"document.querySelector('{select}').value") == "Topic"
                 wimi_page.locator(css=accept).click()
                 assert tab_poll(wimi_page, tab,

@@ -142,6 +142,22 @@ class TestListProfiles:
         assert 'created_at' in profile
         assert 'last_active_at' in profile
 
+    def test_last_active_is_sent_as_a_utc_instant(self, bridge_with_users, master_db):
+        """#1265: ``last_active_at`` is ``CURRENT_TIMESTAMP`` (UTC). Sent with
+        no zone, the profile card read it as local time and showed the UTC
+        day; with the zone stated, ``new Date`` lands on the right instant."""
+        bridge, admin, alpha, beta = bridge_with_users
+        with master_db.transaction():
+            master_db.execute(
+                "UPDATE users SET last_active_at = '2026-12-15 00:30:00' WHERE id = ?",
+                (alpha.id,))
+
+        data = assert_success(bridge.listProfiles())
+        profile = next(p for p in data['profiles'] if p['username'] == 'alpha')
+
+        assert profile['last_active_at'] == '2026-12-15T00:30:00+00:00'
+        assert profile['created_at'].endswith('+00:00'), profile['created_at']
+
     def test_deleted_profile_within_grace_listed(self, bridge_with_users, master_db):
         bridge, admin, alpha, beta = bridge_with_users
         master_db.soft_delete_user(alpha.id)

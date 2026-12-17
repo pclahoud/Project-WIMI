@@ -84,10 +84,26 @@
             : '', true);
         $('assistant_key').disabled = noStore;
         $('assistant-key-save').disabled = noStore;
-        $('assistant-writes').textContent = state.write_enabled
-            ? 'Changing things is on: WIMI makes changes at once, marks each one, and you can undo it. A removal asks you first.'
-            : 'Changing things is off, so WIMI can look things up but not change them. '
-              + 'Turn on "Let assistants make changes" in MCP Server to let it.';
+        drawWrites();
+    }
+
+    // #1258 (owner, comment 17055, "Name the exception"): "Let assistants
+    // make changes" does not gate Anki (#1203 Q8), so while an assistant can
+    // change Anki the "off" sentence says so. It is redrawn whenever either
+    // Anki switch changes here, and when the page comes back into focus
+    // (the panel's notice writes the same "Let assistants make changes").
+    function drawWrites() {
+        let text;
+        if (state.write_enabled) {
+            text = 'Changing things is on: WIMI makes changes at once, marks each one, and you can undo it. A removal asks you first.';
+        } else {
+            text = 'Changing things is off, so WIMI can look things up but not change them. '
+                + 'Turn on "Let assistants make changes" in MCP Server to let it.';
+            if (state.anki_changes_on) {
+                text += ' Anki is separate: assistants can still change your Anki cards.';
+            }
+        }
+        $('assistant-writes').textContent = text;
     }
 
     function apply(data) {
@@ -130,6 +146,11 @@
             $('assistant_bank_read').checked = !!data.bank_read_enabled;
             $('assistant_browser_control').checked = !!data.browser_control_enabled;
             drawAnkiSwitches(data);
+            if (state) {
+                state.write_enabled = data.write_enabled;
+                state.anki_changes_on = data.anki_changes_on;
+                drawWrites();
+            }
         } catch (err) {
             // The full refresh reports a failure; this one is a courtesy.
         }

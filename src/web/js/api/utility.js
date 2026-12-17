@@ -12,6 +12,14 @@
         return api._callBridge('getAppInfo');
     };
 
+    api.getDataFolder = async function() {
+        return api._callBridge('getDataFolder');
+    };
+
+    api.openDataFolder = async function() {
+        return api._callBridge('openDataFolder');
+    };
+
     api.copyToClipboard = async function(text) {
         return api._callBridge('copyToClipboard', text);
     };

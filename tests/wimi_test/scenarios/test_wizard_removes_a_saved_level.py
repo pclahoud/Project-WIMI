@@ -7,8 +7,9 @@ ones included) are at the level it asks which level they move to, and Save
 stays disabled until that is answered. The save removes the level in the
 same transaction as the rest of the edit.
 
-Driven with real presses; the move-to choice is a real keyboard step on the
-focused select.
+Driven with real presses; the move-to choice is typed on the focused select
+(type-ahead), not stepped with ArrowDown, which on macOS opens the popup and
+leaves the value alone (#995, #1263).
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from wimi_test.page import WimiPage
 from wimi_test.session import WimiTestSession
 
 from _helpers.screen_driving import press
+from _helpers.select_keys import choose_by_typing, selected_label
 from _helpers.w114_form_ready import poll
 
 EXAM = "W1159 wizard removal"
@@ -68,16 +70,10 @@ def test_a_removed_level_asks_where_its_subjects_go(
     error = page.eval_js("document.getElementById('hierarchy-levels-error').textContent")
     assert error == 'Choose which level the 2 subjects at "Subtopic" move to.', error
 
-    # Answer it from the keyboard: the third option is Topic.
-    page.eval_js("document.querySelector('[data-testid=wizard-removed-level-move-0]').focus(); true")
-    for _ in range(3):
-        for kind in ("rawKeyDown", "keyUp"):
-            page.tab.Input.dispatchKeyEvent(type=kind, key="ArrowDown", code="ArrowDown",
-                                            windowsVirtualKeyCode=40, nativeVirtualKeyCode=40)
-        page.wait_for_timeout(80)
-    chosen = page.eval_js("(() => { const s = document.querySelector("
-                          "'[data-testid=wizard-removed-level-move-0]');"
-                          " return s.options[s.selectedIndex].textContent; })()")
+    # Answer it from the keyboard: type Topic on the focused select.
+    move_to = "[data-testid=wizard-removed-level-move-0]"
+    choose_by_typing(page, move_to, "Topic")
+    chosen = selected_label(page, move_to)
     assert chosen == "Topic", chosen
 
     _next(page, "length")

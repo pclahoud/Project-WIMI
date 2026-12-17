@@ -55,6 +55,9 @@ def test_the_panel_answers_on_the_chatgpt_plan(
                 tab_eval(tab, "document.getElementById('assistant-transcript').textContent"))
             transcript = tab_eval(tab, "document.getElementById('assistant-transcript').textContent")
             assert "Made a change" in transcript, transcript
+            # #1265: the mark's own words, as on the Claude plan and the bubble.
+            assert "marked as entered by the AI assistant" in transcript, transcript
+            assert "entered by WIMI" not in transcript, transcript
             assert "Make a note that afterload" in transcript
     finally:
         call(wimi_page, "await api.closeAssistantPanel()")

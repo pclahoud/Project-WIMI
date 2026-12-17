@@ -21,7 +21,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QObject, QTimer
 
-__all__ = ["AssistantNotifier", "announce_applied", "announce_undone"]
+__all__ = ["AssistantNotifier", "announce_accepted", "announce_applied", "announce_undone"]
 
 
 class AssistantNotifier(QObject):
@@ -112,6 +112,30 @@ def announce_applied(bridge, db, outcome) -> None:
         signal.emit(json.dumps({"kind": "proposals_changed",
                                 "pending": db.count_pending_proposals()}))
     except Exception:  # noqa: BLE001 - an announcement never fails the change
+        pass
+
+
+def announce_accepted(bridge, db, applied_ids) -> None:
+    """On the GUI thread, after the student accepted waiting changes on the
+    Assistant changes page or in its dialog (#1290): one ``applied`` event
+    per change, with the marks it left (read after the apply wrote them),
+    then one ``proposals_changed``, as :func:`announce_applied` sends for a
+    change made at once."""
+    signal = getattr(bridge, 'assistantEvent', None)
+    if signal is None:
+        return
+    try:
+        ids = [int(i) for i in applied_ids or []]
+        marks = db.assistant_marks_of(ids)
+        for pid in ids:
+            signal.emit(json.dumps({
+                "kind": "applied",
+                "proposal_id": pid,
+                "marks": list(marks.get(pid) or []),
+            }))
+        signal.emit(json.dumps({"kind": "proposals_changed",
+                                "pending": db.count_pending_proposals()}))
+    except Exception:  # noqa: BLE001 - an announcement never fails the accept
         pass
 
 

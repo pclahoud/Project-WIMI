@@ -178,6 +178,16 @@ PLAN_SETUP_CODES = ('not_installed', 'version_unsupported', 'not_signed_in',
 PLAN_LINE_NAMES = {'claude_plan': 'Claude', 'chatgpt_plan': 'ChatGPT'}
 
 
+def anki_changes_on(db) -> bool:
+    """Whether an assistant can change the student's Anki on this computer
+    (#1258): m062's change switch, and the read switch it needs (#1203).
+    ``mcp_write_enabled`` is not consulted: it does not gate Anki (#1203
+    Q8), which is why the "Changing things is off" notice names the
+    exception while this is true (owner, #1258 comment 17055)."""
+    return bool(db.is_assistant_anki_read_enabled()
+                and db.is_assistant_anki_change_enabled())
+
+
 def model_line(provider: Any, model: Any) -> str:
     """The line under the panel's status naming the model in use
     (``#assistant-model``). A chosen model reads as it always has, e.g.
@@ -1122,6 +1132,9 @@ class AssistantPanelBridge(QObject):
             'conversation_id': (self._jobs.conversation.stored_id
                                 if self._jobs is not None else None),
             'provider': None, 'model': None, 'model_line': '', 'write_enabled': False,
+            # #1258: whether an assistant can change Anki (both m062
+            # switches), which "Let assistants make changes" does not gate.
+            'anki_changes_on': False,
             'browser_control_enabled': False,
             'preferences': None,
         }
@@ -1141,6 +1154,7 @@ class AssistantPanelBridge(QObject):
                 data['model'] = settings.get('assistant_model')
                 data['model_line'] = model_line(data['provider'], data['model'])
                 data['write_enabled'] = db.is_mcp_write_enabled()
+                data['anki_changes_on'] = anki_changes_on(db)
                 data['browser_control_enabled'] = db.is_browser_control_enabled()
                 data['preferences'] = {k: settings.get(k) for k in (
                     'theme_name', 'primary_color_hex', 'secondary_color_hex',
@@ -1358,6 +1372,12 @@ class AssistantPanelBridge(QObject):
                 forget_session(folder, conversation_id)
         return serialize_response(True, data={'deleted': deleted, 'was_open': was_open})
 
+    def switches_changed(self) -> None:
+        """On the GUI thread: a switch the panel's notices read changed
+        somewhere else (#1258: an Anki switch in Settings, Assistant), so
+        the page re-reads its state."""
+        self.assistantPanelEvent.emit(json.dumps({'kind': 'switches_changed'}))
+
     @pyqtSlot(bool, result=str)
     @instrumented_slot
     def setWriteEnabled(self, enabled: bool) -> str:
@@ -1372,7 +1392,8 @@ class AssistantPanelBridge(QObject):
         except Exception as exc:  # noqa: BLE001
             logger.warning("assistant write switch: %s", type(exc).__name__)
             return serialize_response(False, error="WIMI could not save that setting.")
-        return serialize_response(True, data={'write_enabled': db.is_mcp_write_enabled()})
+        return serialize_response(True, data={'write_enabled': db.is_mcp_write_enabled(),
+                                              'anki_changes_on': anki_changes_on(db)})
 
     @pyqtSlot(bool, result=str)
     @instrumented_slot

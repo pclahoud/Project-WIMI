@@ -20,8 +20,13 @@ if sys.argv[1] == 'frozen':
     sys._MEIPASS = str(ROOT / 'src')
 
 from app.main_window import MainWindow  # noqa: E402
+from app_logging import ErrorLogger  # noqa: E402
 
-w = MainWindow(app_data_dir=Path(tempfile.mkdtemp()))
+# Its own logger: a frozen window left to make one writes into the real
+# per-user WIMI folder of whoever runs the tests (#1259 Wave 0).
+scratch = Path(tempfile.mkdtemp())
+w = MainWindow(app_data_dir=scratch,
+               error_logger=ErrorLogger(log_dir=str(scratch / 'logs')))
 w.show()
 app.processEvents()
 print('RESULT ' + json.dumps({

@@ -65,23 +65,61 @@
 
 ## In short
 
-Everything you have written lives in one folder beside the WIMI application, and the only safe way to take a copy of it is Settings, Profile, Export profile. Copying the database file yourself is the obvious thing to reach for and it is the wrong thing: WIMI keeps your most recent work in a second file beside the database for a while, so a copy of the database alone can be missing your newest entries, or — measured, on a profile that has not been running long — can turn out not to be a readable database at all. WIMI has no automatic backup and no Back up now button, so a copy of your work exists only if and when you make one.
+Everything you have written lives in one folder in your own account on this computer, apart from the WIMI application, and the only safe way to take a copy of it is Settings, Profile, Export profile. Copying the database file yourself is the obvious thing to reach for and it is the wrong thing: WIMI keeps your most recent work in a second file beside the database for a while, so a copy of the database alone can be missing your newest entries, or — measured, on a profile that has not been running long — can turn out not to be a readable database at all. WIMI has no automatic backup and no Back up now button, so a copy of your work exists only if and when you make one.
 
-## Everything is in one folder beside the application
+## Everything is in one folder of its own
 
-WIMI does not put your data in a hidden system location. It keeps it next to
-itself, in a folder called **app_data**.
+WIMI keeps your data in a folder called **app_data**, in your own account on this
+computer and apart from the WIMI application.
 
-- **If you are running a downloaded build**, app_data sits in the same folder as the WIMI program. On a Mac, beside the WIMI application rather than inside it.
+- **On a Mac**, it is in your home folder, under Library, Application Support, WIMI. Finder hides Library, so use the button below.
+- **On Windows**, it is under AppData, Local, WIMI in your user folder.
 - **If you are running WIMI from source**, it is at the top of the project folder.
 
-That has a consequence worth knowing before you learn it the hard way: **moving
-or copying the WIMI folder moves your data with it, and deleting the WIMI folder
-deletes your data.** There is no second copy anywhere on your machine. If you
-reinstall WIMI by deleting the old folder, everything goes.
+**Settings**, **Data & Backup**, shows the exact place, and **Open folder** opens it.
+
+That has two consequences worth knowing. **Replacing, moving or deleting the WIMI
+application does not touch your data.** And **copying the WIMI application to
+another computer does not bring your data with it**: export each profile and import
+it there.
 
 A **logs** folder sits beside app_data rather than inside it. It holds WIMI's own
 diagnostic logs, nothing of yours, and nothing in it needs keeping.
+
+Only one WIMI can use a data folder at a time. Opening a second one says so and
+stops.
+
+### If you used an older WIMI
+
+WIMI used to keep app_data beside the application. The first time you open a newer
+one, it looks for that older folder: beside itself, and on a Mac also in your
+Downloads and Applications folders. A Mac may ask whether WIMI may look in
+Downloads.
+
+- **If it finds one, it copies everything to the new place**, checks the copy, and tells you where your data is now. You do not have to do anything.
+- **If it finds none, it asks.** **Choose your old WIMI folder…** lets you point at it. **Start fresh** begins with nothing, and WIMI does not ask again.
+
+**Your old folder is never deleted.** It is renamed to
+**app_data-moved-to-WIMI-user-folder**, with a README.txt inside, so an old WIMI
+opened by habit cannot carry on in it. Delete it yourself once you are sure your
+work is all in the new one.
+
+**If an older WIMI is still open**, or an app connected to it, such as Claude, has
+its database open, WIMI does not move anything and does not start. It asks you to
+close the other WIMI and open this one again, because two versions of WIMI must
+never work on the same profile at once.
+
+**If the move cannot be done for another reason**, such as a full disk, WIMI says
+why, keeps using the old folder, and tries again the next time you open it.
+
+Two things may need doing again after a move: signing in to your question banks, and
+copying WIMI's command into an app that starts its MCP server.
+
+**To go back to the old folder:**
+
+- Export each profile first. Work you did after the move is only in the new folder.
+- Quit WIMI, then rename the old folder back to app_data.
+- Open the old WIMI beside it.
 
 ### What is in app_data
 

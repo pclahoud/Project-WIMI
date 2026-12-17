@@ -827,6 +827,17 @@
                 <div class="settings-panel" data-panel="data_backup">
                     <h2 class="panel-title">Data & Backup</h2>
 
+                    <!-- #1259 Wave 0. Ships empty and hidden: the path is this
+                         computer's, read by initDataFolder(). -->
+                    <div class="settings-section" id="data-folder-section" data-testid="settings-data-folder" hidden>
+                        <h3 class="section-title">Where Your Data Is</h3>
+                        <div class="form-group">
+                            <p class="field-description data-folder-text" id="data-folder-path" data-testid="settings-data-folder-path"></p>
+                            <p class="field-description data-folder-text" id="data-folder-moved" data-testid="settings-data-folder-moved" hidden></p>
+                            <button type="button" class="btn btn-secondary" id="data-folder-open" data-testid="settings-data-folder-open">Open folder</button>
+                        </div>
+                    </div>
+
                     <!-- Folder sync (#123). LIVE - deliberately outside the
                          coming-soon block below, which still covers backups.
 

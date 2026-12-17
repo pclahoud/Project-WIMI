@@ -122,7 +122,10 @@ Set up the program and sign in first (below). Then choose the model on the
 plan's card and press **Use Claude for WIMI** or **Use ChatGPT for WIMI**. The
 card then says *WIMI uses your Claude plan in this profile on this
 computer.* (or ChatGPT). The choice is kept for this computer only, like the
-other model settings: on another computer you choose again.
+other model settings: on another computer you choose again. If the profile is
+later signed out of that plan, the choice stays and the card says *WIMI is set
+to use your Claude plan in this profile. Sign in below to use it.* until it
+signs in again.
 
 If something is missing when you send a message, the panel says what, with
 **Open Settings, WIMI** under it. That press opens Settings at the plan's
@@ -429,7 +432,9 @@ server uses, and the same rules come with them:
   things is off, with the same switch in the notice: check **Let assistants
   make changes** there and the notice goes. It does not cover your Anki
   cards, which have two switches of their own (see [Your Anki
-  cards](#your-anki-cards)).
+  cards](#your-anki-cards)), so while those let it change your cards the
+  notice adds *"Anki is separate: assistants can still change your Anki
+  cards."*
 - **A change is made at once.** An entry, a note, a subject, a weight, a plan,
   a setting: WIMI makes it as the assistant asks, marks it *Entered by the AI
   assistant* on the page that shows it (see [Where its changes are
@@ -1404,10 +1409,17 @@ list, and not in a run over a session.
 
 When the assistant changes something, the page you are on shows it without
 your reloading: the entry form, an entry's own page, the entry browser, a
-subject's page, the analytics page and the dashboard all draw it again, and
-what changed is outlined for a moment. With reduced motion the outline does
-not fade, and a screen reader is told in words. Your filters, your selection
-and the control you were on stay as they were.
+subject's page, the subject tree, the analytics page and the dashboard all
+draw it again, and what changed is outlined for a moment. With reduced motion
+the outline does not fade, and a screen reader is told in words. Your filters,
+your selection and the control you were on stay as they were. The same goes
+for a change you accept or undo in the **Assistant changes** dialog over the
+page.
+
+On the subject tree, a change that arrives while a dialog is open, or while
+you are renaming a subject or trying out a weight, waits: the tree is drawn
+again once you have finished, and your search and the subject you had
+selected stay.
 
 Two pages never overwrite what you are typing:
 

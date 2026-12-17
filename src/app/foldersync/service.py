@@ -268,7 +268,7 @@ class ProfileFolderSync:
     def __init__(self, master_db, app_data_dir: Optional[str | Path] = None, timeout_s: float = DEFAULT_TIMEOUT_S):
         self.master_db = master_db
         # MasterDatabase.data_dir already carries the frozen-vs-dev answer from
-        # main.get_application_paths(); resolving it a second time here would be
+        # app.data_folder; resolving it a second time here would be
         # a second source of truth.
         self.app_data_dir = Path(app_data_dir or getattr(master_db, "data_dir", ".") )
         self.state = SyncState(self.app_data_dir)

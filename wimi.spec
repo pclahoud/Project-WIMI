@@ -331,6 +331,8 @@ hiddenimports = [
     'database.proposal_ops_anki_notes',  # #1203 Wave 4, imported inside register_builtin_ops
     'app.anki.field_html',  # #1203 Wave 4, imported inside the note tools
     'app.data_folder',
+    'app.data_move',
+    'app.data_startup',
     'app.profile_choice',
     'anyio',
     'anyio._backends',

@@ -179,3 +179,73 @@ def test_a_newly_loaded_profile_takes_its_baseline_at_once(bridge, gui, outside)
     _file(outside)
     assert notifier.poll() is True
     assert seen == [{"kind": "proposals_changed", "pending": 1}]
+
+
+@pytest.mark.parametrize("slot", ["undoAssistantProposal", "undoAssistantBatch"])
+def test_an_undo_from_the_review_list_tells_the_pages(bridge, gui, outside, slot):
+    """#1275: an Undo on the Assistant changes page, or in its dialog over
+    another page, sends the event an applied change sends, with the marks
+    the change had, so the page under the dialog redraws (#1193 Wave 11).
+    Before, only the panel's turn card told the pages."""
+    first, batch = _file(outside, "UWorld")
+    _data(bridge.acceptProposals(json.dumps({"ids": [first]})))
+    source_id = gui.fetchone("SELECT id FROM question_sources"
+                             " WHERE source_name = 'UWorld'")["id"]
+    seen = _events(bridge)
+    target = first if slot == "undoAssistantProposal" else batch
+    _data(getattr(bridge, slot)(target))
+    assert seen == [
+        {"kind": "applied", "proposal_id": first, "undone": True,
+         "marks": [{"target_kind": "question_source", "target_id": source_id,
+                    "field": None}]},
+        {"kind": "proposals_changed", "pending": 0},
+    ]
+
+
+def test_a_refused_undo_tells_no_page(bridge, outside):
+    first, batch = _file(outside)
+    seen = _events(bridge)
+    reply = json.loads(bridge.undoAssistantProposal(first))
+    assert reply["success"] is False
+    assert seen == []
+
+
+def _source_id(gui, name):
+    return gui.fetchone("SELECT id FROM question_sources WHERE source_name = ?",
+                        (name,))["id"]
+
+
+def test_an_accept_from_the_review_list_tells_the_pages(bridge, gui, outside):
+    """#1290: an Accept on the Assistant changes page, or in its dialog over
+    another page, sends the event a change made at once sends, with the
+    marks it left, so the page under the dialog redraws (#1193 Wave 11).
+    What waits there (a stdio leftover, a removal nobody waits on any more)
+    has no tool left to announce it."""
+    first, _ = _file(outside, "UWorld")
+    seen = _events(bridge)
+    _data(bridge.acceptProposals(json.dumps({"ids": [first]})))
+    assert seen == [
+        {"kind": "applied", "proposal_id": first,
+         "marks": [{"target_kind": "question_source",
+                    "target_id": _source_id(gui, "UWorld"), "field": None}]},
+        {"kind": "proposals_changed", "pending": 0},
+    ]
+
+
+def test_accepting_the_rest_of_a_batch_tells_the_pages(bridge, gui, outside):
+    first, batch = _file(outside, "UWorld")
+    second, _ = _file(outside, "Amboss", batch)
+    seen = _events(bridge)
+    _data(bridge.acceptRestOfBatch(batch))
+    assert [e["kind"] for e in seen] == ["applied", "applied", "proposals_changed"]
+    assert {e["proposal_id"] for e in seen[:2]} == {first, second}
+    assert seen[-1] == {"kind": "proposals_changed", "pending": 0}
+
+
+def test_a_refused_accept_tells_no_page(bridge, outside):
+    first, _ = _file(outside)
+    _data(bridge.rejectProposal(json.dumps({"id": first})))
+    seen = _events(bridge)
+    reply = json.loads(bridge.acceptProposals(json.dumps({"ids": [first]})))
+    assert reply["success"] is False
+    assert seen == []

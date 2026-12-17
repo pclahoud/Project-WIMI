@@ -861,7 +861,8 @@ def run_application(
     Returns:
         Application exit code
     """
-    app = QApplication(sys.argv)
+    # app.data_startup may have made one already, to ask about old data.
+    app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName('WIMI')
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName('Project WIMI')

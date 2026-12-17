@@ -142,6 +142,47 @@ class UtilityBridgeMixin:
             'description': 'Metacognitive exam preparation tool'
         })
 
+    @pyqtSlot(result=str)
+    @instrumented_slot
+    def getDataFolder(self) -> str:
+        """Where this WIMI keeps its data, and the move that put it there.
+
+        Returns:
+            JSON with ``path``, and ``moved`` (``when``, ``from``,
+            ``old_folder_now``, ``old_folder_renamed``) or ``None``.
+        """
+        from app.data_folder import user_data_root
+        from app.data_move import DATA_DIR, read_record
+        folder = getattr(self.master_db, 'data_dir', None)
+        if folder is None:
+            return serialize_response(False, error='No data folder is open')
+        root, moved = user_data_root(), None
+        # The record is about the default folder, not a --app-data-dir one.
+        if Path(folder) == root / DATA_DIR:
+            record = read_record(root)
+            if record is not None:
+                moved = {
+                    'when': record.when,
+                    'from': record.moved_from,
+                    'old_folder_now': record.old_folder_now,
+                    'old_folder_renamed': record.old_folder_renamed,
+                }
+        return serialize_response(True, data={'path': str(folder), 'moved': moved})
+
+    @pyqtSlot(result=str)
+    @instrumented_slot
+    def openDataFolder(self) -> str:
+        """Show the data folder in Finder or Explorer. It takes no path, so
+        a page cannot use it to open anything else."""
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        folder = getattr(self.master_db, 'data_dir', None)
+        if folder is None:
+            return serialize_response(False, error='No data folder is open')
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            return serialize_response(False, error='The folder could not be opened')
+        return serialize_response(True)
+
     @pyqtSlot(str, result=str)
     @instrumented_slot
     def readDocumentation(self, filename: str) -> str:

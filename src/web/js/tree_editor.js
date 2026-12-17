@@ -867,6 +867,134 @@ function treeMarksEdited(kind, id, field) {
 }
 
 // =========================================================================
+// An assistant's change (#1295, the tree editor's half of #1193 Wave 11)
+// =========================================================================
+
+/**
+ * The marks that concern this page, read off the ops' `marks()`
+ * (proposal_ops_subjects / _weights / _levels / _imports / _plans):
+ * `subject` (made, renamed, moved, a second parent, archived, restored, a
+ * range, a rebalance, a level, another name), `subject_edge` (a weight, a
+ * new parent link), `subject_alias`, `dimension` (an axis an import, a new
+ * exam or a restore made), `hierarchy_level` (a level added) and `exam`
+ * (its level list, or its own fields such as its length, which the
+ * question counts read). An `exam` mark of another exam is ignored.
+ */
+const TREE_REDRAW_KINDS = ['subject', 'subject_edge', 'subject_alias', 'dimension',
+                           'hierarchy_level', 'exam'];
+
+/**
+ * Is the student in the middle of something the redraw would throw away?
+ * An open dialog (Add Subject, Delete, Tidy levels, Import, other names,
+ * the Assistant changes dialog over the page), a rename in the tree, a
+ * name typed in the details panel and not committed, a weight previewed
+ * and not applied, or the Add parent picker open. Busy is "later", never
+ * "never": AssistantRedraw asks again and draws once it is over.
+ */
+function treeEditorBusy() {
+    if (typeof TreeMarks !== 'undefined' && TreeMarks.unsavedEdit()) return true;
+    if (window.ModalDialog && typeof window.ModalDialog.openSurfaces === 'function'
+        && window.ModalDialog.openSurfaces().length > 0) return true;
+    if (document.querySelector('.modal-backdrop.active')) return true;
+    const picker = document.getElementById('parents-picker');
+    if (picker && !picker.classList.contains('hidden')) return true;
+    return false;
+}
+
+/**
+ * Read everything again, through the path the page uses, and keep the
+ * student's view: the selected subject and its details panel when it still
+ * exists, and the search they typed.
+ *
+ * Every cached axis tree is dropped (`invalidateDimensionCache` for the axis
+ * on screen first, then the rest: an import or a weight can move any axis),
+ * the level list is read again (#1159 Wave 4), and the ONE mode function
+ * picks the load path (#899): `loadHierarchy` on a plain exam,
+ * `selectDimension -> loadDimensionHierarchy` on an exam with axes. Both
+ * refresh the Archived and "Subjects not in any axis" panels, the marks and
+ * the levels banner themselves. Used by a new change and by an Undo from a
+ * bubble (tree_marks.js).
+ */
+async function reloadTreeKeepingView({ examChanged = false } = {}) {
+    const keepId = TreeState.selectedNodeId;
+    const query = TreeState.searchVisibleIds !== null ? TreeState.searchQuery : '';
+    const preSearch = TreeState.preSearchExpandedNodes;
+
+    if (examChanged) {
+        try { await loadExamContext(); } catch (err) {
+            console.warn('Could not read the exam again:', err);
+        }
+    }
+    try { await loadHierarchyLevels(); } catch (err) {
+        console.warn('Could not read the levels again:', err);
+    }
+    if (TreeState.currentDimensionId) invalidateDimensionCache(TreeState.currentDimensionId);
+    TreeState.dimensionHierarchies = {};
+    TreeState.parentsCache.clear();
+    await refreshDimensionModeAfterWrite({ preferDimensionId: TreeState.currentDimensionId });
+
+    if (query) {
+        // selectDimension clears a search; the plain path keeps the old
+        // visible set, which would hide a subject the change just made.
+        TreeState.preSearchExpandedNodes = preSearch;
+        const input = document.getElementById('tree-search-input');
+        if (input) input.value = query;
+        document.getElementById('tree-search-clear')?.classList.remove('hidden');
+        applyTreeSearch(query);
+    }
+    if (keepId && TreeState.flatNodes.has(keepId)) {
+        TreeState.selectedNodeId = keepId;
+        renderTree();
+        showNodeDetails(keepId);
+    } else if (keepId) {
+        // The subject is gone from this view (archived, or moved to another
+        // axis): the overview, as after the student's own delete.
+        TreeState.selectedNodeId = null;
+        renderTree();
+        showExamOverview();
+    }
+}
+
+async function redrawTreeForAssistant(marks) {
+    if (!TreeState.isPageReady || !TreeState.examContextId) return false;
+    if (treeEditorBusy()) return false;
+    const examId = Number(TreeState.examContextId);
+    const mine = marks.filter(m => m.target_kind !== 'exam' || Number(m.target_id) === examId);
+    if (!mine.length) return true;
+    await AssistantRedraw.keepFocus(() => reloadTreeKeepingView({
+        examChanged: mine.some(m => m.target_kind === 'exam')
+    }));
+    const rows = AssistantRedraw.idsOf(mine, 'subject')
+        .map(id => document.querySelector(
+            `#tree-container .tree-node[data-id="${id}"] > .tree-node-content`))
+        .filter(Boolean);
+    if (rows.length) AssistantRedraw.highlight(rows);
+    AssistantRedraw.announce('The assistant changed your subjects. The tree is up to date.');
+    return true;
+}
+
+/**
+ * Listen for an assistant's change, made at once or accepted or undone in
+ * the Assistant changes dialog: all send `assistantEvent` `applied`
+ * (#1117 Wave 2, #1290, #1275). Through AssistantRedraw, so a burst (an
+ * import, a batch of weights) is one reload and a busy page is asked again
+ * rather than skipped (#1295: before it, a change that arrived while a
+ * dialog was open was never drawn). tree_marks.js's own listener is the
+ * fallback for a page without assistant_redraw.js.
+ */
+function listenForAssistantChanges() {
+    if (typeof AssistantRedraw === 'undefined') {
+        if (typeof TreeMarks !== 'undefined') TreeMarks.listen();
+        return;
+    }
+    TreeState.assistantRedraw = AssistantRedraw.watch({
+        name: 'tree-editor',
+        kinds: TREE_REDRAW_KINDS,
+        redraw: redrawTreeForAssistant
+    });
+}
+
+// =========================================================================
 // Tree Rendering
 // =========================================================================
 
@@ -3978,8 +4106,9 @@ function setupEventListeners() {
         };
     }
 
-    // An assistant's change to a subject, an edge or an axis (#1117 Wave 4).
-    if (typeof TreeMarks !== 'undefined') TreeMarks.listen();
+    // An assistant's change to a subject, an edge, an axis or a level
+    // (#1117 Wave 4; through AssistantRedraw since #1295).
+    listenForAssistantChanges();
 
     // Listen for alias updates to refresh the preview
     window.addEventListener('aliases-updated', (e) => {

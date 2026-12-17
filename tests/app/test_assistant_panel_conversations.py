@@ -150,7 +150,10 @@ def test_the_notice_switch_writes_the_window_device_row(tmp_path):
     try:
         assert w.user_db.is_mcp_write_enabled() is False
         reply = json.loads(w.panel.setWriteEnabled(True))
-        assert reply == {"success": True, "data": {"write_enabled": True}}
+        # #1258: the reply also says whether an assistant can change Anki,
+        # which this switch does not gate, so the notice can name it.
+        assert reply == {"success": True,
+                         "data": {"write_enabled": True, "anki_changes_on": False}}
         assert w.user_db.is_mcp_write_enabled() is True
         assert w.user_db.get_all_settings()["mcp_write_enabled"] is True
         assert json.loads(w.panel.setWriteEnabled(False))["data"]["write_enabled"] is False
